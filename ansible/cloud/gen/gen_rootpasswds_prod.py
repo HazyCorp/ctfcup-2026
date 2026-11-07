@@ -4,7 +4,7 @@ import sys
 import os
 import secrets
 
-N = 512
+N = 32
 S = 16
 
 def genpass(n=12):

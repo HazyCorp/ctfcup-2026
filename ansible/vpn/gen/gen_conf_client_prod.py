@@ -1,7 +1,7 @@
 import os
 import sys
 
-N = 768
+N = 32
 
 SERVER = "game.vpn.ructf.org"
 

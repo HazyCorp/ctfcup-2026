@@ -5,7 +5,7 @@ import os
 import shutil
 import crypt
 
-N = 512
+N = 32
 S = 16
 
 DB_DIR = "db_prod"

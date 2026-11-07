@@ -1,7 +1,7 @@
 import os
 import sys
 
-N = 768
+N = 32
 
 SERVER_DATA = """mode p2p
 port {0}

@@ -1,7 +1,7 @@
 import os
 import sys
 
-N = 512
+N = 32
 
 SERVER_DATA = """mode server
 tls-server
