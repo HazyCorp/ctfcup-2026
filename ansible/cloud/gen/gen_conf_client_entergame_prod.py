@@ -3,7 +3,7 @@ import sys
 
 N = 32
 
-SERVER = "team%d.cloud.ructf.org"
+SERVER = "team%d.cloud.ctfcup.io"
 
 CLIENT_DATA = """client
 tls-client

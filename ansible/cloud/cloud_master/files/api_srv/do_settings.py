@@ -5,12 +5,12 @@ SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 with open(os.path.join(SCRIPT_DIR, "do_vulnimages.json")) as vulnimages_file:
     vulnimages = json.load(vulnimages_file)
 
-CLOUD_FOR_NEW_VMS = "hitb"
-CLOUD_FOR_DNS = "hitb"
-DOMAIN = "ctf.hitb.org"
+CLOUD_FOR_NEW_VMS = "ctfcup"
+CLOUD_FOR_DNS = "ctfcup"
+DOMAIN = "cloud.ctfcup.io"
 
 CLOUDS = {
-    "hitb": {
+    "ctfcup": {
         "region": "ams3",
         "router_image": 96197446,
         "router_ssh_keys": [27173548, 32353017],

@@ -12,7 +12,7 @@ SCRIPTS_PATH="/cloud/backend"
 
 DEV_MODE = False
 
-DOMAIN = "cloud.ructf.org"
+DOMAIN = "cloud.ctfcup.io"
 
 RESP_HEADERS = [
     ("Content-Type", "application/json"), 

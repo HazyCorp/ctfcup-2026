@@ -13,15 +13,15 @@
 
 server {
         listen 0.0.0.0;
-        server_name cloud.ructf.org;
-        rewrite        ^ https://cloud.ructf.org$request_uri? permanent;
+        server_name cloud.ctfcup.io;
+        rewrite        ^ https://cloud.ctfcup.io$request_uri? permanent;
 }
 
 server {
         listen 443 ssl;
         # listen [::]:443 ssl;
 
-        server_name cloud.ructf.org;
+        server_name cloud.ctfcup.io;
 
         #
         # Note: You should disable gzip for SSL traffic.

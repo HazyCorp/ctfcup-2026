@@ -523,3 +523,29 @@ def get_rate_limit(token):
 
     return resp.headers.get("Ratelimit-Remaining"), resp.headers.get("Ratelimit-Reset", -1)
     
+
+def get_ssh_keys(token, attempts=5, timeout=20):
+    keys = {}
+    url = ("https://api.digitalocean.com/v2/account/keys?per_page=200")
+
+    cur_attempt = 1
+
+    while True:
+        try:
+            data = call_do_api(token, "get", url)
+            for ssh_key in data["ssh_keys"]:
+                keys[ssh_key["id"]] = ssh_key["name"]
+
+            if ("links" in data and "pages" in data["links"] and
+                                    "next" in data["links"]["pages"]):
+                url = data["links"]["pages"]["next"]
+            else:
+                break
+        except Exception as e:
+            log("get_ssh_keys trying again %s" % (e,))
+            cur_attempt += 1
+            if cur_attempt > attempts:
+                return None  # do not return parts of the output
+            time.sleep(timeout)
+
+    return keys
