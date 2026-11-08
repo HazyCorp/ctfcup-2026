@@ -3,7 +3,7 @@ import sys
 
 N = 32
 
-SERVER = "game.vpn.ructf.org"
+SERVER = "game.vpn.ctfcup.io"
 
 CLIENT_DATA = """mode p2p
 dev game
