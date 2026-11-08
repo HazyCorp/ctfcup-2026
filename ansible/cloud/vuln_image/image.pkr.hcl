@@ -15,9 +15,9 @@ source "digitalocean" "vuln_image" {
   droplet_name  = "ctf-{{timestamp}}"
   snapshot_name = "ctf-{{timestamp}}"
   api_token     = var.api_token
-  image         = "ubuntu-20-04-x64"
+  image         = "ubuntu-22-04-x64"
   region        = "ams3"
-  size          = "s-4vcpu-8gb"
+  size          = "s-2vcpu-4gb"
   ssh_username  = "root"
 }
 

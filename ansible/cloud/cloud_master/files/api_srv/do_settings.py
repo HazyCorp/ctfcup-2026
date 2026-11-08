@@ -12,10 +12,10 @@ DOMAIN = "cloud.ctfcup.io"
 CLOUDS = {
     "ctfcup": {
         "region": "ams3",
-        "router_image": 96197446,
-        "router_ssh_keys": [27173548, 32353017],
+        "router_image": 253704382,
+        "router_ssh_keys": [40384222, 60725342],
         "vulnimages": vulnimages,
-        "vulnimage_ssh_keys": [27173548],
+        "vulnimage_ssh_keys": [40384222],
         "sizes": {
             "default": "c-2",
             "router": "s-2vcpu-4gb",
