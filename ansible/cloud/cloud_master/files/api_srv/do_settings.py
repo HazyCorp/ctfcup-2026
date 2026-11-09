@@ -17,7 +17,7 @@ CLOUDS = {
         "vulnimages": vulnimages,
         "vulnimage_ssh_keys": [40384222],
         "sizes": {
-            "default": "c-2",
+            "default": "s-2vcpu-4gb",
             "router": "s-2vcpu-4gb",
             "empty": "s-8vcpu-16gb",
             "p0ck37": "c-4"
