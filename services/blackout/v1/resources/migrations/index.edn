@@ -1,0 +1,1 @@
+["001-core.sql" "002-auth.sql" "003-domain.sql" "004-auth-postgresql.sql" "005-telemetry.sql" "006-messaging.sql" "007-auth-management.sql" "008-auth-reset-issuer.sql" "009-simulator-identity.sql" "010-email-verification.sql"]

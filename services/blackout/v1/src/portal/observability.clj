@@ -1,0 +1,74 @@
+(ns portal.observability
+  (:require [cheshire.core :as json]
+            [clojure.string :as str]
+            [portal.config :as config]
+            [portal.db :as db])
+  (:import (java.lang.management ManagementFactory)
+           (java.security MessageDigest)
+           (java.net URI)
+           (java.net.http HttpClient HttpRequest HttpResponse$BodyHandlers)
+           (java.time Duration Instant)))
+(defonce requests (atom {:count 0 :errors 0 :seconds 0.0 :buckets (zipmap [0.01 0.05 0.1 0.25 0.5 1.0 2.5 5.0] (repeat 0))}))
+(defn track! [status duration-ms]
+  (let [seconds (/ duration-ms 1000.0)]
+    (swap! requests (fn [r] (-> r (update :count inc)
+                                  (update :errors + (if (>= status 500) 1 0))
+                                  (update :seconds + seconds)
+                                  (update :buckets #(into {} (map (fn [[b n]] [b (+ n (if (<= seconds b) 1 0))]) %))))))))
+(defn- metric [name value] (str name " " (or value 0) "\n"))
+(defn- nats-metrics []
+  (try
+    (let [client (-> (HttpClient/newBuilder) (.connectTimeout (Duration/ofSeconds 1)) .build)
+          request (-> (HttpRequest/newBuilder (URI/create "http://nats:8222/jsz?accounts=true&streams=true&consumers=true"))
+                      (.timeout (Duration/ofSeconds 2)) .GET .build)
+          data (json/parse-string (.body (.send client request (HttpResponse$BodyHandlers/ofString))) true)
+          streams (mapcat :stream_detail (:account_details data))]
+      (str (metric "portal_nats_up" 1) (metric "portal_nats_storage_bytes" (:storage data))
+           (apply str (for [stream streams :when (contains? #{"TELEMETRY" "DOMAIN_EVENTS" "FAILED_MESSAGES"} (:name stream))]
+                        (str (metric (str "portal_nats_stream_messages{stream=\"" (:name stream) "\"}") (get-in stream [:state :messages]))
+                             (apply str (for [c (:consumer_detail stream)]
+                                          (str (metric "portal_nats_consumer_pending" (:num_pending c))
+                                               (metric "portal_nats_consumer_ack_pending" (:num_ack_pending c))
+                                               (metric "portal_nats_consumer_redelivered" (:num_redelivered c))))))))))
+    (catch Exception _ (metric "portal_nats_up" 0))))
+(defn exposition [ds cfg]
+  (let [memory (.getHeapMemoryUsage (ManagementFactory/getMemoryMXBean))
+        threads (ManagementFactory/getThreadMXBean)
+        outbox (db/execute-one! ds ["SELECT count(*) AS pending,coalesce(extract(epoch FROM now()-min(created_at)),0) AS age FROM outbox WHERE delivered_at IS NULL"])
+        telemetry (db/execute-one! ds ["SELECT count(*) FILTER(WHERE received_at<now()-interval '30 seconds') AS stale,count(*) AS sources FROM telemetry_current"])
+        failed (db/execute-one! ds ["SELECT count(*) AS count FROM failed_messages WHERE replayed_at IS NULL"])
+        files (db/execute-one! ds ["SELECT count(*) FILTER(WHERE status='failed') AS failed,sum(size_bytes) FILTER(WHERE status='ready') AS bytes FROM files"])
+        database (db/execute-one! ds ["SELECT pg_database_size(current_database()) AS bytes"])
+        history (when-let [history-ds (:telemetry-datasource cfg)]
+                  (try (db/execute-one! history-ds ["SELECT pg_database_size(current_database()) AS bytes"])
+                       (catch Exception _ nil)))
+        {:keys [count errors seconds buckets]} @requests]
+    (str (metric "portal_up" 1)
+         (metric "portal_http_requests_total" count) (metric "portal_http_errors_total" errors)
+         (metric "portal_http_duration_seconds_sum" seconds) (metric "portal_http_duration_seconds_count" count)
+         (apply str (for [[bound n] (sort-by key buckets)] (metric (str "portal_http_duration_seconds_bucket{le=\"" bound "\"}") n)))
+         (metric "portal_http_duration_seconds_bucket{le=\"+Inf\"}" count)
+         (metric "portal_jvm_heap_used_bytes" (.getUsed memory))
+         (metric "portal_jvm_heap_max_bytes" (.getMax memory))
+         (metric "portal_jvm_threads" (.getThreadCount threads))
+         (metric "portal_jvm_gc_seconds" (/ (reduce + (map #(max 0 (.getCollectionTime %)) (ManagementFactory/getGarbageCollectorMXBeans))) 1000.0))
+         (metric "portal_db_pool_active" (.getActiveConnections (.getHikariPoolMXBean ds)))
+         (metric "portal_db_pool_waiting" (.getThreadsAwaitingConnection (.getHikariPoolMXBean ds)))
+         (metric "portal_outbox_pending" (:pending outbox)) (metric "portal_outbox_oldest_seconds" (:age outbox))
+         (metric "portal_telemetry_stale" (:stale telemetry)) (metric "portal_telemetry_sources" (:sources telemetry))
+         (metric "portal_failed_messages" (:count failed)) (metric "portal_files_failed" (:failed files))
+         (metric "portal_files_bytes" (:bytes files)) (metric "portal_database_bytes" (:bytes database))
+         (metric "portal_history_database_up" (if history 1 0))
+         (metric "portal_history_database_bytes" (or (:bytes history) "NaN"))
+         (metric "portal_filesystem_available_bytes" (.getUsableSpace (java.nio.file.Files/getFileStore
+                                                                       (java.nio.file.Path/of "/app" (make-array String 0)))))
+         (nats-metrics))))
+(defn routes [ds cfg]
+  [["/internal/metrics"
+    {:get (fn [request]
+            (let [expected (str "Bearer " (config/secret (:secrets-dir cfg) "metrics-token"))
+                  actual (get-in request [:headers "authorization"] "")]
+              (if (and (not= expected "Bearer ")
+                       (MessageDigest/isEqual (.getBytes expected "UTF-8") (.getBytes actual "UTF-8")))
+                {:status 200 :headers {"Content-Type" "text/plain; version=0.0.4"} :body (exposition ds cfg)}
+                {:status 401 :body {:error {:code "unauthorized" :message "Требуется доступ к метрикам"}}})))}]])
