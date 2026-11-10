@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 # Developed by Alexander Bersenev from Hackerdom team, bay@hackerdom.ru
 
-"""Delete the router do instance for team. The vm image is not deleted.
+"""Delete the router do instance and the vpc for team. The vm image is not deleted,
+but the vpc can be deleted only without vms, so delete them first (delete_team_instance_vm.py)
 
 Recomended to be used by cloud administrators only
 """
@@ -103,6 +104,19 @@ def main():
         # if image_state == "NOT_STARTED":
         #     log_stderr("returning slot to cloud")
             # untake_cloud_ip(TEAM)
+
+        # a new vpc gives addresses from the beginning: router .2, vms .3, .4, ...
+        vpcs = do_api.get_all_vpcs(token)
+        if vpcs is None:
+            log_stderr("failed to get vpcs, exiting")
+            return 1
+
+        for vpc in vpcs.values():
+            if vpc["name"] != "team%d" % TEAM:
+                continue
+            if not do_api.delete_vpc(token, vpc["id"]):
+                log_stderr("failed to delete vpc %s, delete vms of the team first" % vpc["id"])
+                return 1
         return 0
     return 1
 

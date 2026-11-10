@@ -508,6 +508,20 @@ def create_vpc(token, name, ip_range, region="ams3", attempts=10, timeout=20):
     return None
 
 
+def delete_vpc(token, vpc_id, attempts=10, timeout=20):
+    # DO deletes only vpcs without droplets, deleted droplets leave the vpc with some delay
+    for i in range(attempts):
+        try:
+            log("deleting vpc")
+            url = "https://api.digitalocean.com/v2/vpcs/%s" % vpc_id
+            call_do_api(token, "delete", url)
+            return True
+        except Exception as e:
+            log("delete_vpc trying again %s" % (e,))
+        time.sleep(timeout)
+    return False
+
+
 def get_rate_limit(token):
     url = "https://api.digitalocean.com/v2/account"
 

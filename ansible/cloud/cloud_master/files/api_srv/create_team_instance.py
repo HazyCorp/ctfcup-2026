@@ -79,7 +79,7 @@ def main():
         print("vpc_id", vpc_id)
 
         if vpc_id is None:
-            team_network = "%d.%d.%d.%d/24" % (10, 60 + TEAM//256, TEAM%256, 0)
+            team_network = "%d.%d.%d.%d/28" % (10, 60 + TEAM//256, TEAM%256, 0)
             vpc_id = do_api.create_vpc(token, "team%d" % TEAM, team_network)
 
         if vpc_id is None:
@@ -245,7 +245,7 @@ def main():
     if net_state == "READY":
         if image_state == "NOT_STARTED":
             pass_hash = open("db/team%d/serv%d_root_passwd_hash.txt" % (TEAM, VMNUM)).read().strip()
-            team_network = "%d.%d.%d.%d/24" % (10, 60 + TEAM//256, TEAM%256, 0)
+            team_network = "%d.%d.%d.%d/28" % (10, 60 + TEAM//256, TEAM%256, 0)
             team_router = "%d.%d.%d.%d" % (10, 60 + TEAM//256, TEAM%256, 2)
 
             vpc_id = do_api.get_vpc_by_name(token, "team%d" % TEAM)

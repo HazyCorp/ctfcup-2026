@@ -32,7 +32,7 @@ RATE_LIMITS = {
     "open_vm": 30,
     "isolate_vm": 30,
     "list_snapshots": 10,
-    "restore_vm_from_snapshot": 300,
+    "restore_vm_from_snapshot": 180,
     "remove_snapshot": 30,
     "reboot_vm": 10
 }
