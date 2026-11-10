@@ -1,0 +1,61 @@
+- name: install docker
+  apt:
+    name:
+      - docker.io
+      - docker-compose-v2
+    update_cache: yes
+    state: present
+
+- name: monitoring catalogs
+  file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.group | default('root') }}"
+    mode: "0755"
+  with_items:
+    - { path: "{{ monitoring_dir }}" }
+    - { path: "{{ monitoring_dir }}/prometheus" }
+    # prometheus runs as nobody, grafana as 472
+    - { path: "{{ monitoring_dir }}/prometheus/data", owner: "65534", group: "65534" }
+    - { path: "{{ monitoring_dir }}/grafana" }
+    - { path: "{{ monitoring_dir }}/grafana/provisioning" }
+    - { path: "{{ monitoring_dir }}/grafana/provisioning/datasources" }
+    - { path: "{{ monitoring_dir }}/grafana/provisioning/dashboards" }
+    - { path: "{{ monitoring_dir }}/grafana/dashboards" }
+    - { path: "{{ monitoring_dir }}/grafana/data", owner: "472" }
+
+- name: docker compose config
+  template: src=docker-compose.yml.j2 dest={{ monitoring_dir }}/docker-compose.yml
+  notify: recreate monitoring
+
+- name: grafana admin password
+  copy:
+    dest: "{{ monitoring_dir }}/.env"
+    content: "GF_SECURITY_ADMIN_PASSWORD={{ grafana_admin_pass }}\n"
+    mode: "0600"
+  notify: recreate monitoring
+
+- name: prometheus config
+  template: src=prometheus.yml.j2 dest={{ monitoring_dir }}/prometheus/prometheus.yml
+  notify: restart prometheus
+
+- name: grafana data source
+  template: src=grafana-datasource.yml.j2 dest={{ monitoring_dir }}/grafana/provisioning/datasources/prometheus.yml
+  notify: restart grafana
+
+- name: grafana dashboard provider
+  copy: src=grafana-dashboards.yml dest={{ monitoring_dir }}/grafana/provisioning/dashboards/dashboards.yml
+  notify: restart grafana
+
+# grafana rereads the dashboards folder itself, no restart needed
+- name: grafana dashboards
+  copy: src=dashboards/ dest={{ monitoring_dir }}/grafana/dashboards/
+
+- name: ensure compose running
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    state: present
+
+- name: nginx with https in front of grafana
+  import_tasks: nginx.yml

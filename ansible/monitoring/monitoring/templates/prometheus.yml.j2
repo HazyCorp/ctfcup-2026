@@ -1,0 +1,34 @@
+# {{ ansible_managed }}
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["{{ monitoring_listen }}:9090"]
+
+  # label host is the private address of the host: dashboards are bound to it (VPN — host="10.10.10.2")
+  - job_name: node
+    static_configs:
+      - targets: ["{{ monitoring_listen }}:9100"]
+        labels:
+          host: "{{ private_addr }}"
+          hostname: "{{ inventory_hostname }}"
+{% for item in groups['vpn'] %}
+      - targets: ["{{ hostvars[item]['private_addr'] }}:9100"]
+        labels:
+          host: "{{ hostvars[item]['private_addr'] }}"
+          hostname: "{{ item }}"
+{% endfor %}
+
+  # connections between teams from conntrack on the VPN host (vpn/files/connectmon)
+  - job_name: connectmon
+    static_configs:
+{% for item in groups['vpn'] %}
+      - targets: ["{{ hostvars[item]['private_addr'] }}:9300"]
+        labels:
+          host: "{{ hostvars[item]['private_addr'] }}"
+          hostname: "{{ item }}"
+{% endfor %}

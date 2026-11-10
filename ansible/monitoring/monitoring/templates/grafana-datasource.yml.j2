@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+apiVersion: 1
+datasources:
+  # dashboards refer to the data source by the name "prometheus"
+  - name: prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://{{ monitoring_listen }}:9090
+    isDefault: true

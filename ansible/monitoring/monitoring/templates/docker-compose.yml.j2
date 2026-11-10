@@ -1,0 +1,46 @@
+# {{ ansible_managed }}
+# All services use the host network and listen only on {{ monitoring_listen }}: no ports are published,
+# so docker doesn't touch iptables. Grafana is published by nginx at https://{{ monitoring_domain }}/
+services:
+  prometheus:
+    image: {{ prometheus_image }}
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time={{ prometheus_retention }}
+      - --web.listen-address={{ monitoring_listen }}:9090
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/data:/prometheus
+
+  node-exporter:
+    image: {{ node_exporter_image }}
+    network_mode: host
+    pid: host
+    restart: unless-stopped
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address={{ monitoring_listen }}:9100
+    volumes:
+      - /:/host:ro,rslave
+
+  grafana:
+    image: {{ grafana_image }}
+    network_mode: host
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      GF_SERVER_HTTP_ADDR: "{{ monitoring_listen }}"
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_SERVER_DOMAIN: "{{ monitoring_domain }}"
+      GF_SERVER_ROOT_URL: "https://{{ monitoring_domain }}/"
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./grafana/data:/var/lib/grafana

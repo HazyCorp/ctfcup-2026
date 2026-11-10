@@ -1,0 +1,31 @@
+- name: install node exporter
+  apt:
+    name: prometheus-node-exporter
+    install_recommends: no
+    update_cache: yes
+    state: present
+
+- name: node exporter listens only on the private address (monitoring scrapes it over the jury VPC)
+  copy:
+    dest: /etc/default/prometheus-node-exporter
+    content: |
+      # managed by ansible/monitoring
+      ARGS="--web.listen-address={{ private_addr }}:9100"
+  notify: restart node exporter
+
+# teams route the jury network into the VPN, so the private address is reachable for them
+# through the tunnels; the rules are not persistent, rerun the playbook after reboot
+- name: exporters are closed for teams (node exporter 9100, connectmon 9300)
+  ansible.builtin.iptables:
+    chain: INPUT
+    action: insert
+    source: "{{ item }}"
+    protocol: tcp
+    destination_ports:
+      - "9100"
+      - "9300"
+    jump: REJECT
+    comment: ctf-monitoring
+  loop:
+    - 10.60.0.0/14
+    - 10.80.0.0/14
