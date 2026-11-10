@@ -1,0 +1,161 @@
+(ns portal.telemetry.ingest
+  (:refer-clojure :exclude [run!])
+  (:require [cheshire.core :as json]
+            [clojure.string :as str]
+            [next.jdbc :as jdbc]
+            [portal.config :as config]
+            [portal.db :as db]
+            [portal.logging :as log]
+            [portal.domain-support :as domain]
+            [portal.files.service :as files]
+            [portal.messaging.nats :as nats]
+            [portal.telemetry.store :as store])
+  (:import (java.util UUID Base64)
+           (java.time Instant Duration LocalDate ZoneOffset)
+           (java.sql Timestamp)))
+
+(defn- parse-event [subject payload]
+  (let [event (json/parse-string (String. ^bytes payload "UTF-8") true)
+        {:keys [event_id organization_id district_id source_id asset_id epoch sequence measured_at value unit quality]} event]
+    (when-not (and (= subject (str "telemetry." organization_id "." district_id "." source_id))
+                   (string? source_id) (re-matches #"[A-Za-z0-9_-]{1,64}" source_id)
+                   (integer? epoch) (not (neg? epoch)) (integer? sequence) (not (neg? sequence))
+                   (number? value) (Double/isFinite (double value))
+                   (string? unit) (<= (count unit) 32) (contains? #{"good" "uncertain" "bad" "invalid"} quality))
+      (throw (ex-info "Invalid telemetry envelope" {:code :invalid-telemetry})))
+    (when-let [incident (:incident event)]
+      (when-not (and (= source_id "simulator")
+                     (map? incident) (string? (:title incident)) (<= 1 (count (:title incident)) 200)
+                     (string? (:description incident)) (<= (count (:description incident)) 2000)
+                     (contains? #{"normal" "high" "critical"} (:priority incident)))
+        (throw (ex-info "Invalid simulator incident" {:code :invalid-simulator-incident}))))
+    (let [measured (Instant/parse measured_at) now (Instant/now)]
+      {:event-id (UUID/fromString event_id) :organization-id (UUID/fromString organization_id)
+       :district-id (UUID/fromString district_id) :source-id source_id :asset-id (UUID/fromString asset_id)
+       :epoch epoch :sequence sequence :measured-at (Timestamp/from measured) :received-at (Timestamp/from now)
+       :value (double value) :unit unit :source-quality quality :quality (if (.isAfter measured (.plusSeconds now 300)) "invalid" quality)
+       :incident (:incident event)})))
+
+(defn- incident! [tx event]
+  (when-let [{:keys [title description priority]} (:incident event)]
+    (let [id (UUID/nameUUIDFromBytes (.getBytes (str "simulator-incident:" (:event-id event)) "UTF-8"))
+          actor (UUID/fromString "00000000-0000-4000-8000-000000000900")
+          row (db/execute-one! tx ["INSERT INTO incidents(id,organization_id,district_id,asset_id,title,description,priority,author_id,source_event_id)
+                                   VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(source_event_id) DO NOTHING RETURNING id"
+                                  id (:organization-id event) (:district-id event) (:asset-id event)
+                                  title description priority actor (:event-id event)])]
+      (when row
+        (domain/audit-event! tx {:organization-id (:organization-id event) :user-id actor}
+                            (:district-id event) "incident" id "detected"
+                            {:origin "simulator" :source_event_id (str (:event-id event)) :asset_id (str (:asset-id event))})))))
+
+(defn validate-source! [ds event]
+  (let [{:keys [asset-id organization-id district-id source-id]} event]
+    (when-not (db/execute-one! ds ["SELECT a.id FROM assets a JOIN telemetry_sources s ON s.organization_id=a.organization_id AND s.district_id=a.district_id
+                                  WHERE a.id=? AND a.organization_id=? AND a.district_id=? AND s.source_id=? AND s.enabled"
+                                  asset-id organization-id district-id source-id])
+      (throw (ex-info "Unknown telemetry source or asset" {:code :invalid-telemetry-source}))))
+  event)
+
+(defn save-event! [tx event]
+  (validate-source! tx event)
+  (let [{:keys [event-id organization-id district-id source-id asset-id epoch sequence measured-at received-at value unit quality]} event]
+    (when (db/execute-one! tx ["INSERT INTO processed_events(handler,event_id) VALUES ('telemetry',?) ON CONFLICT DO NOTHING RETURNING event_id" event-id])
+      (db/execute! tx ["INSERT INTO telemetry_current(event_id,organization_id,district_id,source_id,asset_id,epoch,sequence,measured_at,received_at,value,unit,quality)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(asset_id,source_id) DO UPDATE SET
+                       event_id=excluded.event_id,epoch=excluded.epoch,sequence=excluded.sequence,measured_at=excluded.measured_at,
+                       received_at=excluded.received_at,value=excluded.value,unit=excluded.unit,quality=excluded.quality
+                       WHERE (excluded.epoch,excluded.sequence)>(telemetry_current.epoch,telemetry_current.sequence)"
+                      event-id organization-id district-id source-id asset-id epoch sequence measured-at received-at value unit quality])
+      (when (= "good" quality) (incident! tx event))
+      true)))
+
+(defn- transient-failure? [error]
+  (some (fn [cause]
+          (and (instance? java.sql.SQLException cause)
+               (not (contains? #{"22" "23"} (some-> (.getSQLState ^java.sql.SQLException cause) (subs 0 2))))))
+        (take-while some? (iterate #(.getCause ^Throwable %) error))))
+
+(defn ingest-message! [ds history-ds connection message]
+  (try
+    (let [parsed (validate-source! ds (parse-event (.getSubject message) (.getData message)))
+          event (first (store/persist-history-batch! history-ds [parsed]))]
+      (jdbc/with-transaction [tx ds] (save-event! tx event))
+      (.ack message))
+    (catch Exception error
+      (if (and (not (transient-failure? error)) (>= (.deliveredCount (.metaData message)) 5))
+        (try
+          (let [subject (.getSubject message)
+                [_ org-id district-id] (str/split subject #"\.")
+                id (UUID/nameUUIDFromBytes (.getBytes (str "telemetry-failed-" (.streamSequence (.metaData message))) "UTF-8"))
+                scope (try (db/execute-one! ds ["SELECT organization_id,id AS district_id FROM districts WHERE organization_id=? AND id=?"
+                                               (UUID/fromString org-id) (UUID/fromString district-id)])
+                           (catch Exception _ nil))]
+            (db/execute! ds ["INSERT INTO failed_messages(id,organization_id,district_id,handler,subject,payload_base64,error_code,deliveries)
+                             VALUES (?,?,?,'ingest',?,?,'telemetry_processing_failed',?) ON CONFLICT(id) DO NOTHING"
+                             id (:organization-id scope) (:district-id scope) subject
+                             (.encodeToString (Base64/getEncoder) (.getData message))
+                             (.deliveredCount (.metaData message))]))
+          (nats/publish! connection "failed.ingest" (str "telemetry-failed-" (.streamSequence (.metaData message)))
+                         {:subject (.getSubject message) :stream_sequence (.streamSequence (.metaData message))
+                          :error_code "telemetry_processing_failed"
+                          :payload_base64 (.encodeToString (Base64/getEncoder) (.getData message))})
+          (.term message)
+          (catch Exception _ (.nakWithDelay message (Duration/ofSeconds 5))))
+        (.nakWithDelay message (Duration/ofSeconds 1))))))
+
+(defn ingest-batch! [ds history-ds connection messages]
+  (when (seq messages)
+    (try
+      (let [parsed (mapv #(validate-source! ds (parse-event (.getSubject %) (.getData %))) messages)
+            events (store/persist-history-batch! history-ds parsed)]
+        (jdbc/with-transaction [tx ds]
+          (doseq [event events] (save-event! tx event)))
+        ;; A lost ACK redelivers the batch; committed event IDs are checked against a cache before re-inserting.
+        (doseq [message messages] (.ack message)))
+      (catch Exception _
+        ;; A malformed envelope is re-queued individually so the rest of the batch still commits.
+        (doseq [message messages] (ingest-message! ds history-ds connection message))))))
+
+(defn retention! [ds history-ds cfg]
+  (store/ensure-telemetry-partitions! history-ds)
+  ;; Retention drops date partitions and any empty parent table; partition names are
+  ;; verified against the app prefix first.
+  (let [{:keys [raw-days minute-days hour-days dedup-days]} (config/telemetry-retention cfg)
+        cutoff (.minusDays (LocalDate/now ZoneOffset/UTC) raw-days)]
+    (doseq [{:keys [relname]} (db/execute! history-ds ["SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid JOIN pg_class p ON p.oid=i.inhparent WHERE p.relname='telemetry_history'"])
+            :when (re-matches #"telemetry_history_[0-9]{8}" relname)]
+      (let [date (LocalDate/parse (subs relname 18) java.time.format.DateTimeFormatter/BASIC_ISO_DATE)]
+        (when (.isBefore date cutoff) (db/execute! history-ds [(str "DROP TABLE " relname)]))))
+    (db/execute! history-ds ["DELETE FROM telemetry_history_default WHERE received_at<now()-(?::int * interval '1 day')" raw-days])
+    (db/execute! ds ["DELETE FROM processed_events WHERE handler='telemetry' AND processed_at<now()-(?::int * interval '1 day')" dedup-days])
+    (store/purge-history-receipts! history-ds cfg)
+    (db/execute! history-ds ["DELETE FROM telemetry_aggregates WHERE (interval_kind='minute' AND bucket<now()-(?::int * interval '1 day')) OR (interval_kind='hour' AND bucket<now()-(?::int * interval '1 day'))"
+                            minute-days hour-days])))
+
+(defn maintenance! [ds history-ds cfg]
+  (retention! ds history-ds cfg)
+  (db/execute! ds ["DELETE FROM login_attempts WHERE attempted_at<now()-interval '1 day'"])
+  (db/execute! ds ["DELETE FROM password_reset_codes WHERE expires_at<now()-interval '1 day'"])
+  (db/execute! ds ["DELETE FROM spring_session WHERE expiry_time < (extract(epoch FROM now())*1000)::bigint"])
+  (db/execute! ds ["DELETE FROM failed_messages WHERE created_at<now()-interval '30 days'"])
+  (try (files/cleanup! ds cfg)
+       (catch Exception _ (log/log! {:service "ingest" :event "file_cleanup_deferred" :error_code "storage_unavailable"}))))
+
+(defn run! [cfg _]
+  (with-open [ds (db/datasource cfg) history-ds (store/datasource cfg)]
+    (loop []
+      (try
+        (with-open [connection (nats/connect cfg "ingest")]
+          (let [subscription (nats/telemetry-subscription connection)]
+            (loop [last-maintenance 0]
+              (let [now (System/currentTimeMillis)
+                    maintain? (> (- now last-maintenance) 60000)]
+                (when maintain? (maintenance! ds history-ds cfg))
+                (ingest-batch! ds history-ds connection (.fetch subscription 100 (Duration/ofSeconds 1)))
+                (recur (if maintain? now last-maintenance))))))
+        (catch InterruptedException e (throw e))
+        (catch Exception _
+          (binding [*out* *err*] (log/log! {:service "ingest" :event "reconnect" :error_code "dependency_unavailable"}))
+          (Thread/sleep 1000)))
+      (recur))))

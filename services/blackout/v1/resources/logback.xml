@@ -1,0 +1,18 @@
+<configuration>
+  <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="net.logstash.logback.encoder.LoggingEventCompositeJsonEncoder">
+      <providers>
+        <timestamp><fieldName>timestamp</fieldName></timestamp>
+        <logLevel><fieldName>level</fieldName></logLevel>
+        <pattern><pattern>{"service":"${OTEL_SERVICE_NAME:-portal}","event":"library_log","trace_id":"%X{trace_id:-}","request_id":"%X{request_id:-}","event_id":null,"actor_id":null,"object_id":null,"duration_ms":null,"error_code":null}</pattern></pattern>
+        <loggerName><fieldName>logger</fieldName></loggerName>
+        <message/>
+      </providers>
+    </encoder>
+  </appender>
+  <logger name="org.springframework.security" level="WARN"/>
+  <logger name="org.eclipse.jetty" level="WARN"/>
+  <logger name="io.temporal" level="WARN"/>
+  <logger name="software.amazon.awssdk" level="WARN"/>
+  <root level="INFO"><appender-ref ref="JSON"/></root>
+</configuration>

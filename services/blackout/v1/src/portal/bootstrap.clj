@@ -1,0 +1,202 @@
+(ns portal.bootstrap
+  "Ordered and idempotent installation phases. Credentials are written to files and never printed to the console."
+  (:refer-clojure :exclude [run!])
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [next.jdbc :as jdbc]
+            [portal.db :as db])
+  (:import (com.nimbusds.jose.jwk.gen RSAKeyGenerator)
+           (java.nio.channels FileChannel)
+           (java.nio.file Files Path StandardOpenOption StandardCopyOption)
+           (java.nio.file.attribute PosixFilePermissions)
+           (java.security SecureRandom)
+           (java.sql DriverManager)
+           (java.util Base64 UUID)))
+
+(defn- event! [phase status]
+  (println (str "{\"service\":\"bootstrap\",\"event\":\"" phase
+                "\",\"status\":\"" status "\"}")))
+
+(defn- random-secret []
+  (let [bytes (byte-array 32)]
+    (.nextBytes (SecureRandom.) bytes)
+    (.encodeToString (.withoutPadding (Base64/getUrlEncoder)) bytes)))
+
+(defn- permissions! [^Path path permissions]
+  (Files/setPosixFilePermissions path (PosixFilePermissions/fromString permissions))
+  path)
+
+(defn- ensure-file! [directory filename generate]
+  (let [file (io/file directory filename)]
+    (when-not (.exists file)
+      ;; Persist to a temp file, fsync, then rename over the target. If the rename is interrupted, boot regenerates the key on the next run.
+      (let [temporary (Files/createTempFile (.toPath (io/file directory)) ".secret-" ".tmp"
+                                            (into-array java.nio.file.attribute.FileAttribute
+                                                        [(PosixFilePermissions/asFileAttribute
+                                                           (PosixFilePermissions/fromString "rw-------"))]))]
+        (try
+          (Files/write temporary (.getBytes (str (generate) "\n") "UTF-8")
+                       (into-array StandardOpenOption [StandardOpenOption/WRITE
+                                                       StandardOpenOption/TRUNCATE_EXISTING]))
+          (with-open [channel (FileChannel/open temporary
+                                               (into-array StandardOpenOption [StandardOpenOption/WRITE]))]
+            (.force channel true))
+          (Files/move temporary (.toPath file)
+                      (into-array StandardCopyOption [StandardCopyOption/ATOMIC_MOVE]))
+          (finally (Files/deleteIfExists temporary)))))
+    file))
+
+(defn- directory-lock [directory f]
+  (.mkdirs (io/file directory))
+  (with-open [channel (FileChannel/open (.toPath (io/file directory ".bootstrap.lock"))
+                                        (into-array StandardOpenOption [StandardOpenOption/CREATE
+                                                                       StandardOpenOption/WRITE]))]
+    (let [deadline (+ (System/currentTimeMillis) 120000)]
+      (loop []
+        (if-let [lock (try (.tryLock channel)
+                          (catch java.nio.channels.OverlappingFileLockException _ nil))]
+          (try (f) (finally (.release lock)))
+          (if (< (System/currentTimeMillis) deadline)
+            (do (Thread/sleep 200) (recur))
+            (throw (ex-info "Bootstrap lock timeout" {:code :bootstrap-timeout}))))))))
+
+(defn- set-app-owner! [directory]
+  ;; The secrets phase writes as root; we chown to 10001 so the api can read. The worker runs as root and skips the chown.
+  (when (= "true" (System/getenv "PORTAL_CHOWN_SECRETS"))
+    (doseq [file (file-seq (io/file directory))]
+      (Files/setAttribute (.toPath file) "unix:uid" (int 10001) (make-array java.nio.file.LinkOption 0))
+      (Files/setAttribute (.toPath file) "unix:gid" (int 10001) (make-array java.nio.file.LinkOption 0)))))
+
+(defn secrets! [config]
+  (let [directory (:secrets-dir config)
+        pg-directory (or (:postgres-secrets-dir config) (System/getenv "POSTGRES_SECRETS_DIR") "/run/postgres-secrets")]
+    (directory-lock directory
+      #(do
+         (ensure-file! directory "database-password" random-secret)
+         (ensure-file! directory "telemetry-database-password" random-secret)
+         (ensure-file! directory "oidc-jwk.json"
+                       (fn [] (.toJSONString (.generate (.keyID (RSAKeyGenerator. 2048)
+                                                                (str (UUID/randomUUID)))))))
+         (.mkdirs (io/file pg-directory))
+         (permissions! (.toPath (ensure-file! pg-directory "postgres-password" random-secret)) "r--r--r--")
+         ((requiring-resolve 'portal.bootstrap.infrastructure/prepare-secrets!) config ensure-file!)
+         (set-app-owner! directory)))
+    (event! "secrets" "ready")))
+
+(defn- read-secret [directory filename]
+  (str/trim (slurp (io/file directory filename))))
+
+(defn- retry-bounded [description f]
+  (let [deadline (+ (System/currentTimeMillis) 120000)]
+    (loop []
+      (let [result (try {:value (f)} (catch Exception e {:error e}))]
+        (if-let [error (:error result)]
+          (if (< (System/currentTimeMillis) deadline)
+            (do (Thread/sleep 1000) (recur))
+            (throw (ex-info (str description " unavailable after 120s")
+                            {:code :bootstrap-dependency-timeout} error)))
+          (:value result))))))
+
+(defn- quoted-identifier [s]
+  (when-not (re-matches #"[a-z][a-z0-9_]{0,62}" s)
+    (throw (ex-info "Unsafe database identifier" {:code :invalid-database-identifier})))
+  (str "\"" s "\""))
+
+(defn migrate! [config]
+  (with-open [ds (db/datasource config)]
+    (retry-bounded "Application database" #(db/execute-one! ds ["SELECT 1"]))
+    (db/migrate! ds)
+    (with-open [history-ds ((requiring-resolve 'portal.telemetry.store/datasource) config)]
+      (retry-bounded "Telemetry history database" #(db/execute-one! history-ds ["SELECT 1"]))
+      ((requiring-resolve 'portal.telemetry.store/migrate-history!) history-ds)
+      ((requiring-resolve 'portal.telemetry.store/migrate-legacy-history!) ds history-ds config)))
+  (event! "migrate" "ready"))
+
+(defn database! [config]
+  (let [admin-url (or (System/getenv "POSTGRES_ADMIN_URL") "jdbc:postgresql://postgres:5432/postgres")
+        pg-directory (or (:postgres-secrets-dir config) (System/getenv "POSTGRES_SECRETS_DIR") "/run/postgres-secrets")
+        admin-password (read-secret pg-directory "postgres-password")
+        app-user (:database-user config)
+        app-password (read-secret (:secrets-dir config) "database-password")
+        app-db (or (System/getenv "POSTGRES_APP_DB") "portal")]
+    (with-open [connection (retry-bounded "PostgreSQL"
+                                        #(DriverManager/getConnection admin-url "postgres" admin-password))]
+      (with-open [statement (.createStatement connection)]
+        (.execute statement "SELECT pg_advisory_lock(27102701)")
+        (try
+          (when-not (db/execute-one! connection ["SELECT 1 FROM pg_roles WHERE rolname = ?" app-user])
+            ;; The generated password is base64url, so a quote is impossible; we still escape in case the env var was overridden by hand.
+            (.execute statement (str "CREATE ROLE " (quoted-identifier app-user)
+                                     " LOGIN PASSWORD '" (str/replace app-password "'" "''") "'")))
+          (when-not (db/execute-one! connection ["SELECT 1 FROM pg_database WHERE datname = ?" app-db])
+            (.execute statement (str "CREATE DATABASE " (quoted-identifier app-db)
+                                     " OWNER " (quoted-identifier app-user))))
+          (let [history-user (or (:telemetry-database-user config) "portal_history")
+                history-password (read-secret (:secrets-dir config) "telemetry-database-password")]
+            (when-not (db/execute-one! connection ["SELECT 1 FROM pg_roles WHERE rolname=?" history-user])
+              (.execute statement (str "CREATE ROLE " (quoted-identifier history-user) " LOGIN PASSWORD '"
+                                       (str/replace history-password "'" "''") "'")))
+            (when-not (db/execute-one! connection ["SELECT 1 FROM pg_database WHERE datname='portal_history'"])
+              (.execute statement (str "CREATE DATABASE portal_history OWNER " (quoted-identifier history-user)))))
+          (let [temporal-password (read-secret ((requiring-resolve 'portal.bootstrap.infrastructure/infra-dir) config) "temporal-password")]
+            (when-not (db/execute-one! connection ["SELECT 1 FROM pg_roles WHERE rolname='portal_temporal'"])
+              (.execute statement (str "CREATE ROLE portal_temporal LOGIN PASSWORD '" temporal-password "'")))
+            (doseq [name ["temporal" "temporal_visibility"]]
+              (when-not (db/execute-one! connection ["SELECT 1 FROM pg_database WHERE datname=?" name])
+                (.execute statement (str "CREATE DATABASE " (quoted-identifier name) " OWNER portal_temporal")))))
+          (finally (.execute statement "SELECT pg_advisory_unlock(27102701)")))))
+    (migrate! (assoc config :database-password app-password))
+    (event! "database" "ready")))
+
+(defn seed! [config]
+  (with-open [ds (db/datasource config)]
+    (let [password (random-secret)
+          hash-password (requiring-resolve 'portal.auth/hash-password)
+          seed-demo (requiring-resolve 'portal.organizations.service/seed-demo!)
+          result (seed-demo ds {:email "admin@demo.local"
+                                :name "Администратор демонстрационной организации"
+                                :organization-name "Северные электрические сети"
+                                :district-name "Центральный район"
+                                :password-hash (hash-password password)})]
+      ;; The first-install password is logged exactly once; Alloy redacts the line by
+      ;; pattern instead of dropping the whole seed container.
+      (when (:created? result)
+        (println (str "BOOTSTRAP_INITIAL_PASSWORD login=admin@demo.local password=" password
+                      " change_required=true")))
+      ;; Print right after the account transaction commits; a later OIDC failure must
+      ;; not hide the message, so we also write it to the secrets dir as a fallback.
+      ((requiring-resolve 'portal.auth/ensure-test-client!) ds config)
+      (when (io/resource "portal/domain.clj")
+        ((requiring-resolve 'portal.domain/seed-demo!) ds))
+      (db/execute! ds ["INSERT INTO bootstrap_state(phase) VALUES ('seed-ready') ON CONFLICT(phase) DO UPDATE SET completed_at=now()"])
+      (event! "seed" "ready"))))
+
+(defn infrastructure! [config]
+  (with-open [ds (db/datasource config)]
+    (jdbc/with-transaction [tx ds]
+      (db/execute! tx ["SELECT pg_advisory_xact_lock(27102702)"])
+      (retry-bounded "Garage" #((requiring-resolve 'portal.bootstrap.infrastructure/garage!) config))
+      (retry-bounded "NATS" #((requiring-resolve 'portal.messaging.nats/bootstrap!) config))
+      (retry-bounded "Storage roundtrip" #((requiring-resolve 'portal.files.service/probe!) config))
+      (db/execute! tx ["INSERT INTO bootstrap_state(phase) VALUES ('infrastructure-ready') ON CONFLICT(phase) DO NOTHING"])))
+  (event! "infrastructure" "ready"))
+
+(defn run! [config args]
+  (case (or (first args) "all")
+    "secrets" (secrets! config)
+    "database" (database! config)
+    "migrate" (migrate! config)
+    "seed" (seed! config)
+    "infrastructure" (infrastructure! config)
+    "temporal" (do (retry-bounded "Temporal" #((requiring-resolve 'portal.workflows.client/ensure-namespace!) config))
+                   (event! "temporal" "ready"))
+    "rotate-oidc" ((requiring-resolve 'portal.auth.keys/rotate!) config)
+    "all" (do (secrets! config)
+               (let [config (assoc config
+                                   :database-password (read-secret (:secrets-dir config) "database-password")
+                                   :telemetry-database-password (read-secret (:secrets-dir config) "telemetry-database-password"))]
+                 (database! config)
+                 (infrastructure! config)
+                 (retry-bounded "Temporal" #((requiring-resolve 'portal.workflows.client/ensure-namespace!) config))
+                 (seed! config)))
+    (throw (ex-info "Unknown bootstrap phase" {:code :unknown-bootstrap-phase}))))

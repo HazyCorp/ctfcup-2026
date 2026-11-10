@@ -1,0 +1,53 @@
+groups:
+  - name: portal
+    rules:
+      - alert: PortalUnavailable
+        expr: up{job="portal"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: 'API диспетчерской недоступен'}
+      - alert: OutboxBacklog
+        expr: portal_outbox_oldest_seconds > 300
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: 'События ожидают доставки более пяти минут'}
+      - alert: TelemetryStale
+        expr: portal_telemetry_stale > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: 'Есть источники с устаревшими данными'}
+      - alert: FailedMessages
+        expr: portal_failed_messages > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: 'Сообщения требуют разбора'}
+      - alert: ApiLatencyHigh
+        expr: histogram_quantile(0.95, rate(portal_http_duration_seconds_bucket[5m])) > 0.5
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: 'p95 API превышает 500 мс'}
+      - alert: NatsUnavailable
+        expr: portal_nats_up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: 'NATS недоступен; события остаются в outbox'}
+      - alert: TelemetryBacklog
+        expr: portal_nats_consumer_pending > 10000
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: 'Обработчик телеметрии отстаёт'}
+      - alert: HistoryDatabaseUnavailable
+        expr: portal_history_database_up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: 'История телеметрии недоступна; ACK ожидает надёжной записи'}
+      - alert: StorageBudgetApproaching
+        expr: portal_database_bytes + portal_history_database_bytes + portal_files_bytes + portal_nats_storage_bytes > 15000000000
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: 'Прикладные данные приблизились к 15 ГБ; проверьте свободный диск'}
+      - alert: HostDiskSpaceLow
+        expr: portal_filesystem_available_bytes < 2000000000
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: 'В файловой системе контейнера осталось менее 2 ГБ'}

@@ -1,0 +1,12 @@
+__pycache__/
+.venv/
+*.pyc
+
+# Local tooling; the checker image contains only its runtime files
+.*/
+*.md
+**/*.md
+docs/
+Makefile
+test_*.py
+.artifacts/

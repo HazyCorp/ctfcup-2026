@@ -1,0 +1,32 @@
+(ns portal.incidents.service
+  (:require [next.jdbc :as jdbc] [portal.db :as db] [portal.domain-support :as d]
+            [portal.organizations.service :as org])
+  (:import (java.util UUID)))
+(defn validated [body]
+  (d/validate! [:map [:title [:string {:min 1 :max 200}]] [:description {:optional true} [:string {:max 10000}]]
+               [:priority [:enum "low" "normal" "high" "critical"]]
+               [:affected-consumers {:optional true} [:int {:min 0 :max 10000000}]]] body))
+(defn list! [ds member] (d/list-entities ds member "incidents"))
+(defn get! [ds member id] (d/entity! ds member "incidents" id))
+(defn create! [ds member body]
+  (org/require-role! member d/operations) (validated body)
+  (jdbc/with-transaction [tx ds]
+    (let [district (org/require-district! tx member (:district-id body))
+          asset (d/entity! tx member "assets" (:asset-id body))
+          _ (when-not (= district (:district-id asset)) (d/fail! 400 :district-mismatch "Оборудование относится к другому району"))
+          responsible (when (:responsible-id body) (d/require-person! tx member district (:responsible-id body) nil))
+          row (db/execute-one! tx ["INSERT INTO incidents(id,organization_id,district_id,asset_id,title,description,priority,author_id,responsible_id,affected_consumers,expected_restoration_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING *"
+                                   (UUID/randomUUID) (:organization-id member) district (:id asset) (:title body) (or (:description body) "")
+                                   (:priority body) (:user-id member) responsible (or (:affected-consumers body) 0) (d/timestamp (:expected-restoration-at body))])]
+      (d/audit-event! tx member district "incident" (:id row) "created" {:version (:version row)}) row)))
+(defn update! [ds member id body]
+  (org/require-role! member d/operations) (validated body)
+  (when-not (contains? #{"open" "in_progress" "resolved"} (:status body)) (d/fail! 400 :invalid-status "Некорректный статус аварии"))
+  (jdbc/with-transaction [tx ds]
+    (let [old (d/entity! tx member "incidents" id true)
+          _ (d/require-version! old (:version body))
+          responsible (when (:responsible-id body) (d/require-person! tx member (:district-id old) (:responsible-id body) nil))
+          row (db/execute-one! tx ["UPDATE incidents SET title=?,description=?,priority=?,status=?,responsible_id=?,affected_consumers=?,expected_restoration_at=?,version=version+1,updated_at=now() WHERE id=? RETURNING *"
+                                   (:title body) (or (:description body) "") (:priority body) (:status body) responsible
+                                   (or (:affected-consumers body) 0) (d/timestamp (:expected-restoration-at body)) (:id old)])]
+      (d/audit-event! tx member (:district-id row) "incident" (:id row) "updated" {:version (:version row) :status (:status row)}) row)))
