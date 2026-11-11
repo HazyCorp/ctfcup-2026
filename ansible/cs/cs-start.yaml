@@ -1,0 +1,5 @@
+# Starts (or recreates after the image rebuild) the checksystem processes on all hosts
+- hosts: cs
+  gather_facts: no
+  roles:
+    - cs_run

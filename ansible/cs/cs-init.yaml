@@ -1,0 +1,43 @@
+# DANGER: drops and creates again the checksystem database — all game data is lost.
+# Only before the game, after cs.yaml:
+#   ansible-playbook cs-init.yaml -e cs_init_confirm=yes
+# Teams and services are written to the database here (from cs.conf in the image).
+
+# on the master (not localhost): a play for localhost would be skipped silently with --limit
+- hosts: master
+  gather_facts: no
+  any_errors_fatal: true
+  tasks:
+    - name: confirmation
+      assert:
+        that: cs_init_confirm | default('') == 'yes'
+        fail_msg: "cs-init.yaml drops the checksystem database, run it with -e cs_init_confirm=yes"
+
+- import_playbook: cs-stop.yaml
+
+- hosts: master
+  gather_facts: no
+  tasks:
+    - name: reset db
+      community.docker.docker_container:
+        name: cs_reset_db
+        image: "{{ cs_image }}"
+        command: perl script/cs reset_db
+        detach: no
+        cleanup: yes
+        restart_policy: "no"
+        container_default_behavior: no_defaults
+        env:
+          POSTGRES_URI: "{{ cs_postgres_uri }}"
+
+    - name: init db
+      community.docker.docker_container:
+        name: cs_init_db
+        image: "{{ cs_image }}"
+        command: perl script/cs init_db
+        detach: no
+        cleanup: yes
+        restart_policy: "no"
+        container_default_behavior: no_defaults
+        env:
+          POSTGRES_URI: "{{ cs_postgres_uri }}"

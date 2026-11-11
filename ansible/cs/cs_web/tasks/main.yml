@@ -1,0 +1,22 @@
+- name: install nginx
+  apt:
+    name: nginx
+    update_cache: yes
+    state: present
+
+- name: nginx cache catalogs
+  file: path={{ item }} state=directory owner=www-data group=root mode=0700
+  with_items:
+    - /var/cache/nginx/cs
+    - /var/cache/nginx/cs_flag_ids
+
+- name: disable default nginx site
+  file: path=/etc/nginx/sites-enabled/default state=absent
+  notify: reload nginx
+
+- name: nginx checksystem config
+  template: src=cs.nginx.conf.j2 dest=/etc/nginx/sites-enabled/cs.conf
+  notify: reload nginx
+
+- name: nginx is running
+  service: name=nginx state=started enabled=yes

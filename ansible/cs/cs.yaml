@@ -1,0 +1,27 @@
+# Deploys the checksystem hosts: image, database, nginx, routes. Doesn't start the game processes.
+# First deployment:
+#   ansible-playbook cs.yaml
+#   ansible-playbook cs-init.yaml -e cs_init_confirm=yes   # creates the database schema (DROPS ALL DATA)
+#   ansible-playbook cs-start.yaml
+# After changes in checkers, teams or services: cs.yaml + cs-start.yaml
+# (new teams or services also need cs-init.yaml, it is possible only before the game)
+
+- hosts: cs
+  gather_facts: no
+  roles:
+    - cs_image
+
+- hosts: db
+  gather_facts: no
+  roles:
+    - cs_db
+
+- hosts: master
+  gather_facts: no
+  roles:
+    - cs_web
+
+- hosts: master:checkers
+  gather_facts: no
+  roles:
+    - cs_routes

@@ -1,0 +1,14 @@
+# Stops the checksystem processes on all hosts (data stays in the database)
+- hosts: cs
+  gather_facts: no
+  tasks:
+    - name: stop containers
+      community.docker.docker_container:
+        name: "{{ item }}"
+        state: stopped
+      loop: >-
+        {{ (['cs_web', 'cs_manager', 'cs_default_worker', 'cs_watcher'] if inventory_hostname in groups['master'] else [])
+           + (['cs_web_flags'] if inventory_hostname in groups['flags'] else [])
+           + (range(1, cs_checker_worker_instances | int + 1) | map('regex_replace', '^', 'cs_checker_worker_') | list
+              if inventory_hostname in groups['checkers'] else []) }}
+      failed_when: false

@@ -1,0 +1,81 @@
+# The same as checksystem/ansible/cs-start.yml, but with the image built on the host.
+# docker_container recreates a container when the image was rebuilt.
+
+- name: web (scoreboard, api) behind nginx
+  community.docker.docker_container:
+    name: cs_web
+    image: "{{ cs_image }}"
+    command: hypnotoad -f script/cs
+    published_ports:
+      - "127.0.0.1:8080:8080"
+    init: true
+    restart_policy: unless-stopped
+    container_default_behavior: no_defaults
+    env:
+      POSTGRES_URI: "{{ cs_postgres_uri }}"
+  when: inventory_hostname in groups['master']
+
+- name: manager (rounds, checkers jobs)
+  community.docker.docker_container:
+    name: cs_manager
+    image: "{{ cs_image }}"
+    command: perl script/cs manager
+    init: true
+    restart_policy: unless-stopped
+    container_default_behavior: no_defaults
+    env:
+      POSTGRES_URI: "{{ cs_postgres_uri }}"
+  when: inventory_hostname in groups['master']
+
+- name: default worker (scoreboard)
+  community.docker.docker_container:
+    name: cs_default_worker
+    image: "{{ cs_image }}"
+    command: perl script/cs minion worker -q default -j {{ cs_default_worker_jobs }}
+    init: true
+    restart_policy: unless-stopped
+    container_default_behavior: no_defaults
+    env:
+      POSTGRES_URI: "{{ cs_postgres_uri }}"
+  when: inventory_hostname in groups['master']
+
+- name: watcher (tcp ports of services)
+  community.docker.docker_container:
+    name: cs_watcher
+    image: "{{ cs_image }}"
+    command: perl script/cs watcher
+    init: true
+    restart_policy: unless-stopped
+    container_default_behavior: no_defaults
+    ulimits:
+      - "nofile:{{ cs_limit_nofile }}:{{ cs_limit_nofile }}"
+    env:
+      POSTGRES_URI: "{{ cs_postgres_uri }}"
+  when: inventory_hostname in groups['master']
+
+- name: flags hypnotoad (nginx on the master proxies /flags here)
+  community.docker.docker_container:
+    name: cs_web_flags
+    image: "{{ cs_image }}"
+    command: hypnotoad -f script/cs
+    published_ports:
+      - "{{ private_ip }}:8080:8080"
+    init: true
+    restart_policy: unless-stopped
+    container_default_behavior: no_defaults
+    env:
+      POSTGRES_URI: "{{ cs_postgres_uri }}"
+  when: inventory_hostname in groups['flags']
+
+- name: checker workers
+  community.docker.docker_container:
+    name: "cs_checker_worker_{{ item }}"
+    image: "{{ cs_image }}"
+    command: perl script/cs minion worker -q checker -j {{ cs_checker_worker_jobs }}
+    init: true
+    restart_policy: unless-stopped
+    container_default_behavior: no_defaults
+    env:
+      POSTGRES_URI: "{{ cs_postgres_uri }}"
+  with_sequence: count={{ cs_checker_worker_instances }}
+  when: inventory_hostname in groups['checkers']

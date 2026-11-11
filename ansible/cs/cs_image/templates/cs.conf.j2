@@ -1,0 +1,46 @@
+# {{ ansible_managed }}
+# Config of HackerDom/checksystem (Perl), options: checksystem CONFIGURE.md
+{% macro perl_str(value) %}'{{ value | string | replace("\\", "\\\\") | replace("'", "\\'") }}'{% endmacro %}
+
+# vm of every service in the team network: checkers go to 10.6X.Y.<vm>
+my %vm = ({% for s in cs_services %}{{ perl_str(s.name) }} => {{ s.vm }}{{ ', ' if not loop.last }}{% endfor %});
+
++{
+    hypnotoad => {
+        listen => ['http://0.0.0.0:8080'],
+        workers => {{ cs_web_workers }},
+        accepts => 1024,
+        keep_alive_timeout => 100
+    },
+    cs => {
+        base_url => {{ perl_str(cs_base_url) }},
+{% if cs_time %}
+        time => [{% for period in cs_time %}[{{ perl_str(period[0]) }}, {{ perl_str(period[1]) }}]{{ ', ' if not loop.last }}{% endfor %}],
+{% endif %}
+        admin_auth => {{ perl_str('admin:' + cs_admin_pass) }},
+        ctf_name => {{ perl_str(cs_ctf_name) }},
+        round_length => {{ cs_round_length }},
+        flag_life_time => {{ cs_flag_life_time }},
+        flags_secret => {{ perl_str(cs_flags_secret) }},
+        checkers => {
+            hostname => sub { my ($team, $service) = @_; "$team->{details}{ip_prefix}$vm{$service->{name}}" }
+        },
+        scoring => {
+{% for key, value in cs_scoring.items() %}
+            {{ key }} => {{ value }},
+{% endfor %}
+        },
+    },
+    services => [
+{% for s in cs_services %}
+        {id => {{ s.id }}, name => {{ perl_str(s.name) }}, tcp_port => {{ s.tcp_port }}, timeout => {{ s.timeout }}, path => {{ perl_str(s.path) }}},
+{% endfor %}
+    ],
+    teams => [
+{% for t in cs_teams %}
+{%   set prefix = '10.%d.%d.' | format(60 + t.id // 256, t.id % 256) %}
+{%   set token = 'CHECKSYSTEM_%d_' | format(t.id) + lookup('ansible.builtin.password', playbook_dir + '/credentials/team_tokens/' + t.id | string, length=32, chars=['0123456789abcdef']) %}
+        {id => {{ t.id }}, name => {{ perl_str(t.name) }}, network => '{{ prefix }}0/24', host => '{{ prefix }}3', ip_prefix => '{{ prefix }}', token => {{ perl_str(token) }}, country => {{ perl_str(t.country | default('')) }}, logo => {{ perl_str(t.logo | default('/logo.png')) }}, tags => [{% for tag in t.tags | default([]) %}{{ perl_str(tag) }}{{ ', ' if not loop.last }}{% endfor %}]},
+{% endfor %}
+    ]
+}

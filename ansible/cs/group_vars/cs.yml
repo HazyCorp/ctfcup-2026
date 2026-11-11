@@ -1,0 +1,68 @@
+# Checksystem (HackerDom/checksystem) for ctfcup: test deployment
+
+# The image is built on every host: base image + ../../checkers + cs.conf from the template
+cs_base_image: ghcr.io/hackerdom/checksystem:master  # pin by digest before the game
+cs_image: ctfcup-cs:latest
+cs_build_dir: /opt/cs/build
+# python packages for the checkers
+cs_checkers_pip_packages:
+  - requests
+
+# Game
+cs_ctf_name: CTFCup 2026
+cs_base_url: "http://{{ hostvars[groups['master'][0]]['ansible_host'] }}/"
+cs_round_length: 60
+cs_flag_life_time: 15
+# periods of the game in UTC, empty — endless game (for tests), for example:
+# cs_time: [["2026-12-05 09:00:00", "2026-12-05 17:00:00"]]
+cs_time: []
+
+# id — team number in the cloud (network 10.60.N.0/24)
+cs_teams:
+  - { id: 30, name: "Test Team 30" }
+
+# vm — last octet of the service vm in the team network (number from the cloud services.txt),
+# checkers go to 10.6X.Y.<vm>; path is relative to /app in the image
+cs_services:
+  - { id: 3, name: ping, vm: 3, tcp_port: 22, timeout: 10, path: checkers/ping/checker.py }
+
+# Scoring (values of 2023, limits are per team): see doc/scoring.md
+cs_scoring:
+  start_flag_price: 10
+  heating_speed: 1/18
+  max_flag_price: 30
+  cooling_down: 1/2
+  heating_flags_limit: "20 * {{ cs_teams | length }}"
+  cooling_submissions_limit: "500 * {{ cs_teams | length }}"
+  dying_rounds: 1000000  # must be huge, otherwise services are switched off during the game
+  dying_flag_price: 1
+
+# Processes
+cs_web_workers: 4            # hypnotoad workers of web (master) and flags hosts
+cs_default_worker_jobs: 4    # scoreboard and other jobs, on the master
+cs_checker_worker_instances: 1
+cs_checker_worker_jobs: 16   # parallel checkers per instance
+cs_limit_nofile: 10000
+
+# Database on the db host
+cs_pg_user: cs
+cs_pg_db: cs
+cs_pg_host: "{{ hostvars[groups['db'][0]]['private_ip'] }}"
+cs_pg_max_connections: 512
+cs_pg_shared_buffers: 1GB
+
+# VPN host in the jury VPC: team networks are routed through it (only master and checkers need it)
+cs_game_gateway: 10.10.10.2
+
+# Monitoring host (../monitoring) in the jury VPC: its exporters read nginx basic_status on the master
+# and the database as the read-only user cs_monitoring
+cs_monitoring_addr: 10.10.10.3
+cs_pg_monitoring_user: cs_monitoring
+
+# Secrets: generated into credentials/ near the playbooks on the first run (not in git)
+cs_pg_pass: "{{ lookup('ansible.builtin.password', playbook_dir + '/credentials/pg_pass', length=32, chars=['ascii_letters', 'digits']) }}"
+cs_flags_secret: "{{ lookup('ansible.builtin.password', playbook_dir + '/credentials/flags_secret', length=32, chars=['ascii_letters', 'digits']) }}"
+cs_admin_pass: "{{ lookup('ansible.builtin.password', playbook_dir + '/credentials/admin_pass', length=24, chars=['ascii_letters', 'digits']) }}"
+cs_postgres_uri: "postgresql://{{ cs_pg_user }}:{{ cs_pg_pass }}@{{ cs_pg_host }}/{{ cs_pg_db }}"
+# the same file is read by ../monitoring (postgres exporter)
+cs_pg_monitoring_pass: "{{ lookup('ansible.builtin.password', playbook_dir + '/credentials/pg_monitoring_pass', length=32, chars=['ascii_letters', 'digits']) }}"

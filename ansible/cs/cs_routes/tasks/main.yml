@@ -1,0 +1,22 @@
+# team networks are reachable through the VPN host in the jury VPC: checkers go to the services,
+# the master receives flags from teams and the watcher checks tcp ports
+- name: routes to the game network
+  copy:
+    dest: /etc/netplan/60-ctf-routes.yaml
+    mode: "0600"
+    content: |
+      # managed by ansible/cs
+      network:
+        version: 2
+        ethernets:
+          eth1:
+            routes:
+              - to: 10.60.0.0/14
+                via: {{ cs_game_gateway }}
+              - to: 10.80.0.0/14
+                via: {{ cs_game_gateway }}
+  register: cs_routes
+
+- name: apply routes
+  command: netplan apply
+  when: cs_routes.changed

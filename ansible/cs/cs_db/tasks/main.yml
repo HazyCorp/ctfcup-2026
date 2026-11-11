@@ -1,0 +1,77 @@
+- name: install postgresql
+  apt:
+    name: postgresql
+    update_cache: yes
+    state: present
+
+- name: postgresql version
+  shell: ls /etc/postgresql
+  register: cs_pg_versions
+  changed_when: false
+
+- name: postgresql config
+  copy:
+    dest: /etc/postgresql/{{ cs_pg_versions.stdout_lines[-1] }}/main/conf.d/cs.conf
+    content: |
+      # managed by ansible/cs
+      listen_addresses = 'localhost, {{ private_ip }}'
+      max_connections = {{ cs_pg_max_connections }}
+      shared_buffers = {{ cs_pg_shared_buffers }}
+      work_mem = 16MB
+      random_page_cost = 1.1
+  notify: restart postgresql
+
+# only the checksystem hosts, by their private addresses (in 2023 it was 0.0.0.0/0)
+- name: postgresql access for the checksystem hosts
+  blockinfile:
+    path: /etc/postgresql/{{ cs_pg_versions.stdout_lines[-1] }}/main/pg_hba.conf
+    marker: "# {mark} ansible/cs"
+    block: |
+      {% for host in groups['cs'] | unique %}
+      host {{ cs_pg_db }} {{ cs_pg_user }} {{ hostvars[host]['private_ip'] }}/32 scram-sha-256
+      {% endfor %}
+      {% if inventory_hostname in groups['flags'] %}
+      # containers on this host (flags hypnotoad) come from the docker bridge
+      host {{ cs_pg_db }} {{ cs_pg_user }} 172.17.0.0/16 scram-sha-256
+      {% endif %}
+      # postgres exporter on the monitoring host (read-only user)
+      host {{ cs_pg_db }} {{ cs_pg_monitoring_user }} {{ cs_monitoring_addr }}/32 scram-sha-256
+  notify: reload postgresql
+
+- name: postgresql is running
+  service: name=postgresql state=started enabled=yes
+
+- name: database user
+  shell: >
+    psql -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ cs_pg_user }}') THEN CREATE ROLE {{ cs_pg_user }} LOGIN; END IF;
+    END \$\$; ALTER ROLE {{ cs_pg_user }} WITH PASSWORD '{{ cs_pg_pass }}'"
+  become: yes
+  become_user: postgres
+  changed_when: false
+  no_log: true
+
+# read-only: pg_read_all_data survives reset_db (it recreates the tables, grants on tables would be lost)
+- name: database user for the monitoring
+  shell: >
+    psql -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ cs_pg_monitoring_user }}') THEN CREATE ROLE {{ cs_pg_monitoring_user }} LOGIN; END IF;
+    END \$\$; ALTER ROLE {{ cs_pg_monitoring_user }} WITH LOGIN CONNECTION LIMIT 5 PASSWORD '{{ cs_pg_monitoring_pass }}';
+    GRANT pg_monitor, pg_read_all_data TO {{ cs_pg_monitoring_user }}"
+  become: yes
+  become_user: postgres
+  changed_when: false
+  no_log: true
+
+- name: check database
+  command: psql -tAc "SELECT 1 FROM pg_database WHERE datname = '{{ cs_pg_db }}'"
+  become: yes
+  become_user: postgres
+  register: cs_db_exists
+  changed_when: false
+
+- name: database
+  command: createdb -O {{ cs_pg_user }} {{ cs_pg_db }}
+  become: yes
+  become_user: postgres
+  when: cs_db_exists.stdout != "1"
