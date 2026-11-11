@@ -10,5 +10,6 @@ python3.12 gen_rootpasswds_prod.py
 python3.12 gen_conf_client_entergame_prod.py
 python3.12 gen_conf_server_outside_prod.py
 python3.12 init_teams_prod.py
+python3.12 gen_router_passwds_prod.py
 
 exit 0

@@ -273,9 +273,28 @@ def cmd_get_vm_info(team, args):
     
     return "200 Ok", {"result": "ok", "msg": "\n".join(msglines)}
 
+def cmd_get_router_info(team, args):
+    net_state = open("%s/team%d/net_deploy_state" % (DB_PATH, team)).read().strip()
+
+    info = {"state": "not started", "address": "none", "ip": "none", "user": "root", "root passwd": "none"}
+
+    if net_state == "READY":
+        info["state"] = "running"
+        info["address"] = "team%d.%s" % (team, DOMAIN)
+        info["ip"] = "10.%d.%d.2" % (60 + team//256, team%256)
+        info["root passwd"] = open("%s/team%d/router_root_passwd.txt" % (DB_PATH, team)).read().strip()
+
+    msglines = []
+    for field in ["state", "address", "ip", "user", "root passwd"]:
+        msglines.append("  %-13s : %s" % (field, info[field]))
+    msglines.append("  ssh root@%s (or root@%s from the team network)" % (info["address"], info["ip"])
+                    if net_state == "READY" else "  the router is not created yet")
+
+    return "200 Ok", {"result": "ok", "msg": "\n".join(msglines)}
+
 def cmd_login(team, args):
     COMMANDS_WITHOUT_VM = ["list_vms", "help", "man",
-                           "get_team_openvpn_config", "oblaka"]
+                           "get_team_openvpn_config", "get_router_info", "oblaka"]
     COMMANDS_WITH_VM = ["create_vm", "get_vm_info", "open_vm", "isolate_vm",
                         "take_snapshot", "list_snapshots",
                         "restore_vm_from_snapshot", "remove_snapshot", "reboot_vm"]
@@ -338,6 +357,7 @@ def cmd_reboot_vm(team, args):
 def cmd_help(team, args):
     help_msg = """
   get_team_openvpn_config               - get openvpn config for your team members
+  get_router_info                       - get address and root password of your team router
   list_vms                              - list available vms
   create_vm <vm>                        - create vm
   get_vm_info <vm>                      - get info about vm
@@ -373,6 +393,11 @@ def cmd_man(team, args):
     Get ip and credentials:
       # get_vm_info <vm>
     Connect to vulnerable vm using ssh client.
+    Your team router (the gateway between your vms and the game network) is
+    yours too, get its address and root password:
+      # get_router_info
+    Do not remove the jury ssh key from the router, the cloud manages the
+    router with it (open_vm, isolate_vm).
   Step 5:
     After initial setup, make your first vm snapshot, so you can recover to
     that saved state later:
@@ -486,6 +511,7 @@ def application(environ, start_response):
         "get_team_openvpn_config": (cmd_get_team_openvpn_config, 0, False, True),
         #"get_team_wireguard_config": (cmd_get_team_wireguard_config, 0, False, True),
         "get_vm_info": (cmd_get_vm_info, 1, True, False),
+        "get_router_info": (cmd_get_router_info, 0, False, False),
         "open_vm": (cmd_open_vm, 0, True, True),
         "isolate_vm": (cmd_isolate_vm, 0, True, True),
         "take_snapshot": (cmd_take_snapshot, 2, True, True),

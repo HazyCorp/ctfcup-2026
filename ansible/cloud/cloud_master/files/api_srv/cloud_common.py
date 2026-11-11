@@ -23,7 +23,7 @@ SSH_OPTS = [
 ]
 
 SSH_DO_OPTS = SSH_OPTS + [
-    "-o", "Port=2222",
+    "-o", "Port=22",
     "-o", "User=root",
     "-o", "IdentityFile=%s" % DO_SSH_ID_FILE
 ]
@@ -101,6 +101,14 @@ def call_unitl_zero_exit(params, redirect_out_to_err=True, attempts=60, timeout=
         return True
 
     return None
+
+def set_router_root_password(team, ip):
+    """Sets the root password of the team router (teams log in to their router with it)"""
+    pass_hash = open("db/team%d/router_root_passwd_hash.txt" % team).read().strip()
+    if not re.fullmatch(r"[$./0-9A-Za-z]+", pass_hash):
+        return None
+    cmd = ["usermod -p '%s' root" % pass_hash]
+    return call_unitl_zero_exit(["ssh"] + SSH_DO_OPTS + [ip] + cmd)
 
 def get_available_services(only=None):
     try:

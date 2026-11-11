@@ -1,4 +1,4 @@
-The Cloud-server provides participants the console where they can do various actions with their vulnerable images: create, reboot, checkpoint and so on. The images are run in Digital Ocean. In addition to vulnerable image, for every team the special vm called team router is set up. This router contains the OpenVPN server allowing participants to enter the game network. Also the trafic between vulnerable image and game network flows through this router. Participants don't have SSH access to their router, but can connect or disconnect it from the game network using the cloud console.
+The Cloud-server provides participants the console where they can do various actions with their vulnerable images: create, reboot, checkpoint and so on. The images are run in Digital Ocean. In addition to vulnerable image, for every team the special vm called team router is set up. This router contains the OpenVPN server allowing participants to enter the game network. Also the trafic between vulnerable image and game network flows through this router. Participants have root access to their router (SSH on port 22, the password is shown by get_router_info in the cloud console) and can connect or disconnect it from the game network using the cloud console.
 
 Participants authenticate in the console by tokens, so they should be sent to them somehow, for example, using email or telegram bots.
 
@@ -69,7 +69,7 @@ The last thing to do for the webserver is to set up the password for cloud conso
 
 Both team VMs: vulnerable VM and router VM are deployed from snapshots, so the snapshots have to be created first. The snapshot for router is made only once.
 
-The router host should be created as a s-1vcpu-1gb (1 CPU and 1 GB RAM) droplet. Enter these commands to configure it:
+The router host should be created as a s-1vcpu-1gb (1 CPU and 1 GB RAM) droplet from the Ubuntu 22.04 image. Enter these commands to configure it:
 
 ```
 apt update && apt upgrade -y
@@ -82,13 +82,27 @@ echo 'net.nf_conntrack_max=524288' >> /etc/sysctl.conf
 echo 'net.netfilter.nf_conntrack_max=524288' >> /etc/sysctl.conf
 sysctl -p
 
-sed -i 's/#Port 22/Port 2222/' /etc/ssh/sshd_config
-systemctl restart sshd
+# SSH on port 22, root logs in with the password: teams get it with get_router_info in the cloud console,
+# the cloud sets it when it creates the router (create_team_instance.py) and logs in with do_deploy_key.
+# 00-ctf.conf is read before 50-cloud-init.conf and the first value wins, so cloud-init can't disable passwords
+cat > /etc/ssh/sshd_config.d/00-ctf.conf << 'EOF'
+Port 22
+PermitRootLogin yes
+PasswordAuthentication yes
+KbdInteractiveAuthentication no
+EOF
+sshd -t && systemctl restart ssh
 
+# nothing from the build in the image: cloud-init state and logs, shell history
+cloud-init clean --logs
+unset HISTFILE
+rm -f /root/.bash_history
 shutdown -P now
 ```
 
-To connect with SSH to this VM again in future, use port 2222 instead of 22.
+Teams have root on their router (it is the gateway between their vms and the game network), so the image must not
+contain anything secret: the router gets only the configs of its team from the cloud (server_outside and
+game_network). Do not put any keys or tokens on the builder droplet.
 
 After poweroff, use the Digital Ocean console to make the snapshot of this VM.
 
@@ -149,8 +163,8 @@ Some useful commands, for team 10 (to use them on other teams replace 10 with so
 
 ```
 ./create_team_instance.py 10               # creates the vm and router
-./switch_team_net_to_not_cloud.py 10       # disconnects the team from the central router
-./switch_team_net_to_cloud.py 10           # connects the team to the central router
+./isolate_network.py 10                    # disconnects the team from the central router (needed before deleting)
+./open_network.py 10                       # connects the team to the central router
 ./delete_team_instance_vm.py 10            # deletes vulnerable vm (not recovable)
 ./delete_team_instance_net.py 10           # deletes team router (not recovable)
 ./reboot_vm.py 10                          # reboots vulnerable vm

@@ -15,7 +15,7 @@ from do_tokens import DO_TOKENS
 from cloud_common import ( get_cloud_name, put_cloud_name, get_cloud_name,
                           log_progress, get_service_name_by_num, get_image_name,
                           call_unitl_zero_exit,SSH_OPTS, SSH_DO_OPTS,
-                          SSH_YA_OPTS)
+                          SSH_YA_OPTS, set_router_root_password)
 
 TEAM = int(sys.argv[1])
 VMNUM = int(sys.argv[2])
@@ -202,23 +202,10 @@ def main():
         #    log_stderr("start internal wg tun")
         #    return 1
 
-        # UNCOMMENT BEFORE THE GAME
-        #dest = "10.%d.%d.3" % (60 + TEAM//256, TEAM%256)
-        #cmd = ["iptables -t nat -A PREROUTING -d %s -p tcp " % ip +
-        #       "--dport 22 -j DNAT --to-destination %s:22" % dest]
-        #ret = call_unitl_zero_exit(["ssh"] + SSH_DO_OPTS + [ip] + cmd)
-        #if not ret:
-        #   log_stderr("unable to nat port 22")
-        #   return 1
-
-        log_progress("61%")
-
-        cmd = ["iptables -t nat -A POSTROUTING -o eth1 -p tcp " +
-               "-m tcp --dport 22 -j MASQUERADE"]
-        ret = call_unitl_zero_exit(["ssh"] + SSH_DO_OPTS + [ip] + cmd)
-        if not ret:
-           log_stderr("unable to masquerade port 22")
-           return 1
+        # teams log in to their router as root with the password from the cloud console (get_router_info)
+        if not set_router_root_password(TEAM, ip):
+            log_stderr("unable to set the router root password")
+            return 1
 
         log_progress("62%")
 
