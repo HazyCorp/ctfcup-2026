@@ -6,5 +6,12 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 RUN pip3 install --break-system-packages {{ cs_checkers_pip_packages | join(' ') }}
 
+# our patches of the checksystem (cs_image/files/patches); the build fails if a patch doesn't apply
+COPY patches /tmp/patches
+RUN set -e; cd /app; \
+    for p in /tmp/patches/*.patch; do echo "applying $p"; patch -p1 --forward --batch < "$p"; rm -f "$p"; done; \
+    perl -Ilib -c lib/CS/Command/manager.pm; \
+    rmdir /tmp/patches
+
 COPY c_s.conf /app/c_s.conf
 COPY checkers /app/checkers

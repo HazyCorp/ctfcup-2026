@@ -26,15 +26,18 @@ cs_teams:
 cs_services:
   - { id: 3, name: ping, vm: 3, tcp_port: 22, timeout: 10, path: checkers/ping/checker.py }
 
-# Scoring (values of 2023, limits are per team): see doc/scoring.md
+# Scoring: the formula before checksystem fef8a83 (patch cs_image/files/patches/old-scoring.patch), see doc/scoring.md:
+# flag price = number of teams, flag points start from 1. The phases don't affect the price any more, they only
+# show flag_base_amount on the board: keep the price constant and the limits unreachable (DYING switches the
+# service off after dying_rounds)
 cs_scoring:
-  start_flag_price: 10
-  heating_speed: 1/18
-  max_flag_price: 30
-  cooling_down: 1/2
-  heating_flags_limit: "20 * {{ cs_teams | length }}"
-  cooling_submissions_limit: "500 * {{ cs_teams | length }}"
-  dying_rounds: 1000000  # must be huge, otherwise services are switched off during the game
+  start_flag_price: "{{ cs_teams | length }}"
+  heating_speed: 0
+  max_flag_price: "{{ cs_teams | length }}"
+  cooling_down: 1
+  heating_flags_limit: 1000000000
+  cooling_submissions_limit: 1000000000
+  dying_rounds: 1000000
   dying_flag_price: 1
 
 # Processes

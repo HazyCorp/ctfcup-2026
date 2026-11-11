@@ -1,0 +1,36 @@
+ctfcup: the manager rereads services and vulns from the database every round, so the checker
+distribution (services.vulns, the vulns table) can be changed during the game without a restart.
+A service with an empty distribution or an unknown vuln number is skipped (logged) instead of
+breaking the whole round. Against HackerDom/checksystem master (image of 2025-07-16).
+
+--- a/lib/CS/Command/manager.pm
++++ b/lib/CS/Command/manager.pm
+@@ -40,6 +40,10 @@
+   $app->minion->enqueue(scoreboard => [$self->round]) if $game_status == -1;
+   return unless $game_status == 1;
+ 
++  # ctfcup: services and vulns are changed in the database during the game (versions of services),
++  # reread them every round instead of only at the start of the manager
++  $app->init;
++
+   my $db = $app->pg->db;
+   my $round = $db->insert('rounds', {n => \'(select max(n)+1 from rounds)'}, {returning => 'n'})->hash->{n};
+   $self->round($round);
+@@ -69,8 +73,17 @@
+   for my $team_id (@$teams) {
+     for my $service (values %{$app->services}) {
+       my $service_id = $service->{id};
++      # ctfcup: a broken distribution in the database must not stop the whole round
++      unless (@{$service->{vulns} // []}) {
++        $app->log->error("Service #$service_id: empty vulns distribution, skip it in round #$round");
++        next;
++      }
+       my $n       = $service->{vulns}->[$round % @{$service->{vulns}}];
+       my $vuln_id = $app->vulns->{$service_id}{$n};
++      unless ($vuln_id) {
++        $app->log->error("Service #$service_id: no vuln #$n in the vulns table, skip it in round #$round");
++        next;
++      }
+ 
+       if (!$active_services->{$service_id}) {
+         $self->skip_check({team_id => $team_id, service_id => $service_id, vuln_id => $vuln_id}, 111, 'Service was disabled.');

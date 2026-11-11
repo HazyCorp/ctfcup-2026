@@ -27,6 +27,14 @@
     mode: preserve
   register: cs_checkers
 
+# patches of the checksystem code, applied in the Dockerfile (a removed patch stays in the build catalog —
+# delete it there too)
+- name: checksystem patches
+  copy:
+    src: patches/
+    dest: "{{ cs_build_dir }}/patches/"
+  register: cs_patches
+
 - name: build image
   community.docker.docker_image:
     name: "{{ cs_image }}"
@@ -34,4 +42,4 @@
     build:
       path: "{{ cs_build_dir }}"
       pull: no
-    force_source: "{{ cs_dockerfile.changed or cs_config.changed or cs_checkers.changed }}"
+    force_source: "{{ cs_dockerfile.changed or cs_config.changed or cs_checkers.changed or cs_patches.changed }}"
