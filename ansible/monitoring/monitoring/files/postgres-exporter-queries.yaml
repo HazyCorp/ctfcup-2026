@@ -1,0 +1,131 @@
+# Queries of postgres-exporter about the game in the checksystem database (based on
+# checksystem/ansible/roles/monitoring/templates/queries.yaml). Metric name: <query name>_<column>.
+# "Last finished round" is the current round - 1: checks of a round end before the next one starts.
+
+cs_round:
+  query: select coalesce(max(n), 0) as current from rounds
+  metrics:
+    - current:
+        usage: GAUGE
+        description: Current round
+
+cs_runs:
+  query: |
+    select s.name as service, r.status::text as status, count(*) as count
+    from runs r join services s on s.id = r.service_id
+    where r.round = (select max(n) - 1 from rounds)
+    group by 1, 2
+  metrics:
+    - service:
+        usage: LABEL
+        description: Service
+    - status:
+        usage: LABEL
+        description: Check status (101 up, 102 corrupt, 103 mumble, 104 down, 110 checker error, 111 disabled)
+    - count:
+        usage: GAUGE
+        description: Checks of the last finished round by status
+
+cs_check:
+  query: |
+    select t.name as team, s.name as service, r.status
+    from runs r join teams t on t.id = r.team_id join services s on s.id = r.service_id
+    where r.round = (select max(n) - 1 from rounds)
+  metrics:
+    - team:
+        usage: LABEL
+        description: Team
+    - service:
+        usage: LABEL
+        description: Service
+    - status:
+        usage: GAUGE
+        description: Check status of the team service in the last finished round
+
+# all queue/state pairs are always present (0 instead of a missing series)
+cs_minion_jobs:
+  query: |
+    select q.queue, st.state, count(j.id) as count
+    from (values ('default'), ('checker')) as q(queue)
+      cross join (values ('inactive'), ('active'), ('failed')) as st(state)
+      left join minion_jobs j on j.queue = q.queue and j.state::text = st.state
+    group by 1, 2
+  metrics:
+    - queue:
+        usage: LABEL
+        description: Minion queue
+    - state:
+        usage: LABEL
+        description: Job state (inactive — waits for a worker)
+    - count:
+        usage: GAUGE
+        description: Minion jobs
+
+cs_checker:
+  query: |
+    select count(*) as finished,
+      coalesce(avg(extract(epoch from finished - started)), 0) as avg_seconds,
+      coalesce(max(extract(epoch from finished - started)), 0) as max_seconds,
+      coalesce(max(extract(epoch from started - delayed)), 0) as max_wait_seconds
+    from minion_jobs
+    where task = 'check' and state = 'finished' and finished > now() - interval '1 minute'
+  metrics:
+    - finished:
+        usage: GAUGE
+        description: Checks finished in the last minute
+    - avg_seconds:
+        usage: GAUGE
+        description: Average duration of a check (all checker runs of a team service) in the last minute
+    - max_seconds:
+        usage: GAUGE
+        description: Maximum duration of a check in the last minute
+    - max_wait_seconds:
+        usage: GAUGE
+        description: Maximum time a check waited for a free checker worker in the last minute
+
+cs_flags:
+  query: |
+    select (select count(*) from flags where ack) as installed,
+      (select count(*) from stolen_flags) as stolen
+  metrics:
+    - installed:
+        usage: COUNTER
+        description: Flags put to the services
+    - stolen:
+        usage: COUNTER
+        description: Accepted stolen flags
+
+cs_score:
+  query: |
+    select t.name as team, s.score, s.n as place
+    from scoreboard s join teams t on t.id = s.team_id
+    where s.round = (select max(round) from scoreboard)
+  metrics:
+    - team:
+        usage: LABEL
+        description: Team
+    - score:
+        usage: GAUGE
+        description: Score of the team
+    - place:
+        usage: GAUGE
+        description: Place of the team
+
+cs_service:
+  query: |
+    select s.name as service, a.phase::text as phase, a.active::int as active, a.flag_base_amount
+    from service_activity a join services s on s.id = a.service_id
+    where a.round = (select max(round) from service_activity)
+  metrics:
+    - service:
+        usage: LABEL
+        description: Service
+    - phase:
+        usage: LABEL
+        description: Scoring phase of the service
+    - active:
+        usage: GAUGE
+        description: The service is active
+    - flag_base_amount:
+        usage: GAUGE
+        description: Base price of a flag of the service

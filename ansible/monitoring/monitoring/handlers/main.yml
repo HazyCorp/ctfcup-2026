@@ -18,5 +18,12 @@
       - grafana
     state: restarted
 
+- name: restart postgres exporter
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    services:
+      - postgres-exporter
+    state: restarted
+
 - name: reload nginx
   service: name=nginx state=reloaded

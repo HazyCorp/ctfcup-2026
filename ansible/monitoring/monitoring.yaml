@@ -1,8 +1,11 @@
-# Prometheus, Grafana and node exporter on the monitoring host (listen only on localhost)
-# and node exporter on the VPN host (listens only on the private address, closed for teams).
+# Prometheus, Grafana and node exporter on the monitoring host (listen only on localhost),
+# exporters of the checksystem nginx and PostgreSQL there too (they scrape cs-master and cs-db over the jury VPC),
+# and node exporter on the VPN and checksystem hosts (listens only on the private address, closed for teams).
 #   ansible-playbook monitoring.yaml
 #   ansible-playbook monitoring.yaml --limit monitoring   # only the monitoring host
-- hosts: vpn
+# The checksystem side (nginx basic_status for the monitoring host, PostgreSQL user cs_monitoring)
+# is configured by ../cs/cs.yaml
+- hosts: vpn:cs
   gather_facts: no
   roles:
     - node_exporter

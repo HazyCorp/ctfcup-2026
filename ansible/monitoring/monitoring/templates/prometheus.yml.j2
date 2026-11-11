@@ -9,14 +9,15 @@ scrape_configs:
     static_configs:
       - targets: ["{{ monitoring_listen }}:9090"]
 
-  # label host is the private address of the host: dashboards are bound to it (VPN — host="10.10.10.2")
+  # label host is the private address of the host: dashboards are bound to it (VPN — host="10.10.10.2"),
+  # hostname — the name from the inventory (checksystem dashboard — hostname=~"cs-.*")
   - job_name: node
     static_configs:
       - targets: ["{{ monitoring_listen }}:9100"]
         labels:
           host: "{{ private_addr }}"
           hostname: "{{ inventory_hostname }}"
-{% for item in groups['vpn'] %}
+{% for item in groups['vpn'] + groups['cs'] %}
       - targets: ["{{ hostvars[item]['private_addr'] }}:9100"]
         labels:
           host: "{{ hostvars[item]['private_addr'] }}"
@@ -32,3 +33,16 @@ scrape_configs:
           host: "{{ hostvars[item]['private_addr'] }}"
           hostname: "{{ item }}"
 {% endfor %}
+
+  # exporters on this host for the checksystem: nginx of cs-master and the database on cs-db
+  - job_name: cs_nginx
+    static_configs:
+      - targets: ["{{ monitoring_listen }}:9113"]
+        labels:
+          hostname: cs-master
+
+  - job_name: cs_postgres
+    static_configs:
+      - targets: ["{{ monitoring_listen }}:9187"]
+        labels:
+          hostname: cs-db

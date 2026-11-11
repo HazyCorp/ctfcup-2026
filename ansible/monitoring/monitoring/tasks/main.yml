@@ -36,6 +36,17 @@
     mode: "0600"
   notify: recreate monitoring
 
+- name: checksystem database for postgres exporter
+  copy:
+    dest: "{{ monitoring_dir }}/postgres-exporter.env"
+    content: "DATA_SOURCE_NAME=postgresql://{{ cs_pg_monitoring_user }}:{{ cs_pg_monitoring_pass }}@{{ cs_pg_host }}:5432/{{ cs_pg_db }}?sslmode=disable\n"
+    mode: "0600"
+  notify: recreate monitoring
+
+- name: postgres exporter queries about the game
+  copy: src=postgres-exporter-queries.yaml dest={{ monitoring_dir }}/postgres-exporter-queries.yaml
+  notify: restart postgres exporter
+
 - name: prometheus config
   template: src=prometheus.yml.j2 dest={{ monitoring_dir }}/prometheus/prometheus.yml
   notify: restart prometheus

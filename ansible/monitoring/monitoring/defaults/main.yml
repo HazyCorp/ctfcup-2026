@@ -2,6 +2,8 @@
 prometheus_image: prom/prometheus:v3.5.0
 grafana_image: grafana/grafana:12.0.0
 node_exporter_image: quay.io/prometheus/node-exporter:v1.9.1
+nginx_exporter_image: nginx/nginx-prometheus-exporter:1.5.3
+postgres_exporter_image: quay.io/prometheuscommunity/postgres-exporter:v0.20.1
 
 monitoring_dir: /root/monitoring
 prometheus_retention: 30d
@@ -21,3 +23,11 @@ monitoring_allowed_networks:
 
 # Grafana admin password: generated on the first run into credentials/ near the playbook (not in git)
 grafana_admin_pass: "{{ lookup('ansible.builtin.password', playbook_dir + '/credentials/grafana_admin_pass', length=24, chars=['ascii_letters', 'digits']) }}"
+
+# Checksystem (../cs): nginx stub_status on cs-master and the database on cs-db, private addresses.
+# The read-only database user is created by ../cs/cs.yaml, the password file is shared with it
+cs_nginx_status_url: http://10.10.10.10/basic_status
+cs_pg_host: 10.10.10.9
+cs_pg_db: cs
+cs_pg_monitoring_user: cs_monitoring
+cs_pg_monitoring_pass: "{{ lookup('ansible.builtin.password', playbook_dir + '/../cs/credentials/pg_monitoring_pass', length=32, chars=['ascii_letters', 'digits']) }}"

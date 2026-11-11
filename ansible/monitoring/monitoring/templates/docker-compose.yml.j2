@@ -26,6 +26,27 @@ services:
     volumes:
       - /:/host:ro,rslave
 
+  # checksystem nginx on cs-master (requests, connections), see ../cs/cs_web
+  nginx-exporter:
+    image: {{ nginx_exporter_image }}
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - --nginx.scrape-uri={{ cs_nginx_status_url }}
+      - --web.listen-address={{ monitoring_listen }}:9113
+
+  # checksystem database on cs-db: standard metrics + the game from postgres-exporter-queries.yaml
+  postgres-exporter:
+    image: {{ postgres_exporter_image }}
+    network_mode: host
+    restart: unless-stopped
+    env_file: postgres-exporter.env
+    command:
+      - --web.listen-address={{ monitoring_listen }}:9187
+      - --extend.query-path=/queries.yaml
+    volumes:
+      - ./postgres-exporter-queries.yaml:/queries.yaml:ro
+
   grafana:
     image: {{ grafana_image }}
     network_mode: host
