@@ -1,0 +1,34 @@
+name: Update checkers
+
+# Analogue of hitbsecconf-ctf-2023 update-checkers.yaml. Rebuilds the checksystem
+# image with the current checkers and restarts the game processes. Our checker
+# update is `cs.yaml` (rebuilds the cs image, which bakes in checkers/) followed
+# by `cs-start.yaml` (recreates the containers) — see ansible/cs/cs.yaml.
+#
+# This does NOT drop the database (that is cs-init.yaml, deliberately not wired
+# into CI). It only replaces checker code and restarts, safe mid-game between
+# rounds. Still gated behind an explicit confirmation.
+#
+# Requires a self-hosted runner that is your checksystem control host: ansible
+# installed, ansible/cs/inventory.cfg reachable, ansible/cs/credentials present,
+# and SSH access to the cs hosts (the same box you normally run these from).
+on:
+  workflow_dispatch:
+    inputs:
+      approve:
+        description: "Rebuild cs image with current checkers and restart processes?"
+        type: boolean
+        required: true
+
+jobs:
+  update-checkers:
+    if: ${{ inputs.approve }}
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy checkers (rebuild cs image) and restart
+        working-directory: ansible/cs
+        run: |
+          set -euo pipefail
+          ansible-playbook cs.yaml
+          ansible-playbook cs-start.yaml

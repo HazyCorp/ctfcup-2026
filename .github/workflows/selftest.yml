@@ -1,0 +1,87 @@
+name: Self-test services
+
+# Analogue of hitbsecconf-ctf-2023 .github/workflows/check_keys.yaml.
+# Runs on GitHub-hosted runners, needs no secrets and never touches the cloud:
+#   - guard:    every service dir is free of checker/exploit/flag material;
+#   - selftest: each example version builds, its checker passes it (101),
+#               and its exploit really steals the planted flag.
+on:
+  push:
+    paths:
+      - "services/**"
+      - "checkers/**"
+      - "sploits/**"
+      - "vuln_images/check_service_dir.sh"
+      - ".github/workflows/selftest.yml"
+      - ".github/scripts/selftest_example.sh"
+  pull_request:
+    paths:
+      - "services/**"
+      - "checkers/**"
+      - "sploits/**"
+      - "vuln_images/check_service_dir.sh"
+      - ".github/workflows/selftest.yml"
+      - ".github/scripts/selftest_example.sh"
+  workflow_dispatch:
+
+jobs:
+  # Fast, no Docker: refuse any service dir that would leak checker/exploit/flag
+  # material into a team image. Covers every service, not just example.
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan all service dirs
+        run: |
+          set -euo pipefail
+          rc=0
+          mapfile -t dirs < <(find services -type f \
+            \( -name docker-compose.yml -o -name docker-compose.yaml \) -printf '%h\n' | sort -u)
+          if [ "${#dirs[@]}" -eq 0 ]; then echo "no service dirs found" >&2; exit 1; fi
+          for d in "${dirs[@]}"; do
+            bash vuln_images/check_service_dir.sh "$d" || rc=1
+          done
+          exit $rc
+
+  # Build each example version, confirm checker (101) and exploit (steals flag).
+  selftest:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [v1, v2, v3, v4]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and start example ${{ matrix.version }}
+        working-directory: services/example/${{ matrix.version }}
+        run: |
+          docker compose build
+          docker compose up -d
+
+      - name: Wait for the service to become healthy
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
+              echo "healthy after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "service did not become healthy in 30s" >&2
+          exit 1
+
+      - name: Checker and exploit self-test
+        run: bash .github/scripts/selftest_example.sh ${{ matrix.version }}
+
+      - name: Leak guard on the service dir
+        run: bash vuln_images/check_service_dir.sh services/example/${{ matrix.version }}
+
+      - name: Service logs (on failure)
+        if: failure()
+        working-directory: services/example/${{ matrix.version }}
+        run: docker compose logs --no-color
+
+      - name: Tear down
+        if: always()
+        working-directory: services/example/${{ matrix.version }}
+        run: docker compose down -v

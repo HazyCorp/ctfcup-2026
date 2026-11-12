@@ -1,0 +1,81 @@
+name: Build service image
+
+# Analogue of hitbsecconf-ctf-2023 build-and-deploy-service-image.yml, trimmed to
+# "build only". Builds the DigitalOcean snapshot for one service version with
+# packer and reports the snapshot id. It does NOT commit do_vulnimages.json and
+# does NOT touch the cloud — you update and commit the init image id yourself
+# (see doc/updates.md). HITB's deploy / recreate-vms steps were disabled there
+# too; the game-reset workflow is intentionally not ported.
+#
+# Requires a self-hosted runner that has packer installed and outbound access to
+# the DigitalOcean API, plus a repository secret DO_API_TOKEN.
+on:
+  workflow_dispatch:
+    inputs:
+      service:
+        description: "Service name (directory under services/)"
+        required: true
+        default: "example"
+      version:
+        description: "Version vN (leave empty for a single-version service)"
+        required: false
+        default: "v1"
+
+jobs:
+  build-image:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve the service source dir
+        id: src
+        run: |
+          set -euo pipefail
+          if [ -n "${{ inputs.version }}" ]; then
+            dir="services/${{ inputs.service }}/${{ inputs.version }}"
+          else
+            dir="services/${{ inputs.service }}"
+          fi
+          [ -d "$dir" ] || { echo "no such service dir: $dir" >&2; exit 1; }
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: Leak guard (controller-side, before spending a droplet)
+        run: bash vuln_images/check_service_dir.sh "${{ steps.src.outputs.dir }}"
+
+      - name: packer init
+        working-directory: vuln_images
+        run: packer init image.pkr.hcl
+
+      - name: packer build
+        working-directory: vuln_images
+        env:
+          DO_API_TOKEN: ${{ secrets.DO_API_TOKEN }}
+        run: |
+          packer build \
+            -var "api_token=$DO_API_TOKEN" \
+            -var "service=${{ inputs.service }}" \
+            -var "version=${{ inputs.version }}" \
+            .
+
+      - name: Report snapshot id
+        working-directory: vuln_images
+        run: |
+          set -euo pipefail
+          id=$(python3 -c "import json; m=json.load(open('manifest.json')); print(m['builds'][-1]['artifact_id'].split(':')[-1])")
+          tag="${{ inputs.service }}${{ inputs.version && format('-{0}', inputs.version) || '' }}"
+          echo "Built $tag -> snapshot $id"
+          {
+            echo "### Image built"
+            echo ""
+            echo "| service | version | snapshot id |"
+            echo "|---|---|---|"
+            echo "| ${{ inputs.service }} | ${{ inputs.version || '(single)' }} | \`$id\` |"
+            echo ""
+            if [ "${{ inputs.version }}" = "v1" ] || [ -z "${{ inputs.version }}" ]; then
+              echo "This is the **init** version: put \`{\"${{ inputs.service }}\": $id}\` into"
+              echo "\`ansible/cloud/cloud_master/files/api_srv/do_vulnimages.json\` and commit it."
+            else
+              echo "Non-init version — used at update time (cloud rebuild + checker switch), not in do_vulnimages.json."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f manifest.json
