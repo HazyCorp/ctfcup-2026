@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Dumps of the checksystem database
+
+[Timer]
+OnCalendar={{ cs_backup_on_calendar }}
+AccuracySec=5s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Dump of the checksystem database from the local replica
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+# dumps contain team tokens and flags
+UMask=0077
+Nice=10
+ExecStart=/usr/local/bin/cs-db-backup
+# metrics for node exporter, also after a failed dump; "+": as root (the textfile catalog of node exporter)
+ExecStopPost=+/usr/local/bin/cs-db-backup-metrics

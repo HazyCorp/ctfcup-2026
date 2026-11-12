@@ -1,0 +1,5 @@
+- name: restart postgresql
+  service: name=postgresql state=restarted
+
+- name: restart backup timer
+  systemd: name=cs-db-backup.timer state=restarted daemon_reload=yes

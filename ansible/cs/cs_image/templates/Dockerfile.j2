@@ -2,9 +2,14 @@
 FROM {{ cs_base_image }}
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends python3 python3-pip && \
+    apt-get install -y --no-install-recommends python3 python3-pip {{ cs_checkers_apt_packages | join(' ') }} && \
     rm -rf /var/lib/apt/lists/*
 RUN pip3 install --break-system-packages {{ cs_checkers_pip_packages | join(' ') }}
+
+# requirements.txt of all checkers in one file (cs_image task): before the code of the checkers,
+# so that a change of a checker doesn't rebuild its dependencies; a version conflict fails the build
+COPY checkers-requirements.txt /tmp/checkers-requirements.txt
+RUN pip3 install --break-system-packages -r /tmp/checkers-requirements.txt && rm -f /tmp/checkers-requirements.txt
 
 # our patches of the checksystem (cs_image/files/patches); the build fails if a patch doesn't apply
 COPY patches /tmp/patches

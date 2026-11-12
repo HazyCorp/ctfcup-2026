@@ -6,7 +6,7 @@
 # After changes in checkers, teams or services: cs.yaml + cs-start.yaml
 # (new teams or services also need cs-init.yaml, it is possible only before the game)
 
-- hosts: cs
+- hosts: cs:!db_backup
   gather_facts: no
   roles:
     - cs_image
@@ -15,6 +15,12 @@
   gather_facts: no
   roles:
     - cs_db
+
+# after cs_db: the replica needs the replication user and slot on the primary
+- hosts: db_backup
+  gather_facts: no
+  roles:
+    - cs_db_backup
 
 - hosts: master
   gather_facts: no

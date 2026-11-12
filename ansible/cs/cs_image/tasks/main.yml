@@ -18,6 +18,15 @@
   template: src=cs.conf.j2 dest={{ cs_build_dir }}/c_s.conf mode=0600
   register: cs_config
 
+# all checkers/*/requirements.txt in one file (fileglob doesn't expand * in a catalog name, so a shell on the controller)
+- name: requirements of the checkers
+  copy:
+    dest: "{{ cs_build_dir }}/checkers-requirements.txt"
+    content: |
+      # requirements.txt of the checkers (ansible/cs, cs_image)
+      {{ lookup('ansible.builtin.pipe', 'cd ' + playbook_dir + '/../../checkers && for f in */requirements.txt; do [ -f "$f" ] && echo "# ${f%%/*}" && cat "$f"; done; true') }}
+  register: cs_checkers_requirements
+
 # copy instead of synchronize: works through the same ssh connection as ansible.
 # Removed checkers are not deleted from the build catalog (they just stay unused in the image)
 - name: checkers
@@ -42,4 +51,4 @@
     build:
       path: "{{ cs_build_dir }}"
       pull: no
-    force_source: "{{ cs_dockerfile.changed or cs_config.changed or cs_checkers.changed or cs_patches.changed }}"
+    force_source: "{{ cs_dockerfile.changed or cs_config.changed or cs_checkers.changed or cs_patches.changed or cs_checkers_requirements.changed }}"

@@ -21,14 +21,28 @@
       random_page_cost = 1.1
   notify: restart postgresql
 
+# for the replica on the backup host: WAL is kept for its slot, but not more than the limit
+# (a separate file: these settings need only a reload, not a restart)
+- name: postgresql replication config
+  copy:
+    dest: /etc/postgresql/{{ cs_pg_versions.stdout_lines[-1] }}/main/conf.d/cs-replication.conf
+    content: |
+      # managed by ansible/cs
+      max_slot_wal_keep_size = {{ cs_pg_max_slot_wal_keep_size }}
+  notify: reload postgresql
+
 # only the checksystem hosts, by their private addresses (in 2023 it was 0.0.0.0/0)
 - name: postgresql access for the checksystem hosts
   blockinfile:
     path: /etc/postgresql/{{ cs_pg_versions.stdout_lines[-1] }}/main/pg_hba.conf
     marker: "# {mark} ansible/cs"
     block: |
-      {% for host in groups['cs'] | unique %}
+      {% for host in groups['cs'] | difference(groups['db_backup'] | default([])) | unique | sort %}
       host {{ cs_pg_db }} {{ cs_pg_user }} {{ hostvars[host]['private_ip'] }}/32 scram-sha-256
+      {% endfor %}
+      # streaming replication to the backup host
+      {% for host in groups['db_backup'] | default([]) %}
+      host replication {{ cs_pg_replication_user }} {{ hostvars[host]['private_ip'] }}/32 scram-sha-256
       {% endfor %}
       {% if inventory_hostname in groups['flags'] %}
       # containers on this host (flags hypnotoad) come from the docker bridge
@@ -62,6 +76,28 @@
   become_user: postgres
   changed_when: false
   no_log: true
+
+- name: replication user for the backup host
+  shell: >
+    psql -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ cs_pg_replication_user }}') THEN CREATE ROLE {{ cs_pg_replication_user }}; END IF;
+    END \$\$; ALTER ROLE {{ cs_pg_replication_user }} WITH LOGIN REPLICATION CONNECTION LIMIT 5 PASSWORD '{{ cs_pg_replication_pass }}'"
+  become: yes
+  become_user: postgres
+  changed_when: false
+  no_log: true
+  when: groups['db_backup'] | default([]) | length > 0
+
+# the primary keeps WAL until the replica got it (limited by max_slot_wal_keep_size)
+- name: replication slot for the backup host
+  command: >
+    psql -v ON_ERROR_STOP=1 -tAc "SELECT pg_create_physical_replication_slot('{{ cs_pg_replication_slot }}')
+    WHERE NOT EXISTS (SELECT FROM pg_replication_slots WHERE slot_name = '{{ cs_pg_replication_slot }}')"
+  become: yes
+  become_user: postgres
+  register: cs_slot
+  changed_when: cs_slot.stdout | length > 0
+  when: groups['db_backup'] | default([]) | length > 0
 
 - name: check database
   command: psql -tAc "SELECT 1 FROM pg_database WHERE datname = '{{ cs_pg_db }}'"

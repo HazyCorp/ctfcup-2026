@@ -1,0 +1,44 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# Dump of the checksystem database from the local replica (systemd cs-db-backup.timer, as postgres).
+# Keeps the last {{ cs_backup_keep_recent }} dumps, older ones — only those made at HH:00 (at most {{ cs_backup_keep_hourly }}),
+# and deletes the oldest ones when there is less than {{ cs_backup_min_free_mb }} MB free.
+# Restore: see doc/checksystem.md («Бэкапы базы»): pg_restore -d {{ cs_pg_db }} <dump>
+set -euo pipefail
+
+DIR={{ cs_backup_dir }}
+cd "$DIR"
+
+ts=$(date -u +%Y%m%d-%H%M)
+part=".cs-$ts.dump.part"
+pg_dump -Fc -d {{ cs_pg_db }} -f "$part"
+mv "$part" "cs-$ts.dump"
+
+# the replica must still be a replica and follow the primary
+read -r recovery lag <<< "$(psql -d {{ cs_pg_db }} -tA -F' ' -c \
+  "SELECT pg_is_in_recovery(), coalesce(round(extract(epoch FROM now() - pg_last_xact_replay_timestamp())), -1)")"
+echo "cs-$ts.dump $(du -k "cs-$ts.dump" | cut -f1) KB, in recovery: $recovery, last replayed transaction: ${lag}s ago"
+[ "$recovery" = t ] || echo "WARNING: the database is not a replica any more (promoted?)"
+
+# retention, one file at a time
+n=0
+hourly=0
+for f in $(ls -1 cs-*.dump | sort -r); do
+  n=$((n + 1))
+  [ $n -le {{ cs_backup_keep_recent }} ] && continue
+  minute=${f:14:2}   # cs-YYYYmmdd-HHMM.dump
+  if [ "$minute" = 00 ] && [ $hourly -lt {{ cs_backup_keep_hourly }} ]; then
+    hourly=$((hourly + 1))
+    continue
+  fi
+  rm -f -- "$f"
+done
+
+# free space guard: the oldest dumps go first, the last 3 are always kept
+while [ "$(df -Pm "$DIR" | awk 'NR == 2 {print $4}')" -lt {{ cs_backup_min_free_mb }} ] && [ "$(ls -1 cs-*.dump | wc -l)" -gt 3 ]; do
+  oldest=$(ls -1 cs-*.dump | sort | head -1)
+  echo "WARNING: less than {{ cs_backup_min_free_mb }} MB free, deleting $oldest"
+  rm -f -- "$oldest"
+done
+
+date -u +%FT%TZ > last_ok

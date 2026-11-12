@@ -1,0 +1,85 @@
+# Backup host: a streaming replica (hot standby) of the checksystem database and its dumps every 5 minutes.
+# The replica follows the primary with almost no lag (also mistakes like reset_db), the dumps keep the history.
+
+- name: install postgresql
+  apt:
+    name: postgresql
+    update_cache: yes
+    state: present
+
+- name: postgresql version
+  shell: ls /etc/postgresql
+  register: cs_pg_versions
+  changed_when: false
+
+- name: replica paths
+  set_fact:
+    cs_pg_version: "{{ cs_pg_versions.stdout_lines[-1] }}"
+    cs_pg_data: /var/lib/postgresql/{{ cs_pg_versions.stdout_lines[-1] }}/main
+
+# hot standby requires max_connections not less than on the primary;
+# hot_standby_feedback: long dumps are not cancelled by the replay of the primary changes
+- name: replica config
+  copy:
+    dest: /etc/postgresql/{{ cs_pg_version }}/main/conf.d/cs-replica.conf
+    content: |
+      # managed by ansible/cs
+      listen_addresses = 'localhost'
+      max_connections = {{ cs_pg_max_connections }}
+      hot_standby = on
+      hot_standby_feedback = on
+  notify: restart postgresql
+
+- name: password of the replication user
+  copy:
+    dest: /var/lib/postgresql/.pgpass
+    content: "{{ cs_pg_host }}:5432:replication:{{ cs_pg_replication_user }}:{{ cs_pg_replication_pass }}\n"
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  no_log: true
+
+- name: is it a replica already
+  stat: path={{ cs_pg_data }}/standby.signal
+  register: cs_standby
+
+# the first time: a base backup of the primary into a new catalog, then it replaces the empty cluster of the
+# package (kept aside as main.initdb, nothing is deleted); -R writes standby.signal and primary_conninfo
+- name: base backup of the primary
+  when: not cs_standby.stat.exists
+  block:
+    - name: stop postgresql
+      service: name=postgresql state=stopped
+
+    - name: base backup
+      command: >
+        pg_basebackup -h {{ cs_pg_host }} -U {{ cs_pg_replication_user }} -w
+        -D {{ cs_pg_data }}.new -X stream -S {{ cs_pg_replication_slot }} -R -c fast
+      become: yes
+      become_user: postgres
+
+    - name: replace the empty cluster with the base backup
+      shell: mv {{ cs_pg_data }} {{ cs_pg_data }}.initdb && mv {{ cs_pg_data }}.new {{ cs_pg_data }}
+
+- name: postgresql is running
+  service: name=postgresql state=started enabled=yes
+
+- name: dumps catalog
+  file: path={{ cs_backup_dir }} state=directory owner=postgres group=postgres mode="0700"
+
+- name: dump script
+  template: src=cs-db-backup.j2 dest=/usr/local/bin/cs-db-backup mode="0755"
+
+# for node exporter (../monitoring), the textfile catalog of the Ubuntu package
+- name: metrics script
+  template: src=cs-db-backup-metrics.j2 dest=/usr/local/bin/cs-db-backup-metrics mode="0755"
+
+- name: dump service and timer
+  template: src={{ item }}.j2 dest=/etc/systemd/system/{{ item }}
+  loop:
+    - cs-db-backup.service
+    - cs-db-backup.timer
+  notify: restart backup timer
+
+- name: dump timer is enabled
+  systemd: name=cs-db-backup.timer state=started enabled=yes daemon_reload=yes
