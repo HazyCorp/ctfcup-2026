@@ -16,8 +16,7 @@ variable "api_token" {
 
 # Which service and which version to bake into the image. The service sources
 # live in the top-level services/<service>/<version>/ (next to checkers/ and
-# sploits/) and are deployed to /home/<service>/. For a service with a single
-# version, use services/<service>/ and set version="".
+# sploits/) and are deployed to /home/<service>/. Every service is versioned.
 variable "service" {
   type    = string
   default = "example"
@@ -26,14 +25,17 @@ variable "service" {
 variable "version" {
   type    = string
   default = "v1"
+
+  validation {
+    condition     = can(regex("^v[0-9]+$", var.version))
+    error_message = "The version must be vN (v1, v2, ...): every service is versioned."
+  }
 }
 
 locals {
   # services/ sits next to this top-level vuln_images/ directory
-  services_root = "${path.root}/../services"
-  # services/<service>/<version>/  (or services/<service>/ when version is empty)
-  src_dir = var.version == "" ? "${local.services_root}/${var.service}/" : "${local.services_root}/${var.service}/${var.version}/"
-  tag     = var.version == "" ? var.service : "${var.service}-${var.version}"
+  src_dir = "${path.root}/../services/${var.service}/${var.version}/"
+  tag     = "${var.service}-${var.version}"
 }
 
 source "digitalocean" "vuln_image" {

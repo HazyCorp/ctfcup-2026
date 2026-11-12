@@ -1,11 +1,15 @@
 name: Build service image
 
-# Analogue of hitbsecconf-ctf-2023 build-and-deploy-service-image.yml, trimmed to
-# "build only". Builds the DigitalOcean snapshot for one service version and
-# reports the snapshot id. It does NOT commit do_vulnimages.json and does NOT
-# touch the cloud — you update and commit the init image id yourself (see
-# doc/updates.md). HITB's deploy / recreate-vms steps were disabled there too;
-# the game-reset workflow is intentionally not ported.
+# Analogue of hitbsecconf-ctf-2023 build-and-deploy-service-image.yml. Builds the
+# DigitalOcean snapshot for one service version and reports the snapshot id.
+# Built from the default branch, it also commits the id into do_vulnimages.json:
+#   <service>_<version>  every build, for reference;
+#   <service>            the image new / restored team VMs get. Set by the first
+#                        v1 build and moved by a rebuild of the version it points
+#                        to; switching to another version is a manual edit.
+# It does NOT deploy that file to the cloud master: run
+# `ansible-playbook cloud_master.yaml` yourself. HITB's deploy / recreate-vms
+# steps were disabled there too; the game-reset workflow is intentionally not ported.
 #
 # The DigitalOcean token never reaches GitHub or this job. The job only streams
 # services/<service>/<version>/ as a tar archive to /usr/local/sbin/build-image,
@@ -22,17 +26,21 @@ on:
         required: true
         default: "example"
       version:
-        description: "Version vN (leave empty for a single-version service)"
-        required: false
+        description: "Version: v1, v2, ... (directory under services/<service>/)"
+        required: true
         default: "v1"
 
 jobs:
   build-image:
     runs-on: self-hosted
     timeout-minutes: 90
+    permissions:
+      contents: write   # commit do_vulnimages.json
     env:
       SERVICE: ${{ inputs.service }}
       VERSION: ${{ inputs.version }}
+      BRANCH: ${{ github.event.repository.default_branch }}
+      VULNIMAGES: ansible/cloud/cloud_master/files/api_srv/do_vulnimages.json
     steps:
       - uses: actions/checkout@v4
 
@@ -40,7 +48,8 @@ jobs:
         id: src
         run: |
           set -euo pipefail
-          if [ -n "$VERSION" ]; then dir="services/$SERVICE/$VERSION"; else dir="services/$SERVICE"; fi
+          [[ "$VERSION" =~ ^v[0-9]+$ ]] || { echo "version must be vN (v1, v2, ...), got '$VERSION'" >&2; exit 1; }
+          dir="services/$SERVICE/$VERSION"
           [ -d "$dir" ] || { echo "no such service dir: $dir" >&2; exit 1; }
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
@@ -48,31 +57,93 @@ jobs:
         run: bash vuln_images/check_service_dir.sh "${{ steps.src.outputs.dir }}"
 
       - name: Build the image (as builder)
+        id: build
         env:
           DIR: ${{ steps.src.outputs.dir }}
         run: |
           set -euo pipefail
           tar -C "$DIR" -cf - . | sudo -n -u builder /usr/local/sbin/build-image "$SERVICE" "$VERSION" > "$RUNNER_TEMP/build-result"
           cat "$RUNNER_TEMP/build-result"
+          id="$(sed -n 's/^snapshot_id=//p' "$RUNNER_TEMP/build-result")"
+          [[ "$id" =~ ^[0-9]+$ ]] || { echo "no snapshot id in the builder output" >&2; exit 1; }
+          echo "snapshot_id=$id" >> "$GITHUB_OUTPUT"
 
-      - name: Report snapshot id
+      # Only from the default branch, so a build from another branch never
+      # touches do_vulnimages.json.
+      - name: Record the image in do_vulnimages.json
+        id: commit
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          SNAPSHOT_ID: ${{ steps.build.outputs.snapshot_id }}
         run: |
           set -euo pipefail
-          id="$(sed -n 's/^snapshot_id=//p' "$RUNNER_TEMP/build-result")"
-          tag="$(sed -n 's/^tag=//p' "$RUNNER_TEMP/build-result")"
-          [ -n "$id" ] || { echo "no snapshot id in the builder output" >&2; exit 1; }
-          echo "Built $tag -> snapshot $id"
+          git fetch -q --no-tags origin "$BRANCH"
+          git checkout -q -B "$BRANCH" "origin/$BRANCH"
+          python3 - <<'PY'
+          import json, os
+          path, service, version = os.environ["VULNIMAGES"], os.environ["SERVICE"], os.environ["VERSION"]
+          snap = int(os.environ["SNAPSHOT_ID"])
+          with open(path) as f:
+              images = json.load(f)
+          key = f"{service}_{version}"
+          previous = images.get(key)
+          images[key] = snap
+          active = images.get(service)
+          if active is None and version == "v1":
+              images[service] = snap          # the first v1 build becomes the active image
+          elif active is not None and active == previous:
+              images[service] = snap          # rebuilt the active version: keep pointing at it
+          with open(path, "w") as f:
+              f.write(json.dumps(images, indent=4, sort_keys=True) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"active={images.get(service, '')}\n")
+              out.write(f"switched={'yes' if images.get(service) != active else 'no'}\n")
+          PY
+          if git diff --quiet -- "$VULNIMAGES"; then
+            echo "do_vulnimages.json already has ${SERVICE}_${VERSION}=$SNAPSHOT_ID"; exit 0
+          fi
+          # identity also for the rebase below
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "[$SERVICE] image $VERSION -> snapshot $SNAPSHOT_ID" -- "$VULNIMAGES"
+          # the branch may have moved during the build: rebase and retry
+          for i in 1 2 3; do
+            git push -q origin "HEAD:$BRANCH" && break
+            [ "$i" -lt 3 ] || { echo "push to $BRANCH failed" >&2; exit 1; }
+            git pull -q --rebase origin "$BRANCH"
+          done
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Report
+        env:
+          SNAPSHOT_ID: ${{ steps.build.outputs.snapshot_id }}
+          COMMIT_RAN: ${{ steps.commit.outcome }}
+          COMMIT_SHA: ${{ steps.commit.outputs.sha }}
+          ACTIVE: ${{ steps.commit.outputs.active }}
+          SWITCHED: ${{ steps.commit.outputs.switched }}
+        run: |
+          set -euo pipefail
           {
             echo "### Image built"
             echo ""
-            echo "| service | version | snapshot id | commit |"
+            echo "| service | version | snapshot id | built from |"
             echo "|---|---|---|---|"
-            echo "| $SERVICE | ${VERSION:-(single)} | \`$id\` | \`$GITHUB_SHA\` |"
+            echo "| $SERVICE | $VERSION | \`$SNAPSHOT_ID\` | \`$GITHUB_REF_NAME\` @ \`${GITHUB_SHA:0:7}\` |"
             echo ""
-            if [ "$VERSION" = "v1" ] || [ -z "$VERSION" ]; then
-              echo "This is the **init** version: put \`{\"$SERVICE\": $id}\` into"
-              echo "\`ansible/cloud/cloud_master/files/api_srv/do_vulnimages.json\` and commit it."
+            if [ "$COMMIT_RAN" != "success" ]; then
+              echo "Built from \`$GITHUB_REF_NAME\`, not \`$BRANCH\`: do_vulnimages.json NOT updated."
+            elif [ -z "$COMMIT_SHA" ]; then
+              echo "do_vulnimages.json already had \`${SERVICE}_${VERSION}\` = \`$SNAPSHOT_ID\`."
             else
-              echo "Non-init version — used at update time (cloud rebuild + checker switch), not in do_vulnimages.json."
+              echo "do_vulnimages.json on \`$BRANCH\` (\`${COMMIT_SHA:0:7}\`): \`${SERVICE}_${VERSION}\` = \`$SNAPSHOT_ID\`."
+              if [ "$SWITCHED" = "yes" ]; then
+                echo ""
+                echo "**Active image \`$SERVICE\` is now \`$ACTIVE\`** (new / restored team VMs get it)."
+                echo "Deploy: \`cd ansible/cloud && ansible-playbook cloud_master.yaml\`."
+              else
+                echo ""
+                echo "Active image \`$SERVICE\` unchanged: \`${ACTIVE:-none}\`. To switch to this version, set"
+                echo "\`\"$SERVICE\": $SNAPSHOT_ID\` in do_vulnimages.json, commit and deploy (\`ansible-playbook cloud_master.yaml\`)."
+              fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"

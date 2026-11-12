@@ -12,17 +12,17 @@ packer init image.pkr.hcl
 packer build -var "api_token=<DO token>" -var "service=example" -var "version=v1" .
 ```
 
-The snapshot is `<service>-<version>-<timestamp>`. Put the **v1** id into
-`../ansible/cloud/cloud_master/files/api_srv/do_vulnimages.json` (`{"<service>": <id>}`);
-other versions are for in-game updates. A single-version service lives in
-`services/<service>/` and is built with `-var "version="`.
+The snapshot is `<service>-<version>-<timestamp>`. In
+`../ansible/cloud/cloud_master/files/api_srv/do_vulnimages.json`, `<service>` is the image new
+and restored team VMs get (switched at update time), `<service>_<version>` is for reference.
 
 The build fails if the service dir holds a checker, exploit, flag or cache
 (`check_service_dir.sh`, see `../services/README.md`).
 
 ## CI
 
-`.github/workflows/build-service-image.yml` builds on the runner via `builder/` (the DO token stays there).
+`.github/workflows/build-service-image.yml` builds on the runner via `builder/` (the DO token stays there);
+a build from `master` records its id in `do_vulnimages.json`.
 After changing this directory: `builder/deploy.sh root@161.35.95.249`.
 
 ## Service layout
