@@ -1,0 +1,142 @@
+packer {
+  required_plugins {
+    digitalocean = {
+      version = ">= 1.0.0"
+      source  = "github.com/hashicorp/digitalocean"
+    }
+  }
+}
+
+variable "api_token" {
+  type = string
+}
+
+# Which service and which version to bake into the image. The service sources
+# live in the top-level services/<service>/<version>/ (next to checkers/ and
+# sploits/) and are deployed to /home/<service>/. For a service with a single
+# version, use services/<service>/ and set version="".
+variable "service" {
+  type    = string
+  default = "example"
+}
+
+variable "version" {
+  type    = string
+  default = "v1"
+}
+
+locals {
+  # services/ sits next to this top-level vuln_images/ directory
+  services_root = "${path.root}/../services"
+  # services/<service>/<version>/  (or services/<service>/ when version is empty)
+  src_dir = var.version == "" ? "${local.services_root}/${var.service}/" : "${local.services_root}/${var.service}/${var.version}/"
+  tag     = var.version == "" ? var.service : "${var.service}-${var.version}"
+}
+
+source "digitalocean" "vuln_image" {
+  droplet_name  = "${local.tag}-{{timestamp}}"
+  snapshot_name = "${local.tag}-{{timestamp}}"
+  api_token     = var.api_token
+  image         = "ubuntu-22-04-x64"
+  region        = "ams3"
+  size          = "s-2vcpu-4gb"
+  ssh_username  = "root"
+}
+
+build {
+  sources = ["source.digitalocean.vuln_image"]
+
+  # GUARD (controller-side): never bake checker/exploit/flag material into the
+  # image. Runs first, so a dirty service dir fails the build before the long
+  # apt/docker steps. The same script is re-run on the VM after the copy below.
+  provisioner "shell-local" {
+    inline = ["bash '${path.root}/check_service_dir.sh' '${local.src_dir}'"]
+  }
+
+  provisioner "shell" {
+    inline_shebang = "/bin/sh -ex"
+    environment_vars = [
+      "DEBIAN_FRONTEND=noninteractive",
+    ]
+    inline = [
+      # Wait apt-get lock
+      "while ps -opid= -C apt-get > /dev/null; do sleep 1; done",
+      "apt-get clean",
+      # apt-get update sometime may fail
+      "for i in `seq 1 3`; do apt-get update && break; sleep 10; done",
+
+      # Wait apt-get lock
+      "while ps -opid= -C apt-get > /dev/null; do sleep 1; done",
+
+      "apt-get dist-upgrade -y -o Dpkg::Options::='--force-confdef' -o Dpkg::Options::='--force-confold'",
+      "for i in `seq 1 3`; do apt-get update && break; sleep 10; done",
+      "apt-get upgrade -y -q -o Dpkg::Options::='--force-confdef' -o Dpkg::Options::='--force-confold'",
+
+      # Install docker and docker-compose
+      "apt-get install -y -q apt-transport-https ca-certificates nfs-common",
+      "curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo apt-key add -",
+      "add-apt-repository \"deb [arch=amd64] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable\"",
+      "for i in `seq 1 3`; do apt-get update && break; sleep 10; done",
+      "apt-get install -y -q docker-ce",
+      "curl -L \"https://github.com/docker/compose/releases/download/1.29.2/docker-compose-$(uname -s)-$(uname -m)\" -o /usr/local/bin/docker-compose",
+      "chmod +x /usr/local/bin/docker-compose",
+
+      # Install haveged, otherwise docker-compose may hang: https://stackoverflow.com/a/68172225/1494610
+      "apt-get install -y -q haveged",
+
+      # Add the user for the service
+      "useradd -m -s /bin/bash ${var.service}",
+    ]
+  }
+
+  ## Onboot docker-compose run service
+  provisioner "file" {
+    source      = "service-boot/ctf-service@.service"
+    destination = "/etc/systemd/system/ctf-service@.service"
+  }
+
+  # Copy the chosen service+version into the service user's home
+  provisioner "file" {
+    source      = "${local.src_dir}"
+    destination = "/home/${var.service}/"
+  }
+
+  # GUARD (on the VM): re-scan what actually landed in the home before building,
+  # defense in depth against anything the copy or build could pull in.
+  provisioner "file" {
+    source      = "check_service_dir.sh"
+    destination = "/root/check_service_dir.sh"
+  }
+  provisioner "shell" {
+    inline = [
+      "bash /root/check_service_dir.sh /home/${var.service}",
+      "rm -f /root/check_service_dir.sh",
+    ]
+  }
+
+  # Build and run the service for the first time
+  provisioner "shell" {
+    inline = [
+      "cd ~${var.service}",
+      "docker-compose build",
+
+      "systemctl daemon-reload",
+      "systemctl enable ctf-service@${var.service}",
+    ]
+  }
+
+  # Fix some internal digitalocean+cloud-init scripts to be compatible with our cloud infrastructure
+  provisioner "shell" {
+    script = "digital_ocean_specific_setup.sh"
+  }
+
+  # Record the snapshot id (artifact_id = "<region>:<id>") so a build — in CI or
+  # by hand — can read it from manifest.json instead of scraping packer output.
+  post-processor "manifest" {
+    output     = "manifest.json"
+    strip_path = true
+    custom_data = {
+      service = "${local.tag}"
+    }
+  }
+}

@@ -1,0 +1,1 @@
+# example v3 checker: Python standard library only, no third-party packages

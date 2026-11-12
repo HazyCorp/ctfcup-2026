@@ -15,7 +15,7 @@ The server must have SSH up configured to accept the root user by key. The serve
 
 The account on Digital Ocean should be created and paid. The droplet limit should be not less than 2\*N + 10, where N is a maximum number of teams. For every team the vulnerable vm and the router vm are created.
 
-All VMs and other objects should be created in AMS3 zone. If you need prefer other zone, it can be set in cloud\_master/files/api\_srv/do\_api.py and vuln_image/image.pkr.hcl, just search for the ams3 string and replace it to prefered zone.
+All VMs and other objects should be created in AMS3 zone. If you need prefer other zone, it can be set in cloud\_master/files/api\_srv/do\_api.py and ../../vuln_images/image.pkr.hcl, just search for the ams3 string and replace it to prefered zone.
 
 ### Prepare ###
 
@@ -114,7 +114,7 @@ The ID of snapshot can be obtained with ```python3 cloud_master/files/api_srv/li
 The vurnerable host contains services for CTF. It is recommended to build it using packer software. The installation instructions is available on https://www.packer.io/downloads. The approximate command sequence is:
 
 ```
-cd vuln_image
+cd ../../vuln_images
 packer init image.pkr.hcl
 packer build -var "api_token=dop_v1_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX" image.pkr.hcl
 ```
