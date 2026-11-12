@@ -7,8 +7,11 @@ packer {
   }
 }
 
+# On the CI runner it comes from the builder's own token file as PKR_VAR_api_token
+# (vuln_images/builder/), never from the CI job. sensitive: masked in packer output.
 variable "api_token" {
-  type = string
+  type      = string
+  sensitive = true
 }
 
 # Which service and which version to bake into the image. The service sources

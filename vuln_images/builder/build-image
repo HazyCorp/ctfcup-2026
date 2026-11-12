@@ -1,0 +1,166 @@
+#!/usr/bin/python3 -I
+"""Build a service VM image without exposing the DigitalOcean token.
+
+Runs as the `builder` user, started via sudo by the CI runner user (`gha`) or
+by root. The token lives in TOKEN_FILE, readable only by `builder`; the packer
+template and the leak guard come from TEMPLATE_DIR (root-owned, deployed by
+install.sh), never from the caller. The caller only names the service and
+version and streams the service directory as a tar archive on stdin. The
+archive is treated as data: regular files and directories only.
+
+  tar -C services/example/v1 -cf - . | sudo -n -u builder build-image example v1
+
+Packer output goes to stderr. On success stdout carries only
+`snapshot_id=<id>` and `tag=<service>-<version>`.
+"""
+import json
+import os
+import pwd
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+BUILDER = "builder"
+TOKEN_FILE = "/etc/ctf-builder/do_token"
+TEMPLATE_DIR = "/opt/ctf-builder"
+WORK_ROOT = "/var/lib/ctf-builder/work"
+MAX_ARCHIVE = 512 * 1024 * 1024
+MAX_MEMBERS = 50000
+SERVICE_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+VERSION_RE = re.compile(r"(v[0-9]{1,3})?")
+
+
+def die(msg, code=1):
+    print(f"build-image: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def read_archive(path):
+    """Copy stdin to path, refusing more than MAX_ARCHIVE bytes."""
+    total = 0
+    with open(path, "wb") as out:
+        while True:
+            chunk = sys.stdin.buffer.read(1 << 20)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_ARCHIVE:
+                die(f"archive is larger than {MAX_ARCHIVE >> 20} MiB")
+            out.write(chunk)
+    if total == 0:
+        die("no archive on stdin (pipe the service dir: tar -C <dir> -cf - .)")
+
+
+def extract(archive, dest):
+    """Extract only regular files and directories with safe relative names."""
+    try:
+        tar = tarfile.open(archive, mode="r:")
+    except tarfile.TarError as e:
+        die(f"stdin is not an uncompressed tar archive: {e}")
+    with tar:
+        members = tar.getmembers()
+        if len(members) > MAX_MEMBERS:
+            die(f"archive has more than {MAX_MEMBERS} entries")
+        for m in members:
+            if not (m.isfile() or m.isdir()):
+                die(f"refusing {m.name!r}: only regular files and directories are allowed")
+            if m.name.startswith("/") or ".." in m.name.split("/"):
+                die(f"refusing unsafe path {m.name!r}")
+        # the "data" filter re-checks paths and drops setuid and group/other write bits
+        try:
+            tar.extractall(dest, members=members, filter="data")
+        except (tarfile.TarError, OSError) as e:
+            die(f"cannot extract the archive: {e}")
+
+
+def run(cmd, cwd, env):
+    """Run cmd with its stdout on our stderr. SIGINT/SIGTERM are forwarded once
+    as SIGINT, so packer gets to destroy its droplet before exiting."""
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                            stdout=sys.stderr.fileno(), start_new_session=True)
+    forwarded = False
+
+    def forward(signum, frame):
+        nonlocal forwarded
+        if not forwarded:
+            forwarded = True
+            print("build-image: interrupted, letting packer clean up", file=sys.stderr)
+            try:
+                proc.send_signal(signal.SIGINT)
+            except ProcessLookupError:
+                pass
+
+    old_int = signal.signal(signal.SIGINT, forward)
+    old_term = signal.signal(signal.SIGTERM, forward)
+    try:
+        rc = proc.wait()
+    finally:
+        signal.signal(signal.SIGINT, old_int)
+        signal.signal(signal.SIGTERM, old_term)
+    if forwarded:
+        die("interrupted", 130)
+    if rc != 0:
+        die(f"{cmd[0]} {cmd[1]} failed with exit code {rc}", rc)
+
+
+def main():
+    me = pwd.getpwuid(os.getuid())
+    if me.pw_name != BUILDER:
+        die(f"must run as {BUILDER}: sudo -n -u {BUILDER} {sys.argv[0]} ...")
+    if len(sys.argv) not in (2, 3):
+        die("usage: build-image <service> [<version>]  (service dir as tar on stdin)", 2)
+    service = sys.argv[1]
+    version = sys.argv[2] if len(sys.argv) == 3 else ""
+    if not SERVICE_RE.fullmatch(service):
+        die(f"bad service name {service!r}", 2)
+    if not VERSION_RE.fullmatch(version):
+        die(f"bad version {version!r} (expected vN or empty)", 2)
+
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": me.pw_dir,
+        "LANG": "C.UTF-8",
+        "CHECKPOINT_DISABLE": "1",
+    }
+    os.umask(0o077)
+    os.makedirs(WORK_ROOT, mode=0o700, exist_ok=True)
+    work = tempfile.mkdtemp(prefix="build.", dir=WORK_ROOT)
+    try:
+        # same layout as the repo: the template finds ../services/<service>/<version>/
+        tpl = os.path.join(work, "vuln_images")
+        shutil.copytree(TEMPLATE_DIR, tpl)
+        src = os.path.join(work, "services", service, version) if version else os.path.join(work, "services", service)
+        os.makedirs(src)
+        archive = os.path.join(work, "src.tar")
+        read_archive(archive)
+        extract(archive, src)
+        os.unlink(archive)
+
+        run(["bash", os.path.join(tpl, "check_service_dir.sh"), src], cwd=work, env=env)
+
+        try:
+            with open(TOKEN_FILE) as f:
+                token = f.read().strip()
+        except OSError as e:
+            die(f"cannot read the DigitalOcean token {TOKEN_FILE}: {e.strerror}")
+        if not token:
+            die(f"the DigitalOcean token {TOKEN_FILE} is empty")
+
+        run(["packer", "init", "image.pkr.hcl"], cwd=tpl, env=env)
+        run(["packer", "build", "-var", f"service={service}", "-var", f"version={version}", "."],
+            cwd=tpl, env=dict(env, PKR_VAR_api_token=token))
+
+        with open(os.path.join(tpl, "manifest.json")) as f:
+            artifact = json.load(f)["builds"][-1]["artifact_id"]
+        print(f"snapshot_id={artifact.split(':')[-1]}")
+        print(f"tag={service}-{version}" if version else f"tag={service}")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

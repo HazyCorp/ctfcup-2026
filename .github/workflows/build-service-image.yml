@@ -1,14 +1,19 @@
 name: Build service image
 
 # Analogue of hitbsecconf-ctf-2023 build-and-deploy-service-image.yml, trimmed to
-# "build only". Builds the DigitalOcean snapshot for one service version with
-# packer and reports the snapshot id. It does NOT commit do_vulnimages.json and
-# does NOT touch the cloud — you update and commit the init image id yourself
-# (see doc/updates.md). HITB's deploy / recreate-vms steps were disabled there
-# too; the game-reset workflow is intentionally not ported.
+# "build only". Builds the DigitalOcean snapshot for one service version and
+# reports the snapshot id. It does NOT commit do_vulnimages.json and does NOT
+# touch the cloud — you update and commit the init image id yourself (see
+# doc/updates.md). HITB's deploy / recreate-vms steps were disabled there too;
+# the game-reset workflow is intentionally not ported.
 #
-# Requires a self-hosted runner that has packer installed and outbound access to
-# the DigitalOcean API, plus a repository secret DO_API_TOKEN.
+# The DigitalOcean token never reaches GitHub or this job. The job only streams
+# services/<service>/<version>/ as a tar archive to /usr/local/sbin/build-image,
+# which runs as the separate `builder` user with its own token file and its own
+# root-owned copy of the packer template (vuln_images/builder/, deployed with
+# deploy.sh). Nothing from this checkout runs with the token.
+#
+# Requires the self-hosted runner set up by vuln_images/builder/install.sh.
 on:
   workflow_dispatch:
     inputs:
@@ -24,6 +29,10 @@ on:
 jobs:
   build-image:
     runs-on: self-hosted
+    timeout-minutes: 90
+    env:
+      SERVICE: ${{ inputs.service }}
+      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -31,51 +40,39 @@ jobs:
         id: src
         run: |
           set -euo pipefail
-          if [ -n "${{ inputs.version }}" ]; then
-            dir="services/${{ inputs.service }}/${{ inputs.version }}"
-          else
-            dir="services/${{ inputs.service }}"
-          fi
+          if [ -n "$VERSION" ]; then dir="services/$SERVICE/$VERSION"; else dir="services/$SERVICE"; fi
           [ -d "$dir" ] || { echo "no such service dir: $dir" >&2; exit 1; }
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
-      - name: Leak guard (controller-side, before spending a droplet)
+      - name: Leak guard (fast pre-check; the builder re-runs its own copy)
         run: bash vuln_images/check_service_dir.sh "${{ steps.src.outputs.dir }}"
 
-      - name: packer init
-        working-directory: vuln_images
-        run: packer init image.pkr.hcl
-
-      - name: packer build
-        working-directory: vuln_images
+      - name: Build the image (as builder)
         env:
-          DO_API_TOKEN: ${{ secrets.DO_API_TOKEN }}
-        run: |
-          packer build \
-            -var "api_token=$DO_API_TOKEN" \
-            -var "service=${{ inputs.service }}" \
-            -var "version=${{ inputs.version }}" \
-            .
-
-      - name: Report snapshot id
-        working-directory: vuln_images
+          DIR: ${{ steps.src.outputs.dir }}
         run: |
           set -euo pipefail
-          id=$(python3 -c "import json; m=json.load(open('manifest.json')); print(m['builds'][-1]['artifact_id'].split(':')[-1])")
-          tag="${{ inputs.service }}${{ inputs.version && format('-{0}', inputs.version) || '' }}"
+          tar -C "$DIR" -cf - . | sudo -n -u builder /usr/local/sbin/build-image "$SERVICE" "$VERSION" > "$RUNNER_TEMP/build-result"
+          cat "$RUNNER_TEMP/build-result"
+
+      - name: Report snapshot id
+        run: |
+          set -euo pipefail
+          id="$(sed -n 's/^snapshot_id=//p' "$RUNNER_TEMP/build-result")"
+          tag="$(sed -n 's/^tag=//p' "$RUNNER_TEMP/build-result")"
+          [ -n "$id" ] || { echo "no snapshot id in the builder output" >&2; exit 1; }
           echo "Built $tag -> snapshot $id"
           {
             echo "### Image built"
             echo ""
-            echo "| service | version | snapshot id |"
-            echo "|---|---|---|"
-            echo "| ${{ inputs.service }} | ${{ inputs.version || '(single)' }} | \`$id\` |"
+            echo "| service | version | snapshot id | commit |"
+            echo "|---|---|---|---|"
+            echo "| $SERVICE | ${VERSION:-(single)} | \`$id\` | \`$GITHUB_SHA\` |"
             echo ""
-            if [ "${{ inputs.version }}" = "v1" ] || [ -z "${{ inputs.version }}" ]; then
-              echo "This is the **init** version: put \`{\"${{ inputs.service }}\": $id}\` into"
+            if [ "$VERSION" = "v1" ] || [ -z "$VERSION" ]; then
+              echo "This is the **init** version: put \`{\"$SERVICE\": $id}\` into"
               echo "\`ansible/cloud/cloud_master/files/api_srv/do_vulnimages.json\` and commit it."
             else
               echo "Non-init version — used at update time (cloud rebuild + checker switch), not in do_vulnimages.json."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-          rm -f manifest.json
