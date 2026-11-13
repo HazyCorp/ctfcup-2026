@@ -1,2 +1,3 @@
+# nginx -t first: a bad config would otherwise be silently ignored by the reload and the play would pass
 - name: reload nginx
-  service: name=nginx state=reloaded
+  shell: nginx -t && systemctl reload nginx

@@ -2,6 +2,11 @@
 # Based on checksystem/ansible/roles/web/templates/cs.nginx.conf.j2.
 # Scoreboard, API and flags of teams (PUT /flags) — all through this nginx on the master:
 # web hypnotoad listens on 127.0.0.1:8080, flags hypnotoads on the flags hosts.
+#
+# Two faces (cs_score_* in group_vars):
+#   {{ private_ip }}:80 and localhost — the game network (through the VPN host) and the jury VPC: everything;
+#   any other address (the public one): http — only the ACME challenge and the redirect to
+#   https://{{ cs_score_domain }}/; https — the scoreboard behind basic auth, no flags API.
 proxy_cache_path /var/cache/nginx/cs keys_zone=cs:10m max_size=512m inactive=300s;
 proxy_cache_path /var/cache/nginx/cs_flag_ids keys_zone=cs_flag_ids:10m max_size=512m inactive=300s;
 
@@ -32,10 +37,7 @@ map $request_uri $do_not_cache {
   default             "1";
 }
 
-server {
-  listen 80 default_server;
-  server_name _;
-
+{% macro scoreboard() %}
   access_log /var/log/nginx/cs.access.log cs;
 
   gzip on;
@@ -60,7 +62,14 @@ server {
     proxy_no_cache $do_not_cache;
     proxy_cache_valid 15s;
   }
+{% endmacro %}
 
+# Inside: teams and the jury
+server {
+  listen {{ private_ip }}:80 default_server;
+  listen 127.0.0.1:80;
+  server_name _;
+{{ scoreboard() }}
   location /flag_ids {
     proxy_pass http://cs;
     proxy_cache cs_flag_ids;
@@ -82,3 +91,39 @@ server {
     deny all;
   }
 }
+
+# Outside, http: the ACME challenge and the redirect to https
+server {
+  listen 80 default_server;
+  server_name _;
+  access_log /var/log/nginx/cs.access.log cs;
+
+  location /.well-known/acme-challenge/ {
+    root /var/www/letsencrypt;
+  }
+
+  location / {
+    return 301 https://{{ cs_score_domain }}$request_uri;
+  }
+}
+{% if cs_score_cert.stat.exists %}
+
+# Outside, https: the scoreboard for the orgs, behind basic auth
+server {
+  listen 443 ssl default_server;
+  server_name {{ cs_score_domain }};
+  ssl_certificate     /etc/letsencrypt/live/{{ cs_score_domain }}/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/{{ cs_score_domain }}/privkey.pem;
+
+  auth_basic "CTFCup 2026";
+  auth_basic_user_file /etc/nginx/cs_score.htpasswd;
+{{ scoreboard() }}
+  location /flag_ids {
+    return 404;
+  }
+
+  location /flags {
+    return 404;
+  }
+}
+{% endif %}

@@ -1,6 +1,8 @@
-- name: install nginx
+- name: install nginx and certbot
   apt:
-    name: nginx
+    name:
+      - nginx
+      - certbot
     update_cache: yes
     state: present
 
@@ -10,9 +12,28 @@
     - /var/cache/nginx/cs
     - /var/cache/nginx/cs_flag_ids
 
+- name: ACME challenge webroot
+  file: path=/var/www/letsencrypt state=directory owner=root group=root mode=0755
+
+# fixed salt: the hash, and so the file, changes only with the password
+- name: scoreboard basic auth (https from the internet)
+  copy:
+    dest: /etc/nginx/cs_score.htpasswd
+    content: "{{ cs_score_user }}:{{ cs_score_pass | password_hash('sha512', 'ctfcupscore') }}\n"
+    owner: root
+    group: www-data
+    mode: 0640
+  notify: reload nginx
+
 - name: disable default nginx site
   file: path=/etc/nginx/sites-enabled/default state=absent
   notify: reload nginx
+
+# Before the first certificate the config has no https server; nginx must already serve the ACME webroot
+# on port 80 for certbot, then the config is templated again with https.
+- name: scoreboard certificate exists?
+  stat: path=/etc/letsencrypt/live/{{ cs_score_domain }}/fullchain.pem
+  register: cs_score_cert
 
 - name: nginx checksystem config
   template: src=cs.nginx.conf.j2 dest=/etc/nginx/sites-enabled/cs.conf
@@ -20,3 +41,23 @@
 
 - name: nginx is running
   service: name=nginx state=started enabled=yes
+
+- name: apply nginx config before certbot
+  meta: flush_handlers
+
+# renewals: the certbot timer, with the saved deploy hook reloading nginx
+- name: scoreboard certificate
+  command: >
+    certbot certonly --non-interactive --agree-tos --register-unsafely-without-email
+    --webroot -w /var/www/letsencrypt -d {{ cs_score_domain }}
+    --deploy-hook "systemctl reload nginx"
+  args:
+    creates: /etc/letsencrypt/live/{{ cs_score_domain }}/fullchain.pem
+
+- name: scoreboard certificate exists? (after certbot)
+  stat: path=/etc/letsencrypt/live/{{ cs_score_domain }}/fullchain.pem
+  register: cs_score_cert
+
+- name: nginx checksystem config with https
+  template: src=cs.nginx.conf.j2 dest=/etc/nginx/sites-enabled/cs.conf
+  notify: reload nginx
