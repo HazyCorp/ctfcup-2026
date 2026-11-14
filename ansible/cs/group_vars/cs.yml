@@ -1,7 +1,8 @@
 # Checksystem (HackerDom/checksystem) for ctfcup: test deployment
 
 # The image is built on every host: base image + ../../checkers + cs.conf from the template
-cs_base_image: ghcr.io/hackerdom/checksystem:master  # pin by digest before the game
+# pinned: master of 2025-07-16, the patches (cs_image/files/patches) are written against it
+cs_base_image: ghcr.io/hackerdom/checksystem:master@sha256:1701e265821133868ee22aa85b88dc3e5f200b1807f6849b4c5a016ce22e04bb
 cs_image: ctfcup-cs:latest
 cs_build_dir: /opt/cs/build
 # python packages for the checkers; besides them the image gets every requirements.txt under checkers/

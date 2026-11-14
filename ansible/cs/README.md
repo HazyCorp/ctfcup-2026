@@ -35,7 +35,8 @@ Set `cs_time` (game periods) for the game: without it the game is endless and fl
 
 - `cs_image/templates/Dockerfile.j2`: system packages (`cs_checkers_apt_packages`), python packages
   (`cs_checkers_pip_packages` + `requirements.txt` of every checker, before the code of the checkers), patches, config,
-  checkers. Pin `cs_base_image` by digest before the game: the patches are written against the image of 2025-07-16.
+  checkers. `cs_base_image` is pinned by digest (master of 2025-07-16, the patches are written against it); to move
+  to a newer upstream image, change the digest and check that the patches still apply.
 - `cs_image/files/patches/`, applied with `patch -p1`, the build fails if a patch doesn't apply:
   - `manager-reload-vulns.patch` — the manager rereads services and vulns from the database every round (a new
     distribution of vulns works without a restart); a broken distribution skips only its service;
