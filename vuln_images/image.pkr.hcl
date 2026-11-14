@@ -77,16 +77,19 @@ build {
       "for i in `seq 1 3`; do apt-get update && break; sleep 10; done",
       "apt-get upgrade -y -q -o Dpkg::Options::='--force-confdef' -o Dpkg::Options::='--force-confold'",
 
-      # Install docker and docker-compose
+      # Install docker and docker compose v2 (the plugin: `docker compose`). Not the v1 binary — v1 hangs on an
+      # interactive prompt when a rebuilt image replaces a running one (KeyError ContainerConfig), so a team's
+      # `docker-compose up -d --build` to patch would hang; v2 recreates cleanly.
       "apt-get install -y -q apt-transport-https ca-certificates nfs-common",
       "curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo apt-key add -",
       "add-apt-repository \"deb [arch=amd64] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable\"",
       "for i in `seq 1 3`; do apt-get update && break; sleep 10; done",
-      "apt-get install -y -q docker-ce",
-      "curl -L \"https://github.com/docker/compose/releases/download/1.29.2/docker-compose-$(uname -s)-$(uname -m)\" -o /usr/local/bin/docker-compose",
+      "apt-get install -y -q docker-ce docker-compose-plugin",
+      # shim so `docker-compose` (teams type it out of habit) also runs v2
+      "printf '#!/bin/sh\\nexec docker compose \"$@\"\\n' > /usr/local/bin/docker-compose",
       "chmod +x /usr/local/bin/docker-compose",
 
-      # Install haveged, otherwise docker-compose may hang: https://stackoverflow.com/a/68172225/1494610
+      # Install haveged, otherwise docker compose may hang: https://stackoverflow.com/a/68172225/1494610
       "apt-get install -y -q haveged",
 
       # Add the user for the service
@@ -123,7 +126,7 @@ build {
   provisioner "shell" {
     inline = [
       "cd ~${var.service}",
-      "docker-compose build",
+      "docker compose build",
 
       "systemctl daemon-reload",
       "systemctl enable ctf-service@${var.service}",
