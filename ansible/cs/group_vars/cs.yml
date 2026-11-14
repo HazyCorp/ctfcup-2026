@@ -17,18 +17,29 @@ cs_ctf_name: CTFCup 2026
 cs_base_url: "http://{{ hostvars[groups['master'][0]]['ansible_host'] }}/"
 cs_round_length: 60
 cs_flag_life_time: 15
+
+# Scoreboard access (cs_web nginx on the master). Inside — the game network through the VPN host and the jury
+# VPC — plain http on the master's private address, as before: board, /flag_ids, PUT /flags, nginx status.
+# From the internet only https://<cs_score_domain>/ behind basic auth (Let's Encrypt certificate obtained by
+# the role); /flags and /flag_ids are not served there. The A record of the domain points to the master.
+cs_score_domain: score.cloud.ctfcup.io
+cs_score_user: score
+cs_score_pass: "{{ lookup('ansible.builtin.password', playbook_dir + '/credentials/score_pass', length=24, chars=['ascii_letters', 'digits']) }}"
 # periods of the game in UTC, empty — endless game (for tests), for example:
 # cs_time: [["2026-12-05 09:00:00", "2026-12-05 17:00:00"]]
-cs_time: []
+cs_time: [["2026-11-14 10:50:00", "2026-11-14 11:50:00"]]
 
 # id — team number in the cloud (network 10.60.N.0/24)
 cs_teams:
-  - { id: 30, name: "Test Team 30" }
+  - { id: 1, name: "First" }
+  - { id: 2, name: "Second" }
+  - { id: 3, name: "Third" }
 
 # vm — last octet of the service vm in the team network (number from the cloud services.txt),
 # checkers go to 10.6X.Y.<vm>; path is relative to /app in the image
 cs_services:
   - { id: 3, name: example, vm: 3, tcp_port: 8080, timeout: 15, path: checkers/example/v1/checker.py }
+  - { id: 4, name: example2, vm: 4, tcp_port: 8080, timeout: 15, path: checkers/example/v1/checker.py }
 
 # Scoring: the formula before checksystem fef8a83 (patch cs_image/files/patches/old-scoring.patch), see doc/scoring.md:
 # flag price = number of teams, flag points start from 1. The phases don't affect the price any more, they only
