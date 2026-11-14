@@ -2,8 +2,9 @@
 # Config of HackerDom/checksystem (Perl), options: checksystem CONFIGURE.md
 {% macro perl_str(value) %}'{{ value | string | replace("\\", "\\\\") | replace("'", "\\'") }}'{% endmacro %}
 
-# vm of every service in the team network: checkers go to 10.6X.Y.<vm>
-my %vm = ({% for s in cs_services %}{{ perl_str(s.name) }} => {{ s.vm }}{{ ', ' if not loop.last }}{% endfor %});
+# vm of every service in the team network: checkers go to 10.6X.Y.<vm> (checkers.hostname below); the watcher
+# checks the tcp_port on ip_prefix . ip_suffix of the service (team host, i.e. VM 3, without ip_suffix)
+my %vm =({% for s in cs_services %}{{ perl_str(s.name) }} => {{ s.vm }}{{ ', ' if not loop.last }}{% endfor %});
 
 +{
     hypnotoad => {
@@ -33,7 +34,7 @@ my %vm = ({% for s in cs_services %}{{ perl_str(s.name) }} => {{ s.vm }}{{ ', ' 
     },
     services => [
 {% for s in cs_services %}
-        {id => {{ s.id }}, name => {{ perl_str(s.name) }}, tcp_port => {{ s.tcp_port }}, timeout => {{ s.timeout }}, path => {{ perl_str(s.path) }}},
+        {id => {{ s.id }}, name => {{ perl_str(s.name) }}, tcp_port => {{ s.tcp_port }}, ip_suffix => {{ s.vm }}, timeout => {{ s.timeout }}, path => {{ perl_str(s.path) }}},
 {% endfor %}
     ],
     teams => [
