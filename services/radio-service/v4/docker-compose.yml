@@ -1,0 +1,226 @@
+
+
+networks:
+  edge: {}
+  frontlink:
+    internal: true
+  app:
+    internal: true
+  data:
+    internal: true
+
+volumes:
+  pgdata: {}
+
+secrets:
+  cluster_secret:
+    file: ./secrets/cluster_secret
+  db_password:
+    file: ./secrets/db_password
+  db_app_password:
+    file: ./secrets/db_app_password
+  db_cleaner_password:
+    file: ./secrets/db_cleaner_password
+
+x-build-common: &build-common
+  context: .
+  dockerfile: Dockerfile
+  args:
+
+x-internal-hardening: &internal-hardening
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: [/tmp]
+  mem_limit: 256m
+  pids_limit: 256
+  restart: unless-stopped
+
+services:
+  front:
+    build:
+      <<: *build-common
+      args:
+        SERVICE_NAME: front
+    image: radio/front:v4
+    networks: [frontlink, app]
+    environment:
+      - FRONT_PORT=8080
+      - CLUSTER_SECRET_FILE=/run/secrets/cluster_secret
+      - AUTH_HOST=auth
+      - SOCIAL_HOST=social
+      - PLAYLIST_HOST=playlist
+      - COMMENT_HOST=comment
+      - STREAM_HOST=stream
+    secrets: [cluster_secret]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    pids_limit: 1024
+    restart: unless-stopped
+    depends_on: [auth, social, playlist, comment, stream]
+
+  # Public entry point: minimal TCP forwarder. Front is only on internal
+  # networks and has no route to the internet.
+  proxy:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    networks: [edge, frontlink]
+    ports: ["${RADIO_PORT:-8080}:8080"]
+    volumes:
+      - "./assets/nginx/nginx.conf:/etc/nginx/nginx.conf:ro"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 256m
+    pids_limit: 1024
+    restart: unless-stopped
+    depends_on: [front]
+  auth:
+    build:
+      <<: *build-common
+      args:
+        SERVICE_NAME: auth
+    image: radio/auth:v4
+    networks: [app, data]
+    environment:
+      - AUTH_PORT=9001
+      - CLUSTER_SECRET_FILE=/run/secrets/cluster_secret
+      - POSTGRES_HOST=postgres
+      - POSTGRES_DB=radio
+      - POSTGRES_APP_USER=radio_app
+      - POSTGRES_APP_PASSWORD_FILE=/run/secrets/db_app_password
+      - REDIS_HOST=redis
+    secrets: [cluster_secret, db_app_password]
+    <<: *internal-hardening
+    depends_on: [postgres, redis]
+
+  social:
+    build:
+      <<: *build-common
+      args:
+        SERVICE_NAME: social
+    image: radio/social:v4
+    networks: [app, data]
+    environment:
+      - SOCIAL_PORT=9002
+      - CLUSTER_SECRET_FILE=/run/secrets/cluster_secret
+      - POSTGRES_HOST=postgres
+      - POSTGRES_DB=radio
+      - POSTGRES_APP_USER=radio_app
+      - POSTGRES_APP_PASSWORD_FILE=/run/secrets/db_app_password
+      - REDIS_HOST=redis
+      - AUTH_HOST=auth
+      - AUTH_PORT=9001
+    secrets: [cluster_secret, db_app_password]
+    <<: *internal-hardening
+    depends_on: [postgres, redis, auth]
+
+  playlist:
+    build:
+      <<: *build-common
+      args:
+        SERVICE_NAME: playlist
+    image: radio/playlist:v4
+    networks: [app, data]
+    environment:
+      - PLAYLIST_PORT=9003
+      - CLUSTER_SECRET_FILE=/run/secrets/cluster_secret
+      - POSTGRES_HOST=postgres
+      - POSTGRES_DB=radio
+      - POSTGRES_APP_USER=radio_app
+      - POSTGRES_APP_PASSWORD_FILE=/run/secrets/db_app_password
+      - REDIS_HOST=redis
+    secrets: [cluster_secret, db_app_password]
+    <<: *internal-hardening
+    depends_on: [postgres, redis]
+
+  comment:
+    build:
+      <<: *build-common
+      args:
+        SERVICE_NAME: comment
+    image: radio/comment:v4
+    networks: [app, data]
+    environment:
+      - COMMENT_PORT=9004
+      - CLUSTER_SECRET_FILE=/run/secrets/cluster_secret
+      - POSTGRES_HOST=postgres
+      - POSTGRES_DB=radio
+      - POSTGRES_APP_USER=radio_app
+      - POSTGRES_APP_PASSWORD_FILE=/run/secrets/db_app_password
+    secrets: [cluster_secret, db_app_password]
+    <<: *internal-hardening
+    depends_on: [postgres]
+
+  stream:
+    build:
+      <<: *build-common
+      args:
+        SERVICE_NAME: stream
+    image: radio/stream:v4
+    networks: [app, data]
+    environment:
+      - STREAM_PORT=9005
+      - CLUSTER_SECRET_FILE=/run/secrets/cluster_secret
+      - RADIO_FILE=/data/radio/radio.wav
+      - REDIS_HOST=redis
+    volumes:
+      - ./assets:/data/radio:ro
+    secrets: [cluster_secret]
+    <<: *internal-hardening
+    depends_on: [redis]
+
+  cleanup:
+    image: postgres:16
+    networks: [data]
+    environment:
+      - PGHOST=postgres
+      - PGDATABASE=radio
+      - PGUSER=radio_cleaner
+      - CLEANUP_INTERVAL_SECONDS=300
+      - FLAG_RETENTION_MINUTES=30
+    secrets: [db_cleaner_password]
+    entrypoint: ["/bin/bash","-c"]
+    command:
+      - |
+        export PGPASSWORD="$$(cat /run/secrets/db_cleaner_password)"
+        until psql -c "SELECT 1" >/dev/null 2>&1; do sleep 2; done
+        while true; do
+          psql -v ON_ERROR_STOP=0 \
+            -c "DELETE FROM comments    WHERE created_at < now() - make_interval(mins => $$FLAG_RETENTION_MINUTES);" \
+            -c "DELETE FROM playlists   WHERE created_at < now() - make_interval(mins => $$FLAG_RETENTION_MINUTES);" \
+            -c "DELETE FROM friendships WHERE created_at < now() - make_interval(mins => $$FLAG_RETENTION_MINUTES);" \
+            -c "DELETE FROM profiles    WHERE created_at < now() - make_interval(mins => $$FLAG_RETENTION_MINUTES);" \
+            -c "DELETE FROM users       WHERE created_at < now() - make_interval(mins => $$FLAG_RETENTION_MINUTES);" || true
+          sleep "$$CLEANUP_INTERVAL_SECONDS"
+        done
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    restart: unless-stopped
+    depends_on: [postgres]
+
+  postgres:
+    image: postgres:16
+    networks: [data]
+    volumes:
+      - "pgdata:/var/lib/postgresql/data"
+      - "./assets/initdb:/docker-entrypoint-initdb.d:ro"
+    environment:
+      - POSTGRES_DB=radio
+      - POSTGRES_USER=radio
+      - POSTGRES_PASSWORD_FILE=/run/secrets/db_password
+    secrets: [db_password, db_app_password, db_cleaner_password]
+    restart: unless-stopped
+    mem_limit: 512m
+    pids_limit: 256
+
+  redis:
+    image: redis:7
+    networks: [data]
+    restart: unless-stopped
+    mem_limit: 256m
+    pids_limit: 256
