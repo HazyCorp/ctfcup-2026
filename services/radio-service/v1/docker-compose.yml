@@ -1,4 +1,4 @@
-
+version: "2.4"
 
 networks:
   edge: {}
@@ -11,16 +11,7 @@ networks:
 
 volumes:
   pgdata: {}
-
-secrets:
-  cluster_secret:
-    file: ./secrets/cluster_secret
-  db_password:
-    file: ./secrets/db_password
-  db_app_password:
-    file: ./secrets/db_app_password
-  db_cleaner_password:
-    file: ./secrets/db_cleaner_password
+  radio_secrets: {}
 
 x-build-common: &build-common
   context: .
@@ -37,6 +28,30 @@ x-internal-hardening: &internal-hardening
   restart: unless-stopped
 
 services:
+  # Per-VM secrets, generated once on the first boot of each team VM and kept in
+  # the radio_secrets volume so every service (and Postgres) shares the same
+  # values across restarts. No secret is baked into the image.
+  init:
+    image: postgres:16
+    network_mode: "none"
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -euo pipefail
+        mkdir -p /run/radio-secrets
+        gen() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "/run/radio-secrets/$$1"; }
+        for name in cluster_secret db_password db_app_password db_cleaner_password; do
+          [ -s "/run/radio-secrets/$$name" ] || gen "$$name"
+        done
+        chmod 0644 /run/radio-secrets/*
+    volumes:
+      - "radio_secrets:/run/radio-secrets"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 32
+    restart: "no"
+
   front:
     build:
       <<: *build-common
@@ -46,13 +61,14 @@ services:
     networks: [frontlink, app]
     environment:
       - FRONT_PORT=8080
-      - CLUSTER_SECRET_FILE=/run/secrets/cluster_secret
+      - CLUSTER_SECRET_FILE=/run/radio-secrets/cluster_secret
       - AUTH_HOST=auth
       - SOCIAL_HOST=social
       - PLAYLIST_HOST=playlist
       - COMMENT_HOST=comment
       - STREAM_HOST=stream
-    secrets: [cluster_secret]
+    volumes:
+      - "radio_secrets:/run/radio-secrets:ro"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
@@ -60,7 +76,19 @@ services:
     mem_limit: 512m
     pids_limit: 1024
     restart: unless-stopped
-    depends_on: [auth, social, playlist, comment, stream]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      auth:
+        condition: service_started
+      social:
+        condition: service_started
+      playlist:
+        condition: service_started
+      comment:
+        condition: service_started
+      stream:
+        condition: service_started
 
   # Public entry point: minimal TCP forwarder. Front is only on internal
   # networks and has no route to the internet.
@@ -87,15 +115,22 @@ services:
     networks: [app, data]
     environment:
       - AUTH_PORT=9001
-      - CLUSTER_SECRET_FILE=/run/secrets/cluster_secret
+      - CLUSTER_SECRET_FILE=/run/radio-secrets/cluster_secret
       - POSTGRES_HOST=postgres
       - POSTGRES_DB=radio
       - POSTGRES_APP_USER=radio_app
-      - POSTGRES_APP_PASSWORD_FILE=/run/secrets/db_app_password
+      - POSTGRES_APP_PASSWORD_FILE=/run/radio-secrets/db_app_password
       - REDIS_HOST=redis
-    secrets: [cluster_secret, db_app_password]
+    volumes:
+      - "radio_secrets:/run/radio-secrets:ro"
     <<: *internal-hardening
-    depends_on: [postgres, redis]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_started
 
   social:
     build:
@@ -106,17 +141,26 @@ services:
     networks: [app, data]
     environment:
       - SOCIAL_PORT=9002
-      - CLUSTER_SECRET_FILE=/run/secrets/cluster_secret
+      - CLUSTER_SECRET_FILE=/run/radio-secrets/cluster_secret
       - POSTGRES_HOST=postgres
       - POSTGRES_DB=radio
       - POSTGRES_APP_USER=radio_app
-      - POSTGRES_APP_PASSWORD_FILE=/run/secrets/db_app_password
+      - POSTGRES_APP_PASSWORD_FILE=/run/radio-secrets/db_app_password
       - REDIS_HOST=redis
       - AUTH_HOST=auth
       - AUTH_PORT=9001
-    secrets: [cluster_secret, db_app_password]
+    volumes:
+      - "radio_secrets:/run/radio-secrets:ro"
     <<: *internal-hardening
-    depends_on: [postgres, redis, auth]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_started
+      auth:
+        condition: service_started
 
   playlist:
     build:
@@ -127,15 +171,22 @@ services:
     networks: [app, data]
     environment:
       - PLAYLIST_PORT=9003
-      - CLUSTER_SECRET_FILE=/run/secrets/cluster_secret
+      - CLUSTER_SECRET_FILE=/run/radio-secrets/cluster_secret
       - POSTGRES_HOST=postgres
       - POSTGRES_DB=radio
       - POSTGRES_APP_USER=radio_app
-      - POSTGRES_APP_PASSWORD_FILE=/run/secrets/db_app_password
+      - POSTGRES_APP_PASSWORD_FILE=/run/radio-secrets/db_app_password
       - REDIS_HOST=redis
-    secrets: [cluster_secret, db_app_password]
+    volumes:
+      - "radio_secrets:/run/radio-secrets:ro"
     <<: *internal-hardening
-    depends_on: [postgres, redis]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_started
 
   comment:
     build:
@@ -146,14 +197,19 @@ services:
     networks: [app, data]
     environment:
       - COMMENT_PORT=9004
-      - CLUSTER_SECRET_FILE=/run/secrets/cluster_secret
+      - CLUSTER_SECRET_FILE=/run/radio-secrets/cluster_secret
       - POSTGRES_HOST=postgres
       - POSTGRES_DB=radio
       - POSTGRES_APP_USER=radio_app
-      - POSTGRES_APP_PASSWORD_FILE=/run/secrets/db_app_password
-    secrets: [cluster_secret, db_app_password]
+      - POSTGRES_APP_PASSWORD_FILE=/run/radio-secrets/db_app_password
+    volumes:
+      - "radio_secrets:/run/radio-secrets:ro"
     <<: *internal-hardening
-    depends_on: [postgres]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_started
 
   stream:
     build:
@@ -164,14 +220,18 @@ services:
     networks: [app, data]
     environment:
       - STREAM_PORT=9005
-      - CLUSTER_SECRET_FILE=/run/secrets/cluster_secret
+      - CLUSTER_SECRET_FILE=/run/radio-secrets/cluster_secret
       - RADIO_FILE=/data/radio/radio.wav
       - REDIS_HOST=redis
     volumes:
-      - ./assets:/data/radio:ro
-    secrets: [cluster_secret]
+      - "radio_secrets:/run/radio-secrets:ro"
+      - "./assets:/data/radio:ro"
     <<: *internal-hardening
-    depends_on: [redis]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
 
   cleanup:
     image: postgres:16
@@ -182,11 +242,12 @@ services:
       - PGUSER=radio_cleaner
       - CLEANUP_INTERVAL_SECONDS=300
       - FLAG_RETENTION_MINUTES=30
-    secrets: [db_cleaner_password]
+    volumes:
+      - "radio_secrets:/run/radio-secrets:ro"
     entrypoint: ["/bin/bash","-c"]
     command:
       - |
-        export PGPASSWORD="$$(cat /run/secrets/db_cleaner_password)"
+        export PGPASSWORD="$$(cat /run/radio-secrets/db_cleaner_password)"
         until psql -c "SELECT 1" >/dev/null 2>&1; do sleep 2; done
         while true; do
           psql -v ON_ERROR_STOP=0 \
@@ -201,22 +262,29 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 64m
     restart: unless-stopped
-    depends_on: [postgres]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_started
 
   postgres:
     image: postgres:16
     networks: [data]
     volumes:
       - "pgdata:/var/lib/postgresql/data"
+      - "radio_secrets:/run/radio-secrets:ro"
       - "./assets/initdb:/docker-entrypoint-initdb.d:ro"
     environment:
       - POSTGRES_DB=radio
       - POSTGRES_USER=radio
-      - POSTGRES_PASSWORD_FILE=/run/secrets/db_password
-    secrets: [db_password, db_app_password, db_cleaner_password]
+      - POSTGRES_PASSWORD_FILE=/run/radio-secrets/db_password
     restart: unless-stopped
     mem_limit: 512m
     pids_limit: 256
+    depends_on:
+      init:
+        condition: service_completed_successfully
 
   redis:
     image: redis:7

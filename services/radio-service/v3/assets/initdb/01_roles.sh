@@ -8,8 +8,8 @@
 # The schema owner/superuser credential is never present in a service runtime.
 set -euo pipefail
 
-APP_PW="$(cat /run/secrets/db_app_password)"
-CLEANER_PW="$(cat /run/secrets/db_cleaner_password)"
+APP_PW="$(cat /run/radio-secrets/db_app_password)"
+CLEANER_PW="$(cat /run/radio-secrets/db_cleaner_password)"
 
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-EOSQL
     DO \$\$
