@@ -7,16 +7,16 @@
 
 PG_MODULE_MAGIC;
 
-/* Deliberately inexpensive CTF profile, not a production password policy. */
-#define PASSWORD_MEMORY (256U * 1024U)
-#define PASSWORD_PASSES 1U
-#define PASSWORD_PREFIX "$argon2id$v=19$m=256,t=1,p=1$"
+#define PASSWORD_MEMORY (19U * 1024U * 1024U)
+#define PASSWORD_PASSES 2U
+#define PASSWORD_PREFIX "$argon2id$v=19$m=19456,t=2,p=1$"
 #define PREVIOUS_PASSWORD_PREFIX "$argon2id$v=19$m=4096,t=1,p=1$"
-#define LEGACY_PASSWORD_PREFIX "$argon2id$v=19$m=19456,t=2,p=1$"
+#define LEGACY_PASSWORD_PREFIX "$argon2id$v=19$m=256,t=1,p=1$"
 
 void _PG_init(void);
 PG_FUNCTION_INFO_V1(blackout_password_hash);
 PG_FUNCTION_INFO_V1(blackout_password_verify);
+PG_FUNCTION_INFO_V1(blackout_password_needs_rehash);
 
 void _PG_init(void)
 {
@@ -69,4 +69,12 @@ Datum blackout_password_verify(PG_FUNCTION_ARGS)
     encoded[stored_size] = '\0';
 
     PG_RETURN_BOOL(crypto_pwhash_str_verify(encoded, VARDATA_ANY(password), size) == 0);
+}
+
+Datum blackout_password_needs_rehash(PG_FUNCTION_ARGS)
+{
+    char *encoded = text_to_cstring(PG_GETARG_TEXT_PP(0));
+
+    /* Called only after verification. A legacy bcrypt hash also needs upgrading. */
+    PG_RETURN_BOOL(crypto_pwhash_str_needs_rehash(encoded, PASSWORD_PASSES, PASSWORD_MEMORY) != 0);
 }

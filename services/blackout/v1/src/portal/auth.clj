@@ -98,33 +98,45 @@
       (establish-session! request (:user result))
       (me ds (assoc request :identity (public-user (:user result)))))))
 
+(defn- reserve-login-attempt!
+  [ds email client-addr]
+  (jdbc/with-transaction [tx ds]
+    ;; Charge in-flight checks before hashing. Release the per-account lock before the KDF.
+    (db/execute! tx ["SELECT pg_advisory_xact_lock(hashtextextended(?, 806201))" email])
+    (let [counts (db/execute-one!
+                  tx
+                  ["SELECT count(*) AS total, count(*) FILTER (WHERE client_addr=?::inet) AS source
+                    FROM login_attempts WHERE email=? AND NOT success
+                    AND attempted_at > now() - interval '15 minutes'" client-addr email])]
+      (when (or (>= (:source counts) 10) (>= (:total counts) 100))
+        (failure 429 :login_rate_limited "Слишком много попыток. Повторите через 15 минут."))
+      (:id (db/execute-one! tx ["INSERT INTO login_attempts(email,client_addr,success)
+                                 VALUES (?,?::inet,false) RETURNING id" email client-addr])))))
+
 (defn login!
   [ds config request]
-  (let
-    [{:keys [email password]} (:body-params request)
-     normalized (str/lower-case (str/trim (str email)))
-     user (db/execute-one! ds ["SELECT * FROM users WHERE email = ? AND enabled = true" normalized])
-     valid (and (string? password) user (.matches encoder password (:password-hash user)))
-     attempts
-     (db/execute-one!
-      ds
-      ["SELECT count(*) AS n FROM login_attempts WHERE email = ? AND attempted_at > now() - interval '15 minutes' AND NOT success"
-       normalized])]
-    ;; A correct password always proceeds. The throttle only counts wrong guesses and trips
-    ;; after five in thirty minutes.
-    (when (and (>= (long (or (:n attempts) 0)) 10) (not valid))
-      (failure 429 :login_rate_limited "Слишком много попыток. Повторите через 15 минут."))
-    (db/execute! ds
-                 ["INSERT INTO login_attempts(email, success) VALUES (?, ?)" normalized
-                  (boolean valid)])
-    (when-not valid (failure 401 :invalid_credentials "Неверный email или пароль."))
-    (let [saved (some-> (.getSession (:servlet-request request) false)
-                        (.getAttribute "SPRING_SECURITY_SAVED_REQUEST"))
-          redirect (when saved (.getRedirectUrl saved))]
-      (establish-session! request user)
-      (cond-> (me ds (assoc request :identity (public-user user)))
-        (and redirect (str/starts-with? redirect (str (:public-base-url config) "/")))
-        (assoc :redirect-url redirect)))))
+  (let [{:keys [email password]} (:body-params request)
+        normalized (when (string? email) (str/lower-case (str/trim email)))]
+    (when-not (and (seq normalized) (<= (count normalized) 254) (string? password)
+                   (<= (count password) 72) (<= (alength (.getBytes ^String password "UTF-8")) 72))
+      (failure 401 :invalid_credentials "Неверный email или пароль."))
+    (let [attempt (reserve-login-attempt! ds normalized (:remote-addr request))
+          user (db/execute-one! ds ["SELECT * FROM users WHERE email=? AND enabled" normalized])
+          stored (:password-hash user)]
+      (when-not (and stored (.matches encoder password stored))
+        (failure 401 :invalid_credentials "Неверный email или пароль."))
+      (when (passwords/needs-upgrade? stored)
+        ;; A password change or another successful login may already have replaced this hash.
+        (db/execute! ds ["UPDATE users SET password_hash=? WHERE id=? AND password_hash=?"
+                         (hash-password password) (:id user) stored]))
+      (db/execute! ds ["UPDATE login_attempts SET success=true WHERE id=?" attempt])
+      (let [saved (some-> (.getSession (:servlet-request request) false)
+                          (.getAttribute "SPRING_SECURITY_SAVED_REQUEST"))
+            redirect (when saved (.getRedirectUrl saved))]
+        (establish-session! request user)
+        (cond-> (me ds (assoc request :identity (public-user user)))
+          (and redirect (str/starts-with? redirect (str (:public-base-url config) "/")))
+          (assoc :redirect-url redirect))))))
 
 (defn logout!
   [request]

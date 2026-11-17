@@ -35,7 +35,7 @@ BEGIN
             PERFORM fail(403,'same_author');
         END IF;
 
-        IF r->>'status'<>'draft' THEN
+        IF r->>'status'<>'draft' OR r->>'pending_command' IS NOT NULL THEN
             PERFORM fail(409,'invalid_state');
         END IF;
 
