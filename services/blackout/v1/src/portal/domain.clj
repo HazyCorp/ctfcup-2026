@@ -41,40 +41,38 @@
 
 (defn audit
   [ds member]
-  (let [[scope & params] (org/district-scope member "district_id")]
-    (db/execute! ds
-                 (into [(str "SELECT * FROM audit WHERE organization_id=? AND "
-                             (if (:all-districts member) "TRUE" scope)
-                             " ORDER BY created_at DESC,id LIMIT 500") (:organization-id member)]
-                       params))))
+  (let [[scope & districts] (org/district-scope member "a.district_id")
+        restricted? (workorders/crew-only? member)
+        projection
+        (if restricted?
+          "SELECT a.id,a.organization_id,a.district_id,a.actor_id,a.entity_type,a.entity_id,a.action,
+                  a.created_at,CASE WHEN a.entity_type='incident' AND w.id IS NULL
+                                    THEN a.details-'workorder_id' ELSE a.details END AS details
+           FROM audit a
+           LEFT JOIN files f ON a.entity_type='file' AND f.id=a.entity_id
+               AND f.organization_id=a.organization_id AND f.district_id=a.district_id
+           LEFT JOIN workorders w ON w.organization_id=a.organization_id
+               AND w.district_id=a.district_id AND w.assignee_id=?
+               AND w.id=CASE WHEN a.entity_type='workorder' THEN a.entity_id
+                             WHEN f.owner_type='workorder' THEN f.owner_id
+                             WHEN a.entity_type='incident' THEN (a.details->>'workorder_id')::uuid END"
+          "SELECT a.* FROM audit a")
+        sql (str projection " WHERE a.organization_id=? AND " scope
+                 (when restricted?
+                   " AND (a.entity_type NOT IN ('workorder','file') OR w.id IS NOT NULL
+                          OR f.owner_type IN ('asset','incident'))")
+                 " ORDER BY a.created_at DESC,a.id LIMIT 500")]
+    (db/execute! ds (into (cond-> [sql] restricted? (conj (:user-id member)))
+                          (cons (:organization-id member) districts)))))
 
 (defn events
   [ds request]
   (d/context! ds request)
-  (let [^jakarta.servlet.http.HttpServletResponse response (:servlet-response request)]
-    (.setStatus response 200)
-    (.setContentType response "text/event-stream; charset=utf-8")
-    (.setHeader response "Cache-Control" "no-cache, no-store")
-    (.setHeader response "X-Accel-Buffering" "no")
-    (try (let [output (.getOutputStream response)
-               frame (.getBytes "event: invalidate\ndata: {}\n\n: heartbeat\n\n"
-                                java.nio.charset.StandardCharsets/UTF_8)]
-           ;; Bounded streams reconnect through the same session; membership is re-read
-           ;; on every heartbeat, including revocation and district scope changes.
-           ;; ServletOutputStream propagates disconnects. PrintWriter swallows
-           ;; I/O errors and used to keep a request thread for the full 25 seconds.
-           (dotimes [_ 25]
-             (d/context! ds request)
-             ;; Jetty emits a chunk's trailing CRLF with the next chunk. Keep
-             ;; the SSE frame terminator before that boundary so strict HTTP
-             ;; readers can deliver the first event without another heartbeat.
-             (.write output frame)
-             (.flush output)
-             (.flushBuffer response)
-             (Thread/sleep 1000)))
-         (catch java.io.IOException _ nil)
-         (catch clojure.lang.ExceptionInfo _ nil))
-    {:status 200 :body nil}))
+  {:status 200
+   :headers {"Content-Type" "text/event-stream; charset=utf-8"
+             "Cache-Control" "no-cache, no-store"
+             "X-Accel-Buffering" "no"}
+   :body "retry: 1000\nevent: invalidate\ndata: {}\n\n"})
 
 (defn routes
   [ds config]

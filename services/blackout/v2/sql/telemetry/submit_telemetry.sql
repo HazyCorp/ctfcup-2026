@@ -30,6 +30,10 @@ BEGIN
         PERFORM fail(403,'forbidden');
     END IF;
 
+    IF oid='00000000-0000-4000-8000-000000000002' AND b->>'source_id'='simulator' THEN
+        PERFORM fail(403,'forbidden');
+    END IF;
+
     IF NOT EXISTS(SELECT 1 FROM assets a JOIN telemetry_sources s USING(organization_id,district_id) WHERE
         a.id=aid AND a.organization_id=oid AND a.district_id=did AND s.source_id=b->>'source_id' AND
         s.enabled) THEN

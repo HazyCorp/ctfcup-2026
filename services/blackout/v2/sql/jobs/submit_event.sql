@@ -3,6 +3,7 @@ CREATE OR REPLACE PROCEDURE submit_event(oid uuid, did uuid, destination text, s
 DECLARE
     event outbox;
     error_state text;
+    error_message text;
 BEGIN
     event.id=eid;
     event.organization_id=oid;
@@ -29,10 +30,11 @@ BEGIN
                 event.delivered_at=now();
             END IF;
         EXCEPTION WHEN OTHERS THEN
-            GET STACKED DIAGNOSTICS error_state=RETURNED_SQLSTATE;
+            GET STACKED DIAGNOSTICS error_state=RETURNED_SQLSTATE,error_message=MESSAGE_TEXT;
             event.delivered_at=NULL;
             event.attempts=1;
-            event.last_error_code=error_state;
+            event.last_error_code=CASE WHEN error_state='P0001' AND error_message ~ '^[a-z][a-z0-9_]{0,63}$'
+                THEN error_message ELSE error_state END;
             event.available_at=now()+interval '1 second';
         END;
     END IF;

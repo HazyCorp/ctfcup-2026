@@ -48,7 +48,7 @@ static int connection_alive(PGconn *conn)
     return poll(&socket, 1, 0) <= 0 || !socket.revents;
 }
 
-PGresult *blackout_query(const char *dsn, const char *sql, const char *param)
+PGresult *blackout_query(const char *dsn, const char *sql, int count, const char *const *params)
 {
     blackout_connection *c;
 
@@ -76,7 +76,7 @@ PGresult *blackout_query(const char *dsn, const char *sql, const char *param)
 
     /* Each pool uses one fixed entrypoint. Avoid parsing CALL for every request. */
     if (!c->statement) {
-        PGresult *prepared = PQprepare(c->conn, "blackout", sql, param ? 1 : 0, NULL);
+        PGresult *prepared = PQprepare(c->conn, "blackout", sql, count, NULL);
         if (!prepared || PQresultStatus(prepared) != PGRES_COMMAND_OK)
             return prepared;
         PQclear(prepared);
@@ -86,9 +86,8 @@ PGresult *blackout_query(const char *dsn, const char *sql, const char *param)
     }
     /* Do not replay after connection loss: the transaction may have committed. */
     if (strcmp(c->statement, sql))
-        return PQexecParams(c->conn, sql, param ? 1 : 0, NULL, param ? &param : NULL, NULL, NULL,
-                            0);
-    return PQexecPrepared(c->conn, "blackout", param ? 1 : 0, param ? &param : NULL, NULL, NULL, 0);
+        return PQexecParams(c->conn, sql, count, NULL, params, NULL, NULL, 0);
+    return PQexecPrepared(c->conn, "blackout", count, params, NULL, NULL, 0);
 }
 
 int blackout_wal_read(blackout_wal *wal)

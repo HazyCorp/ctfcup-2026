@@ -44,24 +44,16 @@ export function LiveUpdates({ organization }: { organization: string }) {
             throw new Error('Connection unavailable');
           }
 
+          const frame = await response.text();
+          if (!active) return;
+          if (!frame.split('\n').includes('event: invalidate'))
+            throw new Error('Invalid update event');
+
           setConnected(true);
           failures = 0;
-          await query.invalidateQueries({ queryKey: ['me'] });
-          await query.invalidateQueries({ predicate: (q) => q.queryKey[0] === organization });
-          const reader = response.body.getReader();
-
-          try {
-            while (active) {
-              const { done, value } = await reader.read();
-
-              if (done) break;
-
-              if (value?.length)
-                await query.invalidateQueries({ predicate: (q) => q.queryKey[0] === organization });
-            }
-          } finally {
-            reader.releaseLock();
-          }
+          await query.invalidateQueries({
+            predicate: (q) => q.queryKey[0] === 'me' || q.queryKey[0] === organization,
+          });
         } catch {
           failed = true;
         }
@@ -71,10 +63,7 @@ export function LiveUpdates({ organization }: { organization: string }) {
             setConnected(false);
             failures++;
           }
-          // the server closes each bounded stream after a minute or so. reconnect right away;
-          // save exponential backoff for actual network or auth errors.
-
-          await pause(failed ? Math.min(5000, 500 * 2 ** Math.min(failures - 1, 4)) : 100);
+          await pause(failed ? Math.min(5000, 500 * 2 ** Math.min(failures - 1, 4)) : 1000);
         }
       }
     }

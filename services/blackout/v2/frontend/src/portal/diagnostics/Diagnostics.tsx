@@ -62,6 +62,8 @@ export function Diagnostics() {
             (r) =>
               r.replayed_at ? (
                 date(r.replayed_at)
+              ) : r.replay_pending ? (
+                'В очереди'
               ) : (
                 <button
                   disabled={save.pending}

@@ -3,6 +3,7 @@ CREATE OR REPLACE PROCEDURE tick() LANGUAGE plpgsql SECURITY DEFINER SET search_
 DECLARE
     event outbox;
     error_state text;
+    error_message text;
     rt runtime;
 
 BEGIN
@@ -29,13 +30,21 @@ BEGIN
 
             -- Domain events remain in the durable outbox; SSE clients refresh from the API.
             UPDATE outbox SET delivered_at=now(),last_error_code=NULL WHERE id=event.id;
+            UPDATE failed_messages SET replay_pending=false,replayed_at=now() WHERE id=event.id AND replay_pending;
         EXCEPTION WHEN OTHERS THEN
-            GET STACKED DIAGNOSTICS error_state=RETURNED_SQLSTATE;
+            GET STACKED DIAGNOSTICS error_state=RETURNED_SQLSTATE,error_message=MESSAGE_TEXT;
+            IF error_state='P0001' AND error_message ~ '^[a-z][a-z0-9_]{0,63}$' THEN
+                error_state=error_message;
+            END IF;
 
             IF event.attempts>=4 THEN
-                INSERT INTO failed_messages VALUES(event.id,event.organization_id,event.district_id,
+                INSERT INTO failed_messages(id,organization_id,district_id,handler,subject,payload_base64,
+                    error_code,deliveries,created_at) VALUES(event.id,event.organization_id,event.district_id,
                     event.destination,event.subject,encode(convert_to(event.payload::text,'UTF8'),'base64'),
-                    error_state,event.attempts+1,now(),NULL,NULL) ON CONFLICT(id) DO NOTHING;
+                    error_state,event.attempts+1,now()) ON CONFLICT(id) DO UPDATE
+                    SET error_code=excluded.error_code,payload_base64=excluded.payload_base64,
+                        deliveries=failed_messages.deliveries+excluded.deliveries,created_at=excluded.created_at,
+                        replay_pending=false,replayed_at=NULL;
                 UPDATE outbox SET delivered_at=now(),attempts=attempts+1,last_error_code=error_state WHERE
                     id=event.id;
 

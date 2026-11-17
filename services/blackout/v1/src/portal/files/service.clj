@@ -111,7 +111,7 @@
     (.init cipher Cipher/DECRYPT_MODE key (GCMParameterSpec. 128 iv))
     (.doFinal cipher ct)))
 
-(defn- metadata [row] (dissoc row :object-key :upload-attempt))
+(defn- metadata [row] (dissoc row :object-key :upload-attempt :object-cleaned-at))
 
 (defn- owner!
   [ds member owner-type owner-id write?]
@@ -233,7 +233,7 @@
                (do
                  (check-upload-quota! tx organization-id size)
                  (if existing
-                   (db/execute-one! tx ["UPDATE files SET status='pending',updated_at=now(),upload_attempt=?
+                   (db/execute-one! tx ["UPDATE files SET status='pending',updated_at=now(),object_cleaned_at=NULL,upload_attempt=?
                                          WHERE id=? RETURNING *" attempt id])
                    (or (db/execute-one!
                         tx
@@ -339,11 +339,14 @@
       [row
        (db/execute!
         tx
-        ["SELECT id,object_key FROM files WHERE (status='failed' AND updated_at<now()-interval '10 minutes') OR (status='pending' AND updated_at<now()-interval '1 hour') ORDER BY updated_at LIMIT 100 FOR UPDATE SKIP LOCKED"])]
+        ["SELECT id,object_key FROM files WHERE object_cleaned_at IS NULL
+           AND ((status='failed' AND updated_at<now()-interval '10 minutes')
+             OR (status='pending' AND updated_at<now()-interval '1 hour'))
+           ORDER BY updated_at LIMIT 100 FOR UPDATE SKIP LOCKED"])]
       (with-client [s3 cfg] (delete-object! s3 (:object-key row)))
       (db/write!
        tx
-       ["UPDATE files SET status='failed',updated_at=now(),upload_attempt=NULL WHERE id=? AND status<>'ready'"
+       ["UPDATE files SET status='failed',updated_at=now(),object_cleaned_at=now(),upload_attempt=NULL WHERE id=? AND status<>'ready'"
         (:id row)]))))
 
 (defn routes

@@ -34,7 +34,8 @@ char *blackout_error_response(PGresult *result)
         message = "Запись уже существует";
     } else if (!strcmp(state, "22P02") || !strcmp(state, "22007") || !strcmp(state, "22008") ||
                !strcmp(state, "22003") || !strcmp(state, "23514") || !strcmp(state, "23502") ||
-               !strcmp(state, "23503") || !strcmp(state, "22023") || !strcmp(state, "22021")) {
+               !strcmp(state, "23503") || !strcmp(state, "22023") || !strcmp(state, "22021") ||
+               !strcmp(state, "22P05")) {
         status = 400;
         code = "invalid_input";
         message = "Некорректный запрос";

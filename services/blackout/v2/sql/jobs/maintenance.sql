@@ -8,9 +8,14 @@ BEGIN
     DELETE FROM telemetry_history WHERE received_at<now()-interval '7 days';
     DELETE FROM telemetry_aggregates WHERE (interval_kind='minute' AND bucket<now()-interval '90 days') OR
         (interval_kind='hour' AND bucket<now()-interval '365 days');
-    DELETE FROM telemetry_receipts WHERE received_at<now()-interval '30 days';
-    DELETE FROM outbox WHERE delivered_at<now()-interval '30 days';
-    DELETE FROM failed_messages WHERE created_at<now()-interval '30 days';
+    DELETE FROM telemetry_receipts WHERE received_at<now()-interval '30 days'
+        AND measured_hour<now()-interval '365 days';
+    -- Unresolved workflow deliveries can own pending commands and equipment.
+    -- Acknowledged journals and telemetry diagnostics keep the ordinary 30-day window.
+    DELETE FROM outbox WHERE delivered_at<now()-interval '30 days'
+        AND (destination<>'workflow' OR last_error_code IS NULL);
+    DELETE FROM failed_messages WHERE coalesce(replayed_at,created_at)<now()-interval '30 days'
+        AND NOT replay_pending AND (handler<>'workflow' OR replayed_at IS NOT NULL);
 
     -- Durable reminders, one per entity per five-minute slot, survive nginx restarts.
     INSERT INTO audit(id,organization_id,district_id,actor_id,entity_type,entity_id,action,details,created_at)

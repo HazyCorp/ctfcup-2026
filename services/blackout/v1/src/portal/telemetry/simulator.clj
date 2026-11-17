@@ -54,6 +54,11 @@
                :description
                "Встроенный симулятор зафиксировал отключение аппарата. Фактическое восстановление подтверждается отдельным измерением; инцидент закрывает диспетчер после проверки."
                :priority "high"}))]
+          (when (:incident payload)
+            (db/execute!
+             ds
+             ["INSERT INTO simulator_incident_packets(event_id,packet_hash) VALUES (?,sha256(convert_to(?::jsonb::text,'UTF8')))"
+              id (db/jsonb payload)]))
           (nats/publish! connection
                          (str "telemetry." organization-id "." (:district-id asset) ".simulator")
                          id

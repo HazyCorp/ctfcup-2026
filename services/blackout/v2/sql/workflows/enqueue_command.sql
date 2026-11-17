@@ -119,6 +119,9 @@ BEGIN
         IF act='activate' AND now()<(r->>'scheduled_start')::timestamptz THEN
             PERFORM fail(409,'before_scheduled_start');
         END IF;
+        IF act='activate' AND outage_equipment_occupied((m->>'organization_id')::uuid,eid,true) THEN
+            PERFORM fail(409,'equipment_conflict');
+        END IF;
 
     ELSE
         PERFORM fail(400,'invalid_entity');
