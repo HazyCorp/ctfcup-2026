@@ -95,7 +95,7 @@
 
 (defn- dispatch-loop!
   [deliver]
-  (loop [failures 0]
+  (loop [failures 0 idle-delay-ms 20]
     (let [result (try (deliver)
                      (catch InterruptedException e (throw e))
                      (catch Exception _
@@ -103,8 +103,11 @@
                        :retry))
           failed? (= :retry result)]
       (cond failed? (Thread/sleep (long (* 1000 (min 60 (Math/pow 2 (min 6 failures))))))
-            (not result) (Thread/sleep 20))
-      (recur (if failed? (inc failures) 0)))))
+            (not result) (Thread/sleep (long idle-delay-ms)))
+      ;; Legacy queues can stay empty for hours. Resume polling immediately
+      ;; after a delivery and keep the broker failure backoff independent.
+      (recur (if failed? (inc failures) 0)
+             (if result 20 (min 160 (* 2 idle-delay-ms)))))))
 
 (defn run!
   [config _]

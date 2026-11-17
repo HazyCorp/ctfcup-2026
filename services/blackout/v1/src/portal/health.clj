@@ -1,8 +1,10 @@
 (ns portal.health
   (:require [portal.db :as db]
+            [portal.domain-support :as domain]
             [portal.messaging.nats :as nats]
             [portal.files.service :as files]
-            [portal.workflows.client :as temporal])
+            [portal.workflows.client :as temporal]
+            [portal.workflows.stream :as stream])
   (:import [io.temporal.api.workflowservice.v1 DescribeTaskQueueRequest]
            [io.temporal.api.taskqueue.v1 TaskQueue]
            [io.temporal.api.enums.v1 TaskQueueType]
@@ -53,7 +55,10 @@
                   (catch Exception _ false))
              :garage (files/healthy? config)
              :nats (nats-ready? config)
-             :temporal-worker (worker-ready? config)}]
+             :temporal-worker (and (worker-ready? config)
+                                   (or (not (domain/stream-workflows?))
+                                       (try (stream/partitions-ready? ds)
+                                            (catch Exception _ false))))}]
         (reset! cache {:at (System/currentTimeMillis) :dependencies dependencies}))))
     (let [dependencies (:dependencies @cache)
           ready? (every? true? (vals dependencies))]

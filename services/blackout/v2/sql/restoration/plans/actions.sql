@@ -4,6 +4,8 @@ LANGUAGE plpgsql AS $$
 DECLARE
     p jsonb;
     analysis jsonb;
+    decision text;
+    snapshot jsonb;
     action text=required_text(b,'action',40);
     comment text=optional_text(b,
     'comment',10000);
@@ -28,8 +30,7 @@ BEGIN
         END IF;
 
         UPDATE restoration_plans SET status='submitted',submitted_by=uid,submitted_at=now() WHERE id=plan_id;
-        INSERT INTO restoration_approvals(plan_id,revision,actor_id,decision,comment,snapshot)
-          VALUES(plan_id,(p->>'revision')::integer,uid,'submitted',comment,restoration_snapshot(plan_id));
+        decision='submitted';
 
     ELSIF action='approve' THEN
         PERFORM require_role(m,'senior_dispatcher');
@@ -59,8 +60,7 @@ BEGIN
 
         UPDATE restoration_plans SET status='approved',approver_id=uid,approved_at=now(),
             approved_revision=revision WHERE id=plan_id;
-        INSERT INTO restoration_approvals(plan_id,revision,actor_id,decision,comment,snapshot)
-          VALUES(plan_id,(p->>'revision')::integer,uid,'approved',comment,restoration_snapshot(plan_id));
+        decision='approved';
 
     ELSIF action='reject' THEN
         PERFORM require_role(m,'senior_dispatcher');
@@ -71,8 +71,7 @@ BEGIN
 
         comment=required_text(b,'comment',10000);
         UPDATE restoration_plans SET status='draft',submitted_by=NULL,submitted_at=NULL WHERE id=plan_id;
-        INSERT INTO restoration_approvals(plan_id,revision,actor_id,decision,comment,snapshot)
-          VALUES(plan_id,(p->>'revision')::integer,uid,'rejected',comment,restoration_snapshot(plan_id));
+        decision='rejected';
 
     ELSIF action='reopen' THEN
         IF p->>'status' NOT IN ('submitted','approved') THEN
@@ -84,8 +83,7 @@ BEGIN
 
         UPDATE restoration_plans SET status='draft',approved_revision=NULL,approver_id=NULL,approved_at=NULL,
             submitted_by=NULL,submitted_at=NULL WHERE id=plan_id;
-        INSERT INTO restoration_approvals(plan_id,revision,actor_id,decision,comment,snapshot)
-          VALUES(plan_id,(p->>'revision')::integer,uid,'reopened',comment,restoration_snapshot(plan_id));
+        decision='reopened';
 
     ELSIF action='start' THEN
         IF p->>'status'<>'approved' OR p->'revision' IS DISTINCT FROM p->'approved_revision' THEN
@@ -146,10 +144,18 @@ BEGIN
         PERFORM fail(400,'invalid_action');
     END IF;
 
+    IF decision IS NOT NULL THEN
+        -- Capture the decision before the version bump. Its tasks also belong
+        -- to the response since the remaining writes only touch plan metadata.
+        snapshot=restoration_snapshot(plan_id);
+        INSERT INTO restoration_approvals(plan_id,revision,actor_id,decision,comment,snapshot)
+          VALUES(plan_id,(p->>'revision')::integer,uid,decision,comment,snapshot);
+    END IF;
+
     CALL restoration_touch(plan_id,false);
     CALL restoration_note(m,plan_id,NULL,'plan_'||action,comment,
         jsonb_build_object('previous_status',p->>'status','revision',p->'revision'));
 
-    result=restoration_detail(m,plan_id);
+    result=restoration_detail(m,plan_id,snapshot->'tasks');
 END $$;
 

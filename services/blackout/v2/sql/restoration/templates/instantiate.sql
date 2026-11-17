@@ -11,9 +11,7 @@ DECLARE
     id_map jsonb='{}';
     pid uuid;
     task_id uuid;
-    ignored jsonb;
     row_version integer;
-    dependencies jsonb;
 
 BEGIN
     PERFORM restoration_planner(m);
@@ -32,9 +30,7 @@ BEGIN
                 precision*60),
             'dependencies','[]'::jsonb,'crew_id',NULL,'vehicle_id',NULL,'asset_id',NULL);
 
-        CALL restoration_task_save(m,pid,NULL,body,ignored);
-        SELECT id INTO task_id FROM restoration_tasks WHERE plan_id=pid AND
-            sequence=(item->>'sequence')::integer;
+        task_id=restoration_write_task(m,pid,NULL,body);
         id_map=id_map||jsonb_build_object(item->>'key',task_id);
     END LOOP;
 

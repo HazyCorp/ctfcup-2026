@@ -1,12 +1,14 @@
 CREATE OR REPLACE FUNCTION restoration_tasks_snapshot(plan_id uuid) RETURNS jsonb
 LANGUAGE plpgsql STABLE AS $$
 BEGIN
-    RETURN coalesce((SELECT jsonb_agg(to_jsonb(t)||jsonb_build_object(
-            'dependencies',coalesce((SELECT jsonb_agg(predecessor_id ORDER BY predecessor_id)
-                FROM restoration_dependencies d WHERE d.task_id=t.id),'[]'),
-            'requirements',coalesce((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id)
-                FROM restoration_requirements r WHERE r.task_id=t.id),'[]')
-        ) ORDER BY t.sequence,t.id) FROM restoration_tasks t WHERE t.plan_id=$1),'[]');
+    RETURN (SELECT coalesce(jsonb_agg(task ORDER BY task.sequence,task.id),'[]') FROM (
+        SELECT t.*,
+            ARRAY(SELECT d.predecessor_id FROM restoration_dependencies d
+                WHERE d.task_id=t.id ORDER BY d.predecessor_id) AS dependencies,
+            ARRAY(SELECT r FROM restoration_requirements r
+                WHERE r.task_id=t.id ORDER BY r.id) AS requirements
+        FROM restoration_tasks t WHERE t.plan_id=$1
+    ) task);
 END $$;
 
 CREATE OR REPLACE FUNCTION restoration_snapshot(plan_id uuid) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
@@ -15,7 +17,7 @@ BEGIN
         FROM restoration_plans p WHERE p.id=$1);
 END $$;
 
-CREATE OR REPLACE FUNCTION restoration_detail(m jsonb, plan_id uuid) RETURNS jsonb LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION restoration_detail(m jsonb, plan_id uuid, tasks jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 #variable_conflict use_variable
 DECLARE
     p jsonb;
@@ -30,7 +32,7 @@ BEGIN
 
     -- Reuse the row already read and authorized above. Keep history in its own
     -- statement so compact writes never plan or execute the history join.
-    p=p||jsonb_build_object('tasks',restoration_tasks_snapshot(plan_id),'approvals',approvals);
+    p=p||jsonb_build_object('tasks',coalesce(tasks,restoration_tasks_snapshot(plan_id)),'approvals',approvals);
     IF m->>'_response_view'='compact' THEN
         RETURN p;
     END IF;
@@ -42,3 +44,6 @@ BEGIN
     RETURN p||jsonb_build_object('updates',updates);
 END $$;
 
+CREATE OR REPLACE FUNCTION restoration_detail(m jsonb, plan_id uuid) RETURNS jsonb LANGUAGE sql AS $$
+    SELECT restoration_detail(m,plan_id,NULL::jsonb)
+$$;

@@ -57,8 +57,9 @@ BEGIN
             j),0),
         'actual_cost',coalesce((SELECT sum((j->>'actual_cost')::numeric) FROM jsonb_array_elements(costs) j),
             0),
-        'approvals',coalesce((SELECT jsonb_agg(to_jsonb(a)-'snapshot' ORDER BY a.created_at,a.id)
-            FROM restoration_approvals a WHERE a.plan_id=$2),'[]'),
+        'approvals',coalesce((SELECT jsonb_agg(a ORDER BY a.created_at,a.id)
+            FROM (SELECT ap.id,ap.plan_id,ap.revision,ap.actor_id,ap.decision,ap.comment,ap.created_at
+                  FROM restoration_approvals ap WHERE ap.plan_id=$2) a),'[]'),
         'closure_report',p->'closure_report');
 END $$;
 

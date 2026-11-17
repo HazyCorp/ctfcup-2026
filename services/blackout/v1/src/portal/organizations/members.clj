@@ -35,8 +35,8 @@
      (db/execute!
       ds
       ["SELECT u.id,u.email,u.display_name,m.enabled,m.all_districts,
-                               ARRAY(SELECT r.role FROM membership_roles r WHERE r.user_id=u.id AND r.organization_id=m.organization_id ORDER BY role) AS roles,
-                               ARRAY(SELECT d.district_id FROM membership_districts d WHERE d.user_id=u.id AND d.organization_id=m.organization_id ORDER BY district_id) AS district_ids
+                               ARRAY(SELECT role FROM unnest(m.roles) role ORDER BY role) AS roles,
+                               ARRAY(SELECT district_id FROM unnest(m.district_ids) district_id ORDER BY district_id) AS district_ids
                              FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=? ORDER BY u.display_name,u.id"
        (:organization-id member)])]
     (if (:all-districts member)

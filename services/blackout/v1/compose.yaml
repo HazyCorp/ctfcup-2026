@@ -261,6 +261,7 @@ services:
     environment:
       <<: *app-env
       OTEL_SERVICE_NAME: portal-worker
+      PORTAL_STREAM_WORKFLOWS: ${PORTAL_STREAM_WORKFLOWS:-true}
     restart: unless-stopped
     depends_on:
       bootstrap-temporal:

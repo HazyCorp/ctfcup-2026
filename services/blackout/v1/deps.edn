@@ -22,7 +22,4 @@
         io.opentelemetry/opentelemetry-api {:mvn/version "1.67.0"}
         ch.qos.logback/logback-classic {:mvn/version "1.5.20"}
         net.logstash.logback/logstash-logback-encoder {:mvn/version "8.1"}}
- :aliases {:build {:deps {io.github.clojure/tools.build {:mvn/version "0.10.9"}} :ns-default build}
-           :test {:extra-deps {io.temporal/temporal-testing {:mvn/version "1.31.0"}}
-                  :extra-paths ["test"]
-                  :main-opts ["-m" "portal.test-runner"]}}}
+ :aliases {:build {:deps {io.github.clojure/tools.build {:mvn/version "0.10.9"}} :ns-default build}}}

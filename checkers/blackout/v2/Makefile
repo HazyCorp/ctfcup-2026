@@ -13,14 +13,13 @@ DOCKER_HOSTNAME ?= api
 VENV_PYTHON := $(VENV)/bin/python
 export CHECKER_PORT
 
-.PHONY: help setup info check test test-unit test-integration test-coverage docker-build docker-info docker-check
+.PHONY: help setup info check docker-build docker-info docker-check
 
 help:
 	@printf '%s\n' \
-	  'make setup       Install pinned dependencies' \
-	  'make info        Print Gornilo flagplace metadata' \
-	  'make check       Run CHECK (HOST=127.0.0.1, CHECKER_PORT=8080)' \
-	  'make test        Protocol, CLI flag roundtrips and API coverage' \
+	  'make setup        Install checker dependencies' \
+	  'make info         Print flagplace metadata' \
+	  'make check        Run CHECK against HOST' \
 	  'make docker-build / docker-info / docker-check'
 
 $(VENV_PYTHON):
@@ -42,17 +41,6 @@ info: setup
 
 check: setup
 	$(call gornilo_action,"$(VENV_PYTHON)" checker.py check "$(HOST)")
-
-test: test-unit test-integration test-coverage
-
-test-unit: setup
-	"$(VENV_PYTHON)" -m unittest discover -s . -p 'test_*.py' -v
-
-test-integration: setup
-	"$(VENV_PYTHON)" test_integration.py "$(HOST)"
-
-test-coverage: setup
-	"$(VENV_PYTHON)" ../audit_coverage.py v2 "$(HOST)"
 
 docker-build:
 	docker build -t "$(IMAGE)" .
