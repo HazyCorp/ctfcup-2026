@@ -3,9 +3,9 @@
             [next.jdbc :as jdbc]
             [portal.db :as db]
             [portal.organizations.service :as organizations]
-            [portal.auth.security :as security])
+            [portal.auth.security :as security]
+            [portal.auth.passwords :as passwords])
   (:import [java.util UUID]
-           [org.springframework.security.crypto.bcrypt BCryptPasswordEncoder]
            [org.springframework.security.core.context SecurityContextHolder]
            [org.springframework.security.authentication UsernamePasswordAuthenticationToken]
            [org.springframework.security.core.authority SimpleGrantedAuthority]
@@ -13,112 +13,190 @@
            [org.springframework.security.web.context HttpSessionSecurityContextRepository]
            [org.springframework.security.web.csrf CsrfToken]))
 
-(def encoder (BCryptPasswordEncoder. 12))
+(def encoder passwords/encoder)
+
 (defn hash-password [password] (.encode encoder password))
+
 (defn ensure-test-client! [ds config] (security/ensure-test-client! ds config))
-(defn failure [status code message] (throw (ex-info message {:status status :code code :message message})))
-(defn valid-password! [password]
-  (when-not (and (string? password) (<= 12 (count password) 72)
-                (<= (alength (.getBytes ^String password "UTF-8")) 72))
-    (failure 400 :invalid_password "Пароль должен содержать от 12 до 72 символов, не более 72 байт UTF-8.")))
+
+(defn failure
+  [status code message]
+  (throw (ex-info message {:status status :code code :message message})))
+
+(defn valid-password!
+  [password]
+  (when-not (and (string? password)
+                 (<= 12 (count password) 72)
+                 (<= (alength (.getBytes ^String password "UTF-8")) 72))
+    (failure 400
+             :invalid_password
+             "Пароль должен содержать от 12 до 72 символов, не более 72 байт UTF-8.")))
+
 (defn public-user [row] (select-keys row [:id :email :display-name :must-change-password]))
-(defn user-by-id [ds id]
+
+(defn user-by-id
+  [ds id]
   (db/execute-one! ds ["SELECT * FROM users WHERE id = ? AND enabled = true" id]))
-(defn identity-from-context [ds]
+
+(defn identity-from-context
+  [ds]
   (let [authentication (.getAuthentication (SecurityContextHolder/getContext))]
-    (when (and authentication (.isAuthenticated authentication)
+    (when (and authentication
+               (.isAuthenticated authentication)
                (not= "anonymousUser" (.getName authentication)))
       (try (public-user (user-by-id ds (UUID/fromString (.getName authentication))))
            (catch IllegalArgumentException _ nil)))))
-(defn require-user! [request]
+
+(defn require-user!
+  [request]
   (or (when (get-in request [:identity :id]) (:identity request))
       (failure 401 :unauthorized "Войдите в систему.")))
-(defn establish-session! [request user]
+
+(defn establish-session!
+  [request user]
   (let [servlet-request (:servlet-request request)
         servlet-response (:servlet-response request)
         old (.getSession servlet-request false)
         _ (when old (.invalidate old))
         principal (User. (str (:id user)) "" [(SimpleGrantedAuthority. "ROLE_USER")])
-        authentication (UsernamePasswordAuthenticationToken. principal nil (.getAuthorities principal))
+        authentication
+        (UsernamePasswordAuthenticationToken. principal nil (.getAuthorities principal))
         context (SecurityContextHolder/createEmptyContext)]
     (.setAuthentication context authentication)
     (SecurityContextHolder/setContext context)
-    (.saveContext (HttpSessionSecurityContextRepository.) context servlet-request servlet-response)))
-(defn me [ds request]
+    (.saveContext (HttpSessionSecurityContextRepository.)
+                  context
+                  servlet-request
+                  servlet-response)))
+
+(defn me
+  [ds request]
   (let [user (require-user! request)]
     {:user user :organizations (organizations/memberships-for-user ds (:id user))}))
-(defn csrf [request]
+
+(defn csrf
+  [request]
   (let [^CsrfToken token (.getAttribute (:servlet-request request) (.getName CsrfToken))]
     {:token (.getToken token)}))
-(defn register! [ds request]
+
+(defn register!
+  [ds request]
   (let [{:keys [email password name organization_name]} (:body-params request)]
     (valid-password! password)
-    (when-not (and (string? email) (re-matches #"[^\s@]+@[^\s@]+\.[^\s@]+" email)
-                  (string? name) (<= 1 (count name) 150)
-                  (string? organization_name) (<= 1 (count organization_name) 200))
+    (when-not (and (string? email)
+                   (re-matches #"[^\s@]+@[^\s@]+\.[^\s@]+" email)
+                   (string? name)
+                   (<= 1 (count name) 150)
+                   (string? organization_name)
+                   (<= 1 (count organization_name) 200))
       (failure 400 :invalid_input "Проверьте email, имя и название организации."))
-    (let [result (organizations/register! ds {:email (str/lower-case (str/trim email))
-                                              :password-hash (hash-password password) :name name
-                                              :organization-name organization_name})]
+    (let [result (organizations/register! ds
+                                          {:email (str/lower-case (str/trim email))
+                                           :password-hash (hash-password password)
+                                           :name name
+                                           :organization-name organization_name})]
       (establish-session! request (:user result))
       (me ds (assoc request :identity (public-user (:user result)))))))
-(defn login! [ds config request]
-  (let [{:keys [email password]} (:body-params request)
-        normalized (str/lower-case (str/trim (str email)))
-        user (db/execute-one! ds ["SELECT * FROM users WHERE email = ? AND enabled = true" normalized])
-        valid (and (string? password) user (.matches encoder password (:password-hash user)))
-        attempts (db/execute-one! ds ["SELECT count(*) AS n FROM login_attempts WHERE email = ? AND attempted_at > now() - interval '15 minutes' AND NOT success" normalized])]
-    ;; A correct password always proceeds. The throttle only counts wrong guesses and trips after five in thirty minutes.
+
+(defn login!
+  [ds config request]
+  (let
+    [{:keys [email password]} (:body-params request)
+     normalized (str/lower-case (str/trim (str email)))
+     user (db/execute-one! ds ["SELECT * FROM users WHERE email = ? AND enabled = true" normalized])
+     valid (and (string? password) user (.matches encoder password (:password-hash user)))
+     attempts
+     (db/execute-one!
+      ds
+      ["SELECT count(*) AS n FROM login_attempts WHERE email = ? AND attempted_at > now() - interval '15 minutes' AND NOT success"
+       normalized])]
+    ;; A correct password always proceeds. The throttle only counts wrong guesses and trips
+    ;; after five in thirty minutes.
     (when (and (>= (long (or (:n attempts) 0)) 10) (not valid))
       (failure 429 :login_rate_limited "Слишком много попыток. Повторите через 15 минут."))
-    (db/execute! ds ["INSERT INTO login_attempts(email, success) VALUES (?, ?)" normalized (boolean valid)])
+    (db/execute! ds
+                 ["INSERT INTO login_attempts(email, success) VALUES (?, ?)" normalized
+                  (boolean valid)])
     (when-not valid (failure 401 :invalid_credentials "Неверный email или пароль."))
     (let [saved (some-> (.getSession (:servlet-request request) false)
-                          (.getAttribute "SPRING_SECURITY_SAVED_REQUEST"))
-            redirect (when saved (.getRedirectUrl saved))]
-        (establish-session! request user)
-        (cond-> (me ds (assoc request :identity (public-user user)))
-          (and redirect (str/starts-with? redirect (str (:public-base-url config) "/")))
-          (assoc :redirect-url redirect)))))
-(defn logout! [request]
+                        (.getAttribute "SPRING_SECURITY_SAVED_REQUEST"))
+          redirect (when saved (.getRedirectUrl saved))]
+      (establish-session! request user)
+      (cond-> (me ds (assoc request :identity (public-user user)))
+        (and redirect (str/starts-with? redirect (str (:public-base-url config) "/")))
+        (assoc :redirect-url redirect)))))
+
+(defn logout!
+  [request]
   (when-let [session (.getSession (:servlet-request request) false)] (.invalidate session))
   (SecurityContextHolder/clearContext)
   {:ok true})
-(defn audit-user! [tx actor-id target-id action]
+
+(defn audit-user!
+  [tx actor-id target-id action]
   (doseq [membership (organizations/memberships-for-user tx target-id)]
-    (let [event-id (UUID/randomUUID) oid (:id membership)]
-      (db/execute! tx ["INSERT INTO audit(id,organization_id,actor_id,entity_type,entity_id,action) VALUES (?,?,?,'user',?,?)"
-                       event-id oid actor-id target-id action])
-      (db/execute! tx ["INSERT INTO outbox(id,organization_id,destination,subject,payload) VALUES (?,?,'nats',?,?)"
-                       event-id oid (str "events." oid ".all.user." action)
-                       (db/jsonb {:event_id (str event-id) :organization_id (str oid) :entity_id (str target-id) :type (str "user." action)})]))))
-(defn change-password! [ds request]
+    (let [event-id (UUID/randomUUID)
+          oid (:id membership)]
+      (db/execute!
+       tx
+       ["INSERT INTO audit(id,organization_id,actor_id,entity_type,entity_id,action) VALUES (?,?,?,'user',?,?)"
+        event-id oid actor-id target-id action])
+      (db/execute!
+       tx
+       ["INSERT INTO outbox(id,organization_id,destination,subject,payload) VALUES (?,?,'nats',?,?)"
+        event-id oid (str "events." oid ".all.user." action)
+        (db/jsonb {:event_id (str event-id)
+                   :organization_id (str oid)
+                   :entity_id (str target-id)
+                   :type (str "user." action)})]))))
+
+(defn change-password!
+  [ds request]
   (let [user (require-user! request)
         row (user-by-id ds (:id user))
         {:keys [current_password new_password]} (:body-params request)]
     (valid-password! new_password)
-    (when-not (and (string? current_password) (.matches encoder current_password (:password-hash row)))
+    (when-not (and (string? current_password)
+                   (.matches encoder current_password (:password-hash row)))
       (failure 403 :invalid_password "Текущий пароль неверен."))
     (let [new-hash (hash-password new_password)]
       (jdbc/with-transaction [tx ds]
-        (let [locked (db/execute-one! tx ["SELECT password_hash FROM users WHERE id=? FOR UPDATE" (:id user)])]
+        (let [locked (db/execute-one! tx
+                                      ["SELECT password_hash FROM users WHERE id=? FOR UPDATE"
+                                       (:id user)])]
           (when-not (= (:password-hash row) (:password-hash locked))
             (failure 409 :password_changed "Пароль уже изменён. Повторите вход."))
-          (db/execute! tx ["UPDATE users SET password_hash = ?, must_change_password = false, updated_at = now() WHERE id = ?" new-hash (:id user)])
+          (db/execute!
+           tx
+           ["UPDATE users SET password_hash = ?, must_change_password = false, updated_at = now() WHERE id = ?"
+            new-hash (:id user)])
           (db/execute! tx ["DELETE FROM spring_session WHERE principal_name = ?" (str (:id user))])
-          (db/execute! tx ["DELETE FROM oauth2_authorization WHERE principal_name = ?" (str (:id user))])
+          (db/execute! tx
+                       ["DELETE FROM oauth2_authorization WHERE principal_name = ?"
+                        (str (:id user))])
           (audit-user! tx (:id user) (:id user) "password_changed"))))
     (establish-session! request user)
     {:ok true}))
-(defn sessions [ds request]
+
+(defn sessions
+  [ds request]
   (let [user (require-user! request)]
-    {:items (db/execute! ds ["SELECT primary_id AS id, creation_time, last_access_time, expiry_time FROM spring_session WHERE principal_name = ? ORDER BY last_access_time DESC" (str (:id user))])}))
-(defn revoke-session! [ds request]
+    {:items
+     (db/execute!
+      ds
+      ["SELECT primary_id AS id, creation_time, last_access_time, expiry_time FROM spring_session WHERE principal_name = ? ORDER BY last_access_time DESC"
+       (str (:id user))])}))
+
+(defn revoke-session!
+  [ds request]
   (let [user (require-user! request)]
-    (db/execute! ds ["DELETE FROM spring_session WHERE primary_id = ? AND principal_name = ?"
-                     (get-in request [:path-params :id]) (str (:id user))])
+    (db/execute! ds
+                 ["DELETE FROM spring_session WHERE primary_id = ? AND principal_name = ?"
+                  (get-in request [:path-params :id]) (str (:id user))])
     {:ok true}))
-(defn routes [ds config]
+
+(defn routes
+  [ds config]
   [["/api/auth/csrf" {:get #(hash-map :status 200 :body (csrf %))}]
    ["/api/auth/register" {:post #(hash-map :status 201 :body (register! ds %))}]
    ["/api/auth/login" {:post #(hash-map :status 200 :body (login! ds config %))}]

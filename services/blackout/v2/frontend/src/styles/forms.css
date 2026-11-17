@@ -1,0 +1,56 @@
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+}
+
+legend {
+  padding: 0 6px;
+  font-size: 14px;
+  color: #5b7484;
+}
+
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 400;
+}
+
+.checkbox input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--blue);
+}
+
+select[multiple] {
+  min-height: 120px;
+}
+
+.steps {
+  padding-left: 25px;
+}
+
+.steps li {
+  padding: 14px 0;
+}
+
+.steps p {
+  margin: 8px 0;
+}
+
+.toolbar select {
+  width: auto;
+  max-width: 330px;
+}
+
+.react-flow__node {
+  font-family: inherit;
+}
+
+.react-flow__node-default {
+  border-radius: 4px;
+  padding: 14px;
+}

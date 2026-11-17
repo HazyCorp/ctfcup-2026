@@ -1,0 +1,51 @@
+.restore-form-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 18px;
+}
+
+.restore-form-fields small {
+  font-weight: 400;
+  color: #5b7484;
+  line-height: 1.5;
+}
+
+.restore-form-fields > p {
+  margin: 0;
+}
+
+.restore-form-fields details {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+
+.restore-requirement {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0 18px;
+}
+
+.restore-requirement button {
+  align-self: end;
+}
+
+.restore-plain-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 20px;
+}
+
+.restore-plain-list > li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.6;
+}
+
+.restore-plain-list .badge {
+  margin-left: 8px;
+}

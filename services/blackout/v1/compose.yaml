@@ -21,7 +21,10 @@ x-app: &app
     TELEMETRY_MINUTE_RETENTION_DAYS: ${TELEMETRY_MINUTE_RETENTION_DAYS:-90}
     TELEMETRY_HOUR_RETENTION_DAYS: ${TELEMETRY_HOUR_RETENTION_DAYS:-365}
     PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
-    JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 -javaagent:/app/opentelemetry-javaagent.jar'
+    # Enable instrumentation with PORTAL_JAVA_AGENT=-javaagent:/app/opentelemetry-javaagent.jar.
+    JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=50.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 ${PORTAL_JAVA_AGENT:-}'
+    PORTAL_PASSWORD_SCHEME: ${PORTAL_PASSWORD_SCHEME:-pbkdf2-ctf-v1}
+    PORTAL_BCRYPT_COST: ${PORTAL_BCRYPT_COST:-4}
     OTEL_SERVICE_NAME: portal
     OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4318
     OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
@@ -71,7 +74,7 @@ services:
     environment:
       POSTGRES_PASSWORD_FILE: /run/postgres-secrets/postgres-password
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
-    command: [postgres, -c, max_connections=150, -c, shared_buffers=256MB, -c, max_wal_size=1GB, -c, log_statement=none, -c, log_min_error_statement=panic]
+    command: [postgres, -c, max_connections=150, -c, shared_buffers=256MB, -c, autovacuum_naptime=5s, -c, max_wal_size=1GB, -c, log_statement=none, -c, log_min_error_statement=panic]
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - postgres-secrets:/run/postgres-secrets:ro
@@ -83,7 +86,7 @@ services:
       retries: 40
       start_period: 10s
     mem_limit: 1g
-    cpus: 1.5
+    cpus: ${PORTAL_POSTGRES_CPUS:-2.5}
     logging:
       driver: json-file
       options:
@@ -124,10 +127,15 @@ services:
 
   api:
     <<: *app
+    cpus: ${PORTAL_API_CPUS:-3.0}
+    mem_limit: 1g
     command: [run-api]
     environment:
       <<: *app-env
       OTEL_SERVICE_NAME: portal-api
+      JAVA_TOOL_OPTIONS: '-Xmx384m -Xss512k -XX:ReservedCodeCacheSize=192m -XX:CompileThresholdScaling=0.03 -XX:CICompilerCount=2 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 ${PORTAL_JAVA_AGENT:-}'
+      DATABASE_POOL_SIZE: ${PORTAL_API_DB_POOL_SIZE:-16}
+      PORTAL_STREAM_WORKFLOWS: ${PORTAL_STREAM_WORKFLOWS:-true}
     restart: unless-stopped
     depends_on:
       bootstrap-secrets:
@@ -296,7 +304,9 @@ services:
       bootstrap-seed:
         condition: service_completed_successfully
 
+  # Optional monitoring stack: docker compose --profile observability up -d
   prometheus:
+    profiles: [observability]
     logging: *bounded-logging
     image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
     command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=7d, --storage.tsdb.retention.size=2GB]
@@ -312,6 +322,7 @@ services:
     cpus: 0.5
 
   alertmanager:
+    profiles: [observability]
     logging: *bounded-logging
     image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
     command: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager, --data.retention=120h]
@@ -324,6 +335,7 @@ services:
     cpus: 0.25
 
   loki:
+    profiles: [observability]
     logging: *bounded-logging
     image: grafana/loki:3.5.3@sha256:3165cecce301ce5b9b6e3530284b080934a05cd5cafac3d3d82edcb887b45ecd
     command: [-config.file=/etc/loki/loki.yml]
@@ -336,6 +348,7 @@ services:
     cpus: 0.5
 
   tempo:
+    profiles: [observability]
     logging: *bounded-logging
     image: grafana/tempo:2.8.2@sha256:0ef775495967cd5d7a6b2e146b6ea695d624803c8db8349fb8ce4164f719f9b7
     command: [-config.file=/etc/tempo/tempo.yml]
@@ -350,6 +363,7 @@ services:
     cpus: 0.5
 
   alloy:
+    profiles: [observability]
     logging: *bounded-logging
     image: grafana/alloy:v1.10.2@sha256:bcf27f18c4402869af112fb39e35e1db3804a404686f4caa20bdf77814219223
     command: [run, --server.http.listen-addr=0.0.0.0:12345, --storage.path=/var/lib/alloy, /etc/alloy/config.alloy]
@@ -365,6 +379,7 @@ services:
     cpus: 0.5
 
   grafana:
+    profiles: [observability]
     logging: *bounded-logging
     image: grafana/grafana:12.1.1@sha256:a1701c2180249361737a99a01bc770db39381640e4d631825d38ff4535efa47d
     restart: unless-stopped

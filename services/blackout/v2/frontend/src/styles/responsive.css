@@ -1,0 +1,121 @@
+@media (max-width: 1000px) {
+  .sidebar {
+    width: 195px;
+  }
+  .workspace {
+    margin-left: 195px;
+  }
+  .content {
+    padding: 24px;
+  }
+  .topbar {
+    padding: 16px 24px;
+  }
+  .auth-intro {
+    padding: 36px;
+  }
+  .detail-grid {
+    grid-template-columns: 1fr;
+  }
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .stat:nth-child(2) {
+    border: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .auth-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .auth-intro {
+    padding: 24px;
+    gap: 20px;
+  }
+  .auth-intro > div:not(.brand),
+  .auth-intro > .intro-foot {
+    display: none;
+  }
+  .auth-form {
+    padding: 32px 24px;
+  }
+  .app-shell {
+    display: block;
+  }
+  .sidebar {
+    position: static;
+    width: 100%;
+    height: auto;
+    padding: 18px;
+  }
+  .sidebar nav {
+    margin-top: 20px;
+    display: flex;
+    overflow: auto;
+    gap: 8px;
+  }
+  .sidebar nav a {
+    white-space: nowrap;
+    font-size: 13px;
+    padding: 8px 12px;
+  }
+  .sidebar-foot {
+    display: none;
+  }
+  .workspace {
+    margin: 0;
+  }
+  .topbar {
+    padding: 14px 18px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .org-label {
+    font-size: 0;
+  }
+  .org-label select {
+    font-size: 14px;
+    max-width: 240px;
+  }
+  .account {
+    font-size: 12px;
+    gap: 8px;
+  }
+  .content {
+    padding: 20px 16px;
+  }
+  .page-heading {
+    align-items: flex-start;
+    gap: 10px;
+  }
+  h1 {
+    font-size: 25px;
+  }
+  .panel {
+    padding: 20px;
+  }
+  .form-grid,
+  .detail-data {
+    grid-template-columns: 1fr;
+  }
+  .dialog {
+    padding: 22px;
+  }
+  .stat {
+    padding: 18px;
+  }
+  .stat strong {
+    font-size: 26px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,0 +1,49 @@
+.restore-task-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+
+.restore-facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  margin: 22px 0;
+}
+
+.restore-facts dt {
+  font-size: 12px;
+  color: #5b7484;
+  margin-bottom: 6px;
+}
+
+.restore-facts dd {
+  font-size: 16px;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.restore-prose {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 78ch;
+  line-height: 1.65;
+}
+
+.restore-report-preview {
+  border-left: 3px solid #a3bfce;
+  padding: 16px 20px;
+  background: #f3f7fa;
+  margin: 20px 0;
+}
+
+.restore-report-preview p {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.restore-report-preview h3 {
+  margin-bottom: 10px;
+}

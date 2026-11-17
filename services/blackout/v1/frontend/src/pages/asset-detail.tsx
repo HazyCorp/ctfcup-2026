@@ -1,0 +1,100 @@
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { api, organizationId } from '../api';
+import { Attachments } from '../components/attachments';
+import { MeasurementChart } from '../components/measurement-chart';
+import { Loading } from '../components/page';
+import { assetTypes } from '../constants';
+import { useRow } from '../hooks/queries';
+import { type Row } from '../types';
+import { Modal } from '../ui';
+
+export function AssetDetail({
+  id,
+  close,
+  edit,
+}: {
+  id: string;
+  close: () => void;
+  edit?: (r: Row) => void;
+}) {
+  const q = useRow('assets', id);
+  const [period, setPeriod] = useState('1h');
+  const [anchor, setAnchor] = useState(Date.now());
+  const spans: Record<string, number> = {
+    '15m': 900000,
+    '1h': 3600000,
+    '24h': 86400000,
+    '7d': 604800000,
+  };
+  const from = new Date(anchor - spans[period]).toISOString();
+  const to = new Date(anchor).toISOString();
+  const resolution = ['15m', '1h'].includes(period) ? 'minute' : 'hour';
+  const history = useQuery({
+    queryKey: [organizationId, 'measurements', id, period, anchor],
+    queryFn: () =>
+      api(
+        `/api/assets/${id}/measurements?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&resolution=${resolution}`,
+      ),
+    placeholderData: (previous) => previous,
+  });
+  const row = q.data;
+
+  return (
+    <Modal title={row?.designation || 'Карточка оборудования'} close={close}>
+      <Loading q={q} />
+      {row && (
+        <>
+          <dl className="detail-data">
+            <div>
+              <dt>Тип</dt>
+              <dd>{assetTypes[row.type]}</dd>
+            </div>
+            <div>
+              <dt>Версия</dt>
+              <dd>{row.version}</dd>
+            </div>
+            <div>
+              <dt>Параметры</dt>
+              <dd>
+                {Object.entries(row.parameters || {}).map(([k, v]) => (
+                  <div key={k}>
+                    {k === 'voltage_kv' ? 'Напряжение, кВ' : k}: {String(v)}
+                  </div>
+                ))}
+              </dd>
+            </div>
+            <div>
+              <dt>Ограничения</dt>
+              <dd>{row.restrictions || 'Нет'}</dd>
+            </div>
+          </dl>
+          {edit && <button onClick={() => edit(row)}>Редактировать</button>}
+          <h3 style={{ marginTop: 24 }}>Измерения</h3>
+          <div className="toolbar">
+            <select
+              aria-label="Интервал измерений"
+              value={period}
+              onChange={(e) => {
+                setPeriod(e.target.value);
+                setAnchor(Date.now());
+              }}
+            >
+              <option value="15m">15 минут</option>
+              <option value="1h">1 час</option>
+              <option value="24h">24 часа</option>
+              <option value="7d">7 дней</option>
+            </select>
+            <button onClick={() => setAnchor(Date.now())}>Обновить график</button>
+          </div>
+          <Loading q={history} />
+          {history.data?.truncated && (
+            <p className="notice">Показана часть измерений. Выберите меньший интервал.</p>
+          )}
+          <MeasurementChart rows={history.data?.items || []} />
+          <Attachments owner="asset" id={id} />
+        </>
+      )}
+    </Modal>
+  );
+}
