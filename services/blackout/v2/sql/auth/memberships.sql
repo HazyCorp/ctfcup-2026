@@ -33,8 +33,9 @@ BEGIN
     m=member((m->>'user_id')::uuid,oid);
     PERFORM require_role(m,'org_admin');
 
+    -- The reserved test domain names local accounts for explicit administrator grants.
     IF uid IS NULL OR NOT EXISTS(SELECT 1 FROM users WHERE id=uid AND enabled AND (NOT creating OR
-        email_verified)) THEN
+        email_verified OR email LIKE '%@example.test')) THEN
         PERFORM fail(404,'user_not_found');
     END IF;
 

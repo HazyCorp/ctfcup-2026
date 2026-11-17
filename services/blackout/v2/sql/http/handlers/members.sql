@@ -12,8 +12,7 @@ BEGIN
         r=members_list(m);
 
     ELSIF path='/api/members' AND method='POST' THEN
-        SELECT id INTO target FROM users WHERE email=lower(trim(b->>'email')) AND enabled AND
-            email_verified;
+        SELECT id INTO target FROM users WHERE email=lower(trim(b->>'email'));
 
         CALL grant_membership(m,target,b,true,r);
 

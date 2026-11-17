@@ -34,14 +34,21 @@ BEGIN
 
     ELSE
         SELECT * INTO cmd FROM workflow_commands WHERE id=cid AND organization_id=event.organization_id AND
-            entity_type=kind AND entity_id=eid AND status='pending' FOR UPDATE;
+            entity_type=kind AND entity_id=eid FOR UPDATE;
 
-        IF NOT FOUND OR r->>'pending_command' IS DISTINCT FROM cid::text THEN
+        -- A queued delivery may outlive a start rejected during migration.
+        IF cmd.status='rejected' THEN
+            RETURN;
+        END IF;
+
+        IF cmd.status IS DISTINCT FROM 'pending' OR r->>'pending_command' IS DISTINCT FROM cid::text THEN
             PERFORM fail(409,'invalid_command');
         END IF;
 
         target=CASE
-        WHEN kind='switching' AND cmd.action='start' AND r->>'status'='approved' THEN 'running'
+        WHEN kind='switching' AND cmd.action='start' AND r->>'status'='approved'
+            AND r->'approved_version'=cmd.payload->'version'
+            AND (r->>'version')::numeric=(cmd.payload->>'version')::numeric+1 THEN 'running'
         WHEN kind='switching' AND cmd.action='confirm_step' AND r->>'status'='running' THEN CASE WHEN
             (r->>'current_step')::int+1=jsonb_array_length(r->'steps') THEN 'completed' ELSE 'running' END
         WHEN kind='switching' AND cmd.action='cancel' AND r->>'status'='running' THEN 'cancelled'

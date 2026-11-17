@@ -12,6 +12,7 @@ DECLARE
     issuer jsonb;
     target uuid;
     return_to text;
+    login_email text;
 
 BEGIN
     IF path='/api/auth/csrf' AND method='GET' THEN
@@ -33,9 +34,9 @@ BEGIN
             PERFORM fail(400,'invalid_email');
         END IF;
 
-        INSERT INTO users(id,email,display_name,password_hash,email_verified) VALUES(portal.uuid7(),
-            lower(trim(b->>'email')),required_text(b,'name',120),portal.password_hash(b->>'password'),
-            lower(trim(b->>'email')) LIKE '%@example.test') RETURNING * INTO u;
+        INSERT INTO users(id,email,display_name,password_hash) VALUES(portal.uuid7(),
+            lower(trim(b->>'email')),required_text(b,'name',120),portal.password_hash(b->>'password'))
+            RETURNING * INTO u;
         INSERT INTO organizations(id,name) VALUES(portal.uuid7(),required_text(b,'organization_name',200))
             RETURNING id INTO oid;
         INSERT INTO memberships(user_id,organization_id,all_districts) VALUES(u.id,oid,true);
@@ -50,30 +51,38 @@ BEGIN
         CALL new_session(u.id,result);
 
     ELSIF path='/api/auth/login' AND method='POST' THEN
-        IF length(coalesce(b->>'password',''))>72 OR octet_length(coalesce(b->>'password',''))>72 THEN
+        login_email=lower(trim(b->>'email'));
+        IF jsonb_typeof(b->'email') IS DISTINCT FROM 'string' OR length(login_email) NOT BETWEEN 1 AND 254
+            OR jsonb_typeof(b->'password') IS DISTINCT FROM 'string' OR octet_length(b->>'password')>72 THEN
             PERFORM fail(401,'invalid_credentials');
         END IF;
 
-        IF (SELECT count(*) FROM login_attempts WHERE email=lower(b->>'email') AND attempted_at>now()-interval
+        PERFORM pg_advisory_xact_lock(hashtextextended(login_email,3));
+        IF (SELECT count(*) FROM login_attempts WHERE email=login_email AND attempted_at>now()-interval
             '5 minutes')>=15 THEN
             result=response(jsonb_build_object('error',jsonb_build_object('code','rate_limited')),429);
             RETURN;
         END IF;
 
-        SELECT * INTO u FROM users WHERE email=lower(trim(b->>'email')) AND enabled;
+        -- Serialize session issuance and rehash with password changes and revocation.
+        SELECT * INTO u FROM users WHERE email=login_email AND enabled FOR NO KEY UPDATE;
 
         IF u.id IS NULL OR NOT portal.password_matches(b->>'password',u.password_hash)
             THEN
-            INSERT INTO login_attempts(email) VALUES(left(coalesce(lower(b->>'email'),''),254));
+            INSERT INTO login_attempts(email) VALUES(login_email);
 
             result=response(jsonb_build_object('error',jsonb_build_object('code','invalid_credentials',
                 'message','Неверный email или пароль')),401);
             RETURN;
         END IF;
 
+        IF portal.password_needs_rehash(u.password_hash) THEN
+            UPDATE users SET password_hash=portal.password_hash(b->>'password') WHERE id=u.id;
+        END IF;
+
         SELECT s.return_to INTO return_to FROM sessions s WHERE id=sid;
         DELETE FROM sessions WHERE id=sid;
-        DELETE FROM login_attempts WHERE email=u.email;
+        DELETE FROM login_attempts WHERE email=login_email;
 
         result=response(me(u.id)||CASE WHEN return_to LIKE '/oauth2/authorize?%' THEN
             jsonb_build_object('redirect_url',(SELECT value FROM settings WHERE

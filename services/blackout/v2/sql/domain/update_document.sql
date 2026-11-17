@@ -41,7 +41,7 @@ BEGIN
             updated_at=now() WHERE id=eid RETURNING to_jsonb(incidents) INTO result;
 
     ELSIF kind='switching' THEN
-        IF r->>'status' NOT IN ('draft','approved') THEN
+        IF r->>'status' NOT IN ('draft','approved') OR r->>'pending_command' IS NOT NULL THEN
             PERFORM fail(409,'invalid_state');
         END IF;
 

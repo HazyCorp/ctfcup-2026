@@ -8,6 +8,10 @@ CREATE OR REPLACE FUNCTION argon2_verify(secret text, stored text) RETURNS boole
 AS '$libdir/blackout_crypto', 'blackout_password_verify'
 LANGUAGE C STRICT IMMUTABLE PARALLEL UNSAFE;
 
+CREATE OR REPLACE FUNCTION password_needs_rehash(stored text) RETURNS boolean
+AS '$libdir/blackout_crypto', 'blackout_password_needs_rehash'
+LANGUAGE C STRICT STABLE PARALLEL UNSAFE;
+
 CREATE OR REPLACE FUNCTION password_matches(secret text, stored text) RETURNS boolean
 LANGUAGE plpgsql SET search_path = pg_catalog, portal, public AS $$
 BEGIN
@@ -48,5 +52,5 @@ BEGIN
     RETURN portal.password_matches(secret,stored);
 END $$;
 
-REVOKE ALL ON FUNCTION password_hash(text), argon2_verify(text,text),
+REVOKE ALL ON FUNCTION password_hash(text), argon2_verify(text,text), password_needs_rehash(text),
     password_matches(text,text), client_secret_hash(text), client_secret_matches(text,text) FROM PUBLIC;

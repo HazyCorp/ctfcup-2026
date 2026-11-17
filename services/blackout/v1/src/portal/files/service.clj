@@ -111,7 +111,7 @@
     (.init cipher Cipher/DECRYPT_MODE key (GCMParameterSpec. 128 iv))
     (.doFinal cipher ct)))
 
-(defn- metadata [row] (dissoc row :object-key))
+(defn- metadata [row] (dissoc row :object-key :upload-attempt))
 
 (defn- owner!
   [ds member owner-type owner-id write?]
@@ -184,6 +184,15 @@
              true)
            (finally (delete-object! s3 key))))))
 
+(defn- check-upload-quota!
+  [tx organization-id size]
+  (let [used (:used (db/execute-one!
+                     tx
+                     ["SELECT coalesce(sum(size_bytes),0) AS used FROM files
+                       WHERE organization_id=? AND status IN ('pending','ready')" organization-id]))]
+    (when (> (+ used size) org-quota)
+      (d/fail! 413 :org-quota-exceeded "Превышен лимит хранилища организации."))))
+
 (defn upload!
   [ds cfg request]
   (let [member (d/context! ds request)
@@ -194,7 +203,9 @@
         id (if-let [id (get-in request [:headers "x-upload-id"])]
              (d/uuid id)
              (UUID/randomUUID))
-        key (str (:organization-id member) "/" id)
+        organization-id (:organization-id member)
+        key (str organization-id "/" id)
+        attempt (UUID/randomUUID)
         path (Files/createTempFile "portal-upload-"
                                    ".bin"
                                    (make-array java.nio.file.attribute.FileAttribute 0))]
@@ -205,40 +216,33 @@
         [{:keys [size sha256]} (copy-bounded! (:body request) path)
          row
          (db/with-transaction [tx ds]
-           (let
-             [used
-              (or
-               (:n
-                (db/execute-one!
-                 tx
-                 ["SELECT COALESCE(SUM(size_bytes),0) AS n FROM files WHERE organization_id=? AND status='ready'"
-                  (:organization-id member)]))
-               0)]
-             (when (> (+ used size) org-quota)
-               (d/fail! 413 :org-quota-exceeded "Превышен лимит хранилища организации."))
-             (if-let [existing (db/execute-one! tx
-                                                ["SELECT * FROM files WHERE id=? FOR UPDATE" id])]
-               (do (when-not (and (= (:organization-id member) (:organization-id existing))
+           ;; Every new reservation for this organization observes the prior committed total.
+           (db/execute! tx ["SELECT id FROM organizations WHERE id=? FOR NO KEY UPDATE" organization-id])
+           (let [existing (db/execute-one! tx ["SELECT * FROM files WHERE id=? FOR UPDATE" id])]
+             (when (and existing
+                        (not (and (= organization-id (:organization-id existing))
                                   (= (:user-id member) (:created-by existing))
                                   (= owner-id (:owner-id existing))
                                   (= owner-type (:owner-type existing))
                                   (= sha256 (:sha256 existing))
-                                  (= filename (:filename existing)))
-                     (d/fail! 409 :upload-conflict "Идентификатор загрузки уже использован"))
-                   (when (= "pending" (:status existing))
-                     (d/fail! 409 :upload-pending "Загрузка ещё выполняется"))
-                   (if (= "failed" (:status existing))
-                     (db/execute-one!
-                      tx
-                      ["UPDATE files SET status='pending',updated_at=now() WHERE id=? RETURNING *"
-                       id])
-                     existing))
-               (db/execute-one!
-                tx
-                ["INSERT INTO files(id,organization_id,district_id,owner_type,owner_id,filename,content_type,size_bytes,sha256,status,object_key,created_by)
-                                            VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?) RETURNING *"
-                 id (:organization-id member) (:district-id entity) owner-type owner-id filename
-                 content-type size sha256 key (:user-id member)]))))]
+                                  (= filename (:filename existing)))))
+               (d/fail! 409 :upload-conflict "Идентификатор загрузки уже использован"))
+             (case (:status existing)
+               "ready" existing
+               "pending" (d/fail! 409 :upload-pending "Загрузка ещё выполняется")
+               (do
+                 (check-upload-quota! tx organization-id size)
+                 (if existing
+                   (db/execute-one! tx ["UPDATE files SET status='pending',updated_at=now(),upload_attempt=?
+                                         WHERE id=? RETURNING *" attempt id])
+                   (or (db/execute-one!
+                        tx
+                        ["INSERT INTO files(id,organization_id,district_id,owner_type,owner_id,filename,
+                                            content_type,size_bytes,sha256,status,object_key,created_by,upload_attempt)
+                          VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,?) ON CONFLICT (id) DO NOTHING RETURNING *"
+                         id organization-id (:district-id entity) owner-type owner-id filename content-type
+                         size sha256 key (:user-id member) attempt])
+                       (d/fail! 409 :upload-conflict "Идентификатор загрузки уже использован")))))))]
         (if (= "ready" (:status row))
           {:status 200 :body (metadata row)}
           (try
@@ -259,8 +263,10 @@
                         [ready
                          (db/execute-one!
                           tx
-                          ["UPDATE files SET status='ready',updated_at=now() WHERE id=? RETURNING *"
-                           id])]
+                          ["UPDATE files SET status='ready',updated_at=now(),upload_attempt=NULL
+                            WHERE id=? AND status='pending' AND upload_attempt=? RETURNING *" id attempt])]
+                        (when-not ready
+                          (d/fail! 409 :upload-conflict "Резервирование загрузки истекло"))
                         (d/audit-event! tx
                                         current-member
                                         (:district-id entity)
@@ -271,15 +277,11 @@
                         ready)))]
               {:status 201 :body (metadata ready)})
             (catch Exception e
-              ;; A failed COMMIT is ambiguous, so we delete the row and let the orphan
-              ;; collector remove the object afterwards.
+              ;; The collector deletes the object under a row lock. A retry can reuse the
+              ;; same object key without racing an earlier writer's asynchronous delete.
               (try
-                (when
-                  (db/execute-one!
-                   ds
-                   ["UPDATE files SET status='failed',updated_at=now() WHERE id=? AND status<>'ready' RETURNING id"
-                    id])
-                  (with-client [s3 cfg] (delete-object! s3 key)))
+                (db/execute! ds ["UPDATE files SET status='failed',updated_at=now(),upload_attempt=NULL
+                                  WHERE id=? AND status='pending' AND upload_attempt=?" id attempt])
                 (catch Exception _ nil))
               (if (instance? clojure.lang.ExceptionInfo e)
                 (throw e)
@@ -341,7 +343,7 @@
       (with-client [s3 cfg] (delete-object! s3 (:object-key row)))
       (db/write!
        tx
-       ["UPDATE files SET status='failed',updated_at=now() WHERE id=? AND status<>'ready'"
+       ["UPDATE files SET status='failed',updated_at=now(),upload_attempt=NULL WHERE id=? AND status<>'ready'"
         (:id row)]))))
 
 (defn routes
