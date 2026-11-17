@@ -5,7 +5,7 @@ BEGIN
         FROM (
             SELECT u.id,u.email,u.display_name,ms.enabled,ms.all_districts,
                 ARRAY(SELECT role FROM unnest(ms.roles) role ORDER BY role) AS roles,
-                ARRAY(SELECT id FROM unnest(ms.district_ids) id ORDER BY id) AS district_ids
+                ARRAY(SELECT id FROM unnest(ms.district_ids) id WHERE visible(m,id) ORDER BY id) AS district_ids
             FROM memberships ms JOIN users u ON u.id=ms.user_id
             WHERE ms.organization_id=(m->>'organization_id')::uuid
                 AND (target_user IS NULL OR ms.user_id=target_user)
@@ -25,6 +25,7 @@ DECLARE
     oid uuid=(m->>'organization_id')::uuid;
     target memberships;
     role text;
+    require_full_admin boolean=false;
 
 BEGIN
     PERFORM require_role(m,'org_admin');
@@ -71,6 +72,10 @@ BEGIN
             PERFORM fail(404,'not_found');
         END IF;
 
+        -- Only a change to an active full administrator can remove the last one.
+        -- Organizations already managed by district administrators can still manage their members.
+        require_full_admin=target.enabled AND target.all_districts AND 'org_admin'=ANY(target.roles);
+
         IF NOT (m->>'all_districts')::boolean THEN
             IF target.all_districts THEN
                 PERFORM fail(403,'forbidden');
@@ -100,7 +105,8 @@ BEGIN
 
     IF NOT EXISTS(SELECT 1 FROM memberships ms JOIN membership_roles r USING(user_id,organization_id) JOIN
         users u ON u.id=ms.user_id
-    WHERE ms.organization_id=oid AND ms.enabled AND u.enabled AND r.role='org_admin') THEN
+    WHERE ms.organization_id=oid AND ms.enabled AND u.enabled AND r.role='org_admin'
+        AND (NOT require_full_admin OR ms.all_districts)) THEN
         PERFORM fail(409,
         'last_administrator');
     END IF;

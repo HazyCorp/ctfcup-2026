@@ -151,6 +151,7 @@ BEGIN
 
             UPDATE users SET password_hash=portal.password_hash(b->>'new_password'),
                 must_change_password=false,updated_at=now() WHERE id=uid;
+            UPDATE password_reset_codes SET used_at=now() WHERE user_id=uid AND used_at IS NULL;
             DELETE FROM sessions WHERE user_id=uid;
             DELETE FROM oauth_tokens WHERE user_id=uid;
             DELETE FROM oauth_codes WHERE user_id=uid;

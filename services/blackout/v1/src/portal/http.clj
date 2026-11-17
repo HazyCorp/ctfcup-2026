@@ -94,6 +94,8 @@
                     (codec/write-response!
                      response
                      (startup-response (codec/servlet-request request response) state))))
+                ;; SessionRepositoryFilter can detect a password change while
+                ;; saving the response, after the application handler has returned.
                 (catch Exception e
                   (log/log!
                    {:level "ERROR" :event "request_failed" :error_code (.getName (class e))
@@ -102,7 +104,9 @@
                     (.reset response)
                     (codec/write-response!
                      response
-                     (error-response 500 :internal_error "Не удалось выполнить запрос."))))))))
+                     (if (= :credentials_changed (:code (ex-data e)))
+                       (error-response 401 :credentials_changed "Учётные данные изменились. Повторите вход.")
+                       (error-response 500 :internal_error "Не удалось выполнить запрос.")))))))))
      "/*"
      dispatches)
     (.addServlet context (ServletHolder. servlet) "/")

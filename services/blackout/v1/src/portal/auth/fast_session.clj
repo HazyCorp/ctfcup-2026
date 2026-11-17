@@ -30,16 +30,18 @@
   (when (string? value)
     (try (UUID/fromString value) (catch IllegalArgumentException _ nil))))
 
+(defn session-user-id [^Session session]
+  (let [context (.getAttribute session HttpSessionSecurityContextRepository/SPRING_SECURITY_CONTEXT_KEY)
+        authentication (when (instance? SecurityContext context)
+                         (.getAuthentication ^SecurityContext context))]
+    (when (and authentication (.isAuthenticated authentication))
+      (uuid-or-nil (.getName authentication)))))
+
 (defn project!
   "Must run in the same Spring transaction as JdbcIndexedSessionRepository.save.
    Attribute triggers invalidate the projection before it is rebuilt here."
-  [^JdbcTemplate jdbc ^Session session]
-  (let [context (.getAttribute session HttpSessionSecurityContextRepository/SPRING_SECURITY_CONTEXT_KEY)
-        authentication (when (instance? SecurityContext context)
-                         (.getAuthentication ^SecurityContext context))
-        uid (when (and authentication (.isAuthenticated authentication))
-              (uuid-or-nil (.getName authentication)))
-        token (.getAttribute session csrf-session-attribute)]
+  [^JdbcTemplate jdbc ^Session session uid]
+  (let [token (.getAttribute session csrf-session-attribute)]
     (.update jdbc
       "INSERT INTO portal_http_sessions(primary_id,user_id,csrf_token)
        SELECT primary_id,?::uuid,? FROM spring_session WHERE session_id=?::char(36)

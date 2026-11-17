@@ -262,7 +262,8 @@
                 (auth/failure 403 :forbidden "Права выдавшего код администратора изменились.")))
             (db/execute!
              tx
-             ["UPDATE users SET password_hash=?,must_change_password=false,updated_at=now() WHERE id=?"
+             ["UPDATE users SET password_hash=?,must_change_password=false,updated_at=now(),
+               credential_version=credential_version+1 WHERE id=?"
               hash (:user-id reset)])
             (db/execute! tx
                          ["UPDATE password_reset_codes SET used_at=now() WHERE id=?" (:id reset)])

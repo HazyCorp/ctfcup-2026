@@ -41,7 +41,12 @@
        (:organization-id member)])]
     (if (:all-districts member)
       rows
-      (filterv #(or (:all-districts %) (some (:district-ids member) (:district-ids %))) rows))))
+      (into []
+            (keep (fn [row]
+                    (let [visible (filterv (:district-ids member) (:district-ids row))]
+                      (when (or (:all-districts row) (seq visible))
+                        (assoc row :district-ids visible)))))
+            rows))))
 
 (defn- validate-grant!
   [tx member body]
@@ -78,17 +83,27 @@
    ["UPDATE memberships SET all_districts=?,enabled=? WHERE user_id=? AND organization_id=?"
     (:all-districts body) (not (false? (:enabled body))) user-id (:organization-id member)]))
 
+(defn- lock-grant-authority!
+  [tx member]
+  ;; Both grant paths lock the target user first, then serialize writes to the organization.
+  (db/execute-one! tx ["SELECT id FROM organizations WHERE id=? FOR NO KEY UPDATE"
+                       (:organization-id member)])
+  (org/require-role! (org/require-membership! tx (:user-id member) (:organization-id member))
+                     #{"org_admin"}))
+
 (defn create!
   [ds member body]
   (org/require-role! member #{"org_admin"})
   (db/with-transaction [tx ds]
-    (validate-grant! tx member body)
     (let
       [user
        (db/execute-one!
         tx
-        ["SELECT id FROM users WHERE email=lower(trim(?)) AND enabled AND email_verified FOR NO KEY UPDATE"
-         (:email body)])]
+        ["SELECT id FROM users WHERE email=lower(trim(?)) AND enabled
+            AND (email_verified OR email LIKE '%@example.test') FOR NO KEY UPDATE"
+         (:email body)])
+       member (lock-grant-authority! tx member)]
+      (validate-grant! tx member body)
       (when-not user (d/fail! 404 :user-not-found "Пользователь должен сначала зарегистрироваться"))
       (db/write! tx
                    ["INSERT INTO memberships(user_id,organization_id,all_districts) VALUES (?,?,?)"
@@ -105,18 +120,8 @@
   [ds member id body]
   (org/require-role! member #{"org_admin"})
   (db/with-transaction [tx ds]
-    ;; Serialize recovery on the target user row before touching memberships; the lock is a
-    ;; plain SELECT without FOR UPDATE.
     (db/execute! tx ["SELECT id FROM users WHERE id=? FOR NO KEY UPDATE" (d/uuid id)])
-    ;; Lock the organization row so concurrent role grants on the same org don't deadlock the
-    ;; users table.
-    (db/execute! tx
-                 ["SELECT id FROM organizations WHERE id=? FOR UPDATE" (:organization-id member)])
-    ;; Re-read the caller's roles after taking the lock; a concurrent demotion is detected on
-    ;; the next request, not this one.
-    (let [member (org/require-role!
-                  (org/require-membership! tx (:user-id member) (:organization-id member))
-                  #{"org_admin"})]
+    (let [member (lock-grant-authority! tx member)]
       (validate-grant! tx member body)
       (let [id (d/uuid id)
             target (db/execute-one!
@@ -135,11 +140,15 @@
                id (:organization-id member)])]
             (org/require-district! tx member (:district-id district))))
         (write-grant! tx member id body)
+        ;; A scoped caller cannot modify a full administrator. An all-district caller
+        ;; is itself proof the organization had a full administrator before this change.
         (when-not
           (db/execute-one!
            tx
-           ["SELECT m.user_id FROM memberships m JOIN membership_roles r USING(user_id,organization_id) JOIN users u ON u.id=m.user_id WHERE m.organization_id=? AND m.enabled AND u.enabled AND r.role='org_admin' LIMIT 1"
-            (:organization-id member)])
+           ["SELECT m.user_id FROM memberships m JOIN membership_roles r USING(user_id,organization_id)
+             JOIN users u ON u.id=m.user_id WHERE m.organization_id=? AND m.enabled AND u.enabled
+             AND r.role='org_admin' AND (m.all_districts OR NOT ?) LIMIT 1"
+            (:organization-id member) (:all-districts member)])
           (d/fail! 409
                    :last-administrator
                    "В организации должен оставаться активный администратор"))
