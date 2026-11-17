@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react';
-import { api, post } from '../api';
+import { useApi } from '../api';
 import { heading, Loading } from '../components/page';
 import { Table } from '../components/table';
 import { roles } from '../constants';
@@ -16,6 +16,7 @@ export function Members({
   userId: string;
   allDistricts: boolean;
 }) {
+  const { api, post } = useApi();
   const q = useRows('members');
   const districts = useRows('districts');
   const [editing, setEditing] = useState<Row | null>();

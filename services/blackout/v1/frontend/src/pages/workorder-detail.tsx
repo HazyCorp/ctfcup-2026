@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { post } from '../api';
+import { useApi } from '../api';
 import { Attachments } from '../components/attachments';
 import { Loading } from '../components/page';
 import { useRow, useRows, useSave } from '../hooks/queries';
@@ -17,6 +17,7 @@ export function WorkorderDetail({
   can: (r: string) => boolean;
   close: () => void;
 }) {
+  const { post } = useApi();
   const q = useRow('workorders', id);
   const files = useRows(`files?owner_type=workorder&owner_id=${id}`);
   const save = useSave();

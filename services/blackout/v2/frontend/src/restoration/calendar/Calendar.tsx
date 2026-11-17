@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { date, Empty } from '../../ui';
-import { type Directory, type Row } from '../shared/types';
+import { type Row } from '../shared/types';
 import { useData } from '../shared/queries';
 import { QueryState } from '../shared/presentation';
 import { goPlan, after } from '../shared/format';
 
-export function Calendar({ directory }: { directory: Directory }) {
+export function Calendar() {
   const [from, setFrom] = useState(after(0).slice(0, 10));
   const [mode, setMode] = useState('crews');
 
@@ -18,14 +18,43 @@ export function Calendar({ directory }: { directory: Directory }) {
 
   const rows: Row[] = query.data?.items || [];
   const resourceKey = mode === 'crews' ? 'crew_id' : 'vehicle_id';
-  const resources = mode === 'crews' ? directory.crews : directory.vehicles;
-  const lanes: Array<Row & { tasks: Row[] }> = [
-    ...resources,
-    { id: '', name: mode === 'crews' ? 'Без бригады' : 'Без техники' },
-  ]
-    .map((r) => ({ ...r, tasks: rows.filter((t) => (t[resourceKey] || '') === r.id) }))
-    .filter((l) => l.tasks.length > 0);
+  const resourceName = mode === 'crews' ? 'crew_name' : 'vehicle_name';
+  const lanes = new Map<string, { name: string; tasks: Row[] }>();
+  for (const task of rows) {
+    const id = task[resourceKey] || '';
+    const lane = lanes.get(id);
+    if (lane) {
+      lane.tasks.push(task);
+    } else {
+      lanes.set(id, {
+        name: task[resourceName] || (mode === 'crews' ? 'Без бригады' : 'Без техники'),
+        tasks: [task],
+      });
+    }
+  }
   const days = Array.from({ length: 7 }, (_, i) => new Date(start.getTime() + i * 86400000));
+
+  function intervalBar(task: Row, actual: boolean) {
+    const from = actual ? task.started_at : task.planned_start;
+    const until = actual ? task.accepted_at : task.planned_end;
+    const label = actual ? 'Фактическая занятость' : 'По плану';
+    const first = Math.max(start.getTime(), Date.parse(from));
+    const last = Math.min(finish.getTime(), until ? Date.parse(until) : finish.getTime());
+    if (last <= first) return null;
+    const week = finish.getTime() - start.getTime();
+    return (
+      <button
+        aria-label={task.title + ' · ' + label}
+        title={label + ' · ' + date(from) + ' — ' + (until ? date(until) : 'до приёмки')}
+        className={'restore-booking ' + (actual ? 'is-actual' : task.committed ? 'is-committed' : '')}
+        style={{
+          left: (100 * (first - start.getTime())) / week + '%',
+          width: (100 * (last - first)) / week + '%',
+        }}
+        onClick={() => goPlan(task.plan_id)}
+      />
+    );
+  }
 
   function shift(direction: number) {
     setFrom(new Date(start.getTime() + direction * 7 * 86400000).toLocaleDateString('en-CA'));
@@ -37,7 +66,8 @@ export function Calendar({ directory }: { directory: Directory }) {
         <div>
           <h2>Календарь ресурсов</h2>
           <p className="muted">
-            Сплошная полоса — закреплённое назначение. Пунктир — черновик или план на согласовании.
+            Синим показано плановое назначение, пунктиром — предварительное. Зелёная полоса показывает
+            фактическую занятость от начала работы до приёмки.
           </p>
         </div>
       </div>
@@ -70,7 +100,7 @@ export function Calendar({ directory }: { directory: Directory }) {
       </div>
 
       <QueryState query={query}>
-        {lanes.length ? (
+        {lanes.size ? (
           <div className="restore-calendar-scroll">
             <div className="restore-calendar">
               <div className="restore-calendar-head">
@@ -88,40 +118,25 @@ export function Calendar({ directory }: { directory: Directory }) {
                 </div>
               </div>
 
-              {lanes.map((lane) => (
-                <section className="restore-calendar-lane" key={lane.id}>
+              {Array.from(lanes, ([id, lane]) => (
+                <section className="restore-calendar-lane" key={id}>
                   <h3>{lane.name}</h3>
-                  {lane.tasks.map((t) => {
-                    const left = Math.max(
-                      0,
-                      ((new Date(t.planned_start).getTime() - start.getTime()) / (7 * 86400000)) *
-                        100,
-                    );
-                    const right = Math.min(
-                      100,
-                      ((new Date(t.planned_end).getTime() - start.getTime()) / (7 * 86400000)) *
-                        100,
-                    );
+                  {lane.tasks.map((t) => (
+                    <div className="restore-calendar-row" key={t.id}>
+                      <button className="text-button" onClick={() => goPlan(t.plan_id)}>
+                        {t.title}
+                        <small>
+                          {t.plan_title}
+                          {t.occupied && ' · Занят до приёмки'}
+                        </small>
+                      </button>
 
-                    return (
-                      <div className="restore-calendar-row" key={t.id}>
-                        <button className="text-button" onClick={() => goPlan(t.plan_id)}>
-                          {t.title}
-                          <small>{t.plan_title}</small>
-                        </button>
-
-                        <div className="restore-calendar-track">
-                          <button
-                            aria-label={'Открыть ' + t.title}
-                            title={date(t.planned_start) + ' — ' + date(t.planned_end)}
-                            className={'restore-booking ' + (t.committed ? 'is-committed' : '')}
-                            style={{ left: left + '%', width: Math.max(1, right - left) + '%' }}
-                            onClick={() => goPlan(t.plan_id)}
-                          />
-                        </div>
+                      <div className="restore-calendar-track">
+                        {t.plan_status !== 'cancelled' && intervalBar(t, false)}
+                        {t.started_at && (t.occupied || t.accepted_at) && intervalBar(t, true)}
                       </div>
-                    );
-                  })}
+                    </div>
+                  ))}
                 </section>
               ))}
             </div>
@@ -131,6 +146,9 @@ export function Calendar({ directory }: { directory: Directory }) {
         )}
       </QueryState>
 
+      {query.data?.limit && rows.length === query.data.limit && (
+        <p className="notice">Календарь показывает до {query.data.limit} назначений за период.</p>
+      )}
       <p className="muted restore-section">
         Время показывается в часовом поясе браузера. Работа продолжает занимать ресурс, пока её
         результат не принят, даже если плановый срок уже прошёл.

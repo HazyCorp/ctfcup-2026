@@ -54,6 +54,11 @@ export function Network({
     <Empty>Опубликованной схемы пока нет. Создайте черновик в разделе «Схема сети».</Empty>
   ) : (
     <>
+      {graph.invalid_graph && (
+        <p role="alert">
+          Проверьте идентификаторы узлов и связей. Для расчёта отключений нужна исправленная схема.
+        </p>
+      )}
       <div className="network">
         <ReactFlow
           nodes={nodes}

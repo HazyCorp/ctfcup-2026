@@ -1,11 +1,11 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { sessionChanged, notifySessionChange } from '../session';
 import { useState, type FormEvent } from 'react';
-import { post } from '../api';
+import { useApi } from '../api';
 import { Brand } from '../components/brand';
 import { ErrorMessage } from '../ui';
 
 export function Login() {
-  const query = useQueryClient();
+  const { post } = useApi();
   const [register, setRegister] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [pending, setPending] = useState(false);
@@ -20,6 +20,7 @@ export function Login() {
     try {
       const result = await post(`/api/auth/${register ? 'register' : 'login'}`, values);
 
+      sessionChanged();
       if (
         result.redirect_url &&
         new URL(result.redirect_url, location.origin).origin === location.origin
@@ -28,8 +29,6 @@ export function Login() {
 
         return;
       }
-
-      await query.invalidateQueries({ queryKey: ['me'] });
     } catch (err) {
       setError(err);
     } finally {
@@ -130,6 +129,7 @@ export function Login() {
 }
 
 export function ResetPassword({ back }: { back: () => void }) {
+  const { post } = useApi();
   const [error, setError] = useState<unknown>();
   const [pending, setPending] = useState(false);
   const [done, setDone] = useState(false);
@@ -154,6 +154,7 @@ export function ResetPassword({ back }: { back: () => void }) {
 
               try {
                 await post('/api/auth/reset', values);
+                notifySessionChange();
                 setDone(true);
               } catch (e) {
                 setError(e);

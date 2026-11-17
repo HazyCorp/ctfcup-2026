@@ -32,6 +32,7 @@ export function TaskDetail({
   const accept =
     (can('dispatcher') || can('senior_dispatcher')) &&
     crew?.leader_id !== userId &&
+    !task.previous_leader_ids?.includes(userId) &&
     task.reported_by !== userId;
 
   return (

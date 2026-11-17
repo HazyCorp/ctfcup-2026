@@ -1,12 +1,26 @@
 CREATE OR REPLACE FUNCTION topology_impact(m jsonb, eid uuid, b jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
-    r jsonb=entity(m,'topology',eid);
+    r jsonb=canonical_topology(entity(m,'topology',eid));
     disabled jsonb=coalesce(b->'disabled_asset_ids','[]');
     connected jsonb;
     consumers jsonb;
 
 BEGIN
-    IF jsonb_typeof(disabled)<>'array' OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(disabled) d WHERE
+    IF jsonb_typeof(disabled)<>'array' THEN
+        PERFORM fail(400,'invalid_node');
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements(disabled) d WHERE jsonb_typeof(d)<>'string') THEN
+        PERFORM fail(400,'invalid_node');
+    END IF;
+
+    BEGIN
+        SELECT coalesce(jsonb_agg(DISTINCT d::uuid),'[]') INTO disabled FROM jsonb_array_elements_text(disabled) d;
+    EXCEPTION WHEN invalid_text_representation THEN
+        PERFORM fail(400,'invalid_node');
+    END;
+
+    IF EXISTS(SELECT 1 FROM jsonb_array_elements_text(disabled) d WHERE
         NOT EXISTS(SELECT 1 FROM jsonb_array_elements(r->'nodes') n WHERE n->>'id'=d)) THEN
         PERFORM fail(400,'invalid_node');
     END IF;

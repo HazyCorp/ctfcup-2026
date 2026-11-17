@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { post } from '../api';
+import { useApi } from '../api';
 import { Loading } from '../components/page';
 import { useRow, useRows, useSave } from '../hooks/queries';
 import { type Row } from '../types';
@@ -18,6 +18,7 @@ export function SwitchingDetail({
   close: () => void;
   edit: (r: Row) => void;
 }) {
+  const { post } = useApi();
   const q = useRow('switching', id);
   const assets = useRows('assets');
   const save = useSave();

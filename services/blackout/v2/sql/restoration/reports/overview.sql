@@ -3,7 +3,6 @@ CREATE OR REPLACE FUNCTION restoration_overview(m jsonb) RETURNS jsonb LANGUAGE 
 DECLARE
     counts jsonb;
     attention jsonb;
-    receipts jsonb;
     stock jsonb;
 
 BEGIN
@@ -25,11 +24,9 @@ BEGIN
         ORDER BY CASE t.status WHEN 'blocked' THEN 0 WHEN 'review' THEN 1 ELSE 2 END,t.planned_end,t.id LIMIT
             100
     ) r;
-    stock=restoration_stock_list(m,'{}');
-    SELECT coalesce(jsonb_agg(j),'[]') INTO receipts FROM jsonb_array_elements(stock->'items') j WHERE
-        (j->>'below_minimum')::boolean;
+    stock=restoration_stock_list(m,'{"below_minimum":true}');
 
-    RETURN jsonb_build_object('counts',counts,'attention',attention,'replenishment',receipts,'generated_at',
+    RETURN jsonb_build_object('counts',counts,'attention',attention,'replenishment',stock->'items','generated_at',
         now());
 END $$;
 

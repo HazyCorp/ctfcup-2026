@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { api, post, organizationId } from '../../api';
+import { useApi } from '../../api';
 import { Badge, date, ErrorMessage } from '../../ui';
 import { useRows, useSave } from '../shared/queries';
 import { heading } from '../shared/heading';
@@ -7,6 +7,7 @@ import { Loading } from '../shared/Loading';
 import { Table } from '../shared/Table';
 
 export function Diagnostics() {
+  const { api, post, organizationId } = useApi();
   const status = useQuery({
       queryKey: [organizationId, 'diagnostics'],
       queryFn: () => api('/api/diagnostics'),

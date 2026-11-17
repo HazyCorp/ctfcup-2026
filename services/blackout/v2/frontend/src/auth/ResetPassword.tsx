@@ -1,9 +1,11 @@
+import { notifySessionChange } from '../session';
 import { useState } from 'react';
-import { post } from '../api';
+import { useApi } from '../api';
 import { ErrorMessage } from '../ui';
 import { Brand } from '../app/Brand';
 
 export function ResetPassword({ back }: { back: () => void }) {
+  const { post } = useApi();
   const [error, setError] = useState<unknown>(),
     [pending, setPending] = useState(false),
     [done, setDone] = useState(false);
@@ -29,6 +31,7 @@ export function ResetPassword({ back }: { back: () => void }) {
 
               try {
                 await post('/api/auth/reset', values);
+                notifySessionChange();
                 setDone(true);
               } catch (e) {
                 setError(e);

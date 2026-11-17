@@ -10,6 +10,7 @@ DECLARE
     eid uuid;
     kind text;
     used bigint;
+    file_count bigint;
     upload_id uuid;
     file_hash text;
 
@@ -54,10 +55,10 @@ BEGIN
             END IF;
 
             PERFORM 1 FROM organizations WHERE id=oid FOR NO KEY UPDATE;
-            SELECT coalesce(sum(size_bytes),0) INTO used FROM files WHERE organization_id=oid AND
-                status='ready';
+            SELECT coalesce(sum(size_bytes) FILTER (WHERE status='ready'),0), count(*)
+                INTO used,file_count FROM files WHERE organization_id=oid;
 
-            IF used+octet_length(data)>524288000 THEN
+            IF used+octet_length(data)>524288000 OR file_count>=10000 THEN
                 PERFORM fail(413,'org_quota_exceeded');
             END IF;
 

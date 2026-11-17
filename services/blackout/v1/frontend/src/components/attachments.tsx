@@ -1,5 +1,5 @@
 import { type FormEvent } from 'react';
-import { api, organizationId } from '../api';
+import { useApi } from '../api';
 import { useRows, useSave } from '../hooks/queries';
 import { type Row } from '../types';
 import { Badge, ErrorMessage } from '../ui';
@@ -14,6 +14,7 @@ export function Attachments({
   id: string;
   onUploaded?: (r: Row) => void;
 }) {
+  const { api, request } = useApi();
   const q = useRows(`files?owner_type=${owner}&owner_id=${id}`);
   const save = useSave();
 
@@ -41,10 +42,7 @@ export function Attachments({
 
   async function download(file: Row) {
     await save.run(async () => {
-      const r = await fetch(`/api/files/${file.id}/content`, {
-        headers: { 'X-Organization-Id': organizationId },
-        credentials: 'same-origin',
-      });
+      const r = await request(`/api/files/${file.id}/content`);
 
       if (!r.ok) throw new Error('Не удалось скачать вложение. Проверьте доступность хранилища.');
 

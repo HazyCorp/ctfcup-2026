@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react';
-import { post } from '../api';
+import { useApi } from '../api';
 import { AssetSelect, District, MemberSelect } from '../components/forms';
 import { heading, Loading } from '../components/page';
 import { Table } from '../components/table';
@@ -16,6 +16,7 @@ export function Workorders({
   userId: string;
   crew?: boolean;
 }) {
+  const { post } = useApi();
   const q = useRows('workorders');
   const districts = useRows('districts');
   const assets = useRows('assets');

@@ -76,10 +76,10 @@
 
 .restore-booking {
   position: absolute;
-  top: 15px;
+  top: 7px;
   padding: 0;
-  height: 23px;
-  min-width: 6px;
+  height: 18px;
+  min-width: 2px;
   background: #f4f8fb;
   border: 1px dashed #7597ae;
   border-radius: 2px;
@@ -88,6 +88,12 @@
 .restore-booking.is-committed {
   background: #4f7a94;
   border: 1px solid #355e77;
+}
+
+.restore-booking.is-actual {
+  top: 29px;
+  background: #3d806a;
+  border: 1px solid #2b6854;
 }
 
 .restore-booking:hover {

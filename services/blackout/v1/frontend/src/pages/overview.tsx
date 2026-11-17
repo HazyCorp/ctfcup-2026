@@ -9,7 +9,7 @@ export function Overview({ navigate }: { navigate: (p: string) => void }) {
   const incidents = useRows('incidents');
   const orders = useRows('workorders');
   const telemetry = useRows('telemetry');
-  const topology = useRows('topology');
+  const topology = useRows('topology?status=published');
   const ts = telemetry.data?.items || [];
   const as = assets.data?.items || [];
   const ins = incidents.data?.items || [];
@@ -18,7 +18,7 @@ export function Overview({ navigate }: { navigate: (p: string) => void }) {
   return (
     <>
       {heading('Обзор сети')}
-      <ErrorMessage error={assets.error || incidents.error || orders.error} />
+      <ErrorMessage error={assets.error || incidents.error || orders.error || topology.error} />
       <div className="stats">
         {[
           ['Объектов оборудования', assets.isPending ? '…' : as.length],
@@ -46,7 +46,7 @@ export function Overview({ navigate }: { navigate: (p: string) => void }) {
       </div>
       <Network
         assets={as}
-        graph={topology.data?.items?.find((t) => t.status === 'published')}
+        graph={topology.data?.items[0]}
         telemetry={ts}
       />
       <div className="section-heading">

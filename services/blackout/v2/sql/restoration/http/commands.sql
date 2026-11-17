@@ -11,6 +11,11 @@ DECLARE
 
 BEGIN
     IF req->>'method' IN ('GET','HEAD') THEN
+        -- Detail, analysis, report, export and overview assemble several statements.
+        -- Share the writer's organization lock for the complete read.
+        IF req->>'path' LIKE '/api/restoration/plans/%' OR req->>'path'='/api/restoration/overview' THEN
+            PERFORM pg_advisory_xact_lock_shared(hashtextextended(oid::text,20261116));
+        END IF;
         IF compact THEN
             m=m||'{"_response_view":"compact"}'::jsonb;
         END IF;
@@ -33,8 +38,7 @@ BEGIN
     END IF;
 
     -- Bounded serial execution inside an organization protects graph edits,
-    -- resource bookings and multi-warehouse transfers from write skew. Locks
-    -- do not block reads or mutations in unrelated organizations.
+    -- resource bookings and multi-warehouse transfers from write skew.
     PERFORM pg_advisory_xact_lock(hashtextextended(oid::text,20261116));
 
     SELECT * INTO previous FROM restoration_commands c

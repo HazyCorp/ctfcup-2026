@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
-import { api, organizationId } from '../../api';
+import { useApi } from '../../api';
 import { type Row, type Directory } from './types';
 
 export const root = '/api/restoration';
 
 export function useData<T = Row>(path: string, enabled = true) {
+  const { api, organizationId } = useApi();
   return useQuery<T>({
     queryKey: ['restoration', organizationId, path],
     queryFn: () => api(path.startsWith('/api/') ? path : root + path),
@@ -13,6 +14,7 @@ export function useData<T = Row>(path: string, enabled = true) {
 }
 
 export function useDirectory() {
+  const { api, organizationId } = useApi();
   const paths = [
     '/api/districts',
     '/api/members',

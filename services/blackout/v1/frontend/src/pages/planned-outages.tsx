@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { post } from '../api';
+import { useApi } from '../api';
 import { AssetSelect, District } from '../components/forms';
 import { heading, Loading } from '../components/page';
 import { Table } from '../components/table';
@@ -8,6 +8,7 @@ import { type Row } from '../types';
 import { Badge, date, ErrorMessage, Modal } from '../ui';
 
 export function PlannedOutages({ can }: { can: (r: string) => boolean }) {
+  const { post } = useApi();
   const q = useRows('planned-outages');
   const districts = useRows('districts');
   const assets = useRows('assets');

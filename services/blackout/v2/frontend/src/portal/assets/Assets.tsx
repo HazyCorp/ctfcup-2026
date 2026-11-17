@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react';
-import { api, organizationId } from '../../api';
+import { useApi } from '../../api';
 import { ErrorMessage, Modal } from '../../ui';
 import { useRows, useSave } from '../shared/queries';
 import { type Row } from '../shared/types';
@@ -11,6 +11,7 @@ import { AssetDetail } from './AssetDetail';
 import { District } from '../shared/fields';
 
 export function Assets({ can }: { can: (role: string) => boolean }) {
+  const { api, request } = useApi();
   const [search, setSearch] = useState('');
 
   const q = useRows('assets?q=' + encodeURIComponent(search)),
@@ -67,10 +68,7 @@ export function Assets({ can }: { can: (role: string) => boolean }) {
           disabled={save.pending}
           onClick={() =>
             save.run(async () => {
-              const response = await fetch('/api/assets/export?q=' + encodeURIComponent(search), {
-                headers: { 'X-Organization-Id': organizationId },
-                credentials: 'same-origin',
-              });
+              const response = await request('/api/assets/export?q=' + encodeURIComponent(search));
 
               if (!response.ok) throw new Error('Не удалось выгрузить оборудование.');
 

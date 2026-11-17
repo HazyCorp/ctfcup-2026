@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, organizationId, ApiError } from '../../api';
+import { ApiError, useApi } from '../../api';
 import { root } from './queries';
 import { type Row } from './types';
 
 export function useOperation() {
+  const { api, organizationId } = useApi();
   const query = useQueryClient();
 
   const [pending, setPending] = useState(false);

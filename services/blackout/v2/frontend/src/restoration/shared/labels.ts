@@ -72,6 +72,7 @@ export const eventNames: Record<string, string> = {
   task_report: 'Передан отчёт',
   task_accept: 'Работа принята',
   task_reject_report: 'Отчёт возвращён',
+  crew_leader_changed: 'Смена руководителя бригады',
   comment: 'Сообщение штаба',
   template_applied: 'Применён шаблон',
 };

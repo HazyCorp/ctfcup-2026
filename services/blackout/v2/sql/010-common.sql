@@ -9,5 +9,6 @@ SET search_path = portal, public;
 \ir common/audit.sql
 \ir common/people.sql
 \ir common/reservations.sql
+\ir common/topology.sql
 \ir common/listing.sql
 \ir common/encoding.sql

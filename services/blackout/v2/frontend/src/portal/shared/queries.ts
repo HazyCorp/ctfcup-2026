@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, organizationId } from '../../api';
+import { useApi } from '../../api';
 import { type Row } from './types';
 
 export function useRows(path: string) {
+  const { api, organizationId } = useApi();
   return useQuery({
     queryKey: [organizationId, path],
     queryFn: () => api<{ items: Row[] }>(`/api/${path}`),
@@ -12,6 +13,7 @@ export function useRows(path: string) {
 }
 
 export function useRow(path: string, id: string) {
+  const { api, organizationId } = useApi();
   return useQuery({
     queryKey: [organizationId, path, id],
     queryFn: () => api<Row>(`/api/${path}/${id}`),
@@ -20,6 +22,7 @@ export function useRow(path: string, id: string) {
 }
 
 export function useSave() {
+  const { refreshIdentity } = useApi();
   const query = useQueryClient();
 
   const [error, setError] = useState<unknown>();
@@ -34,7 +37,7 @@ export function useSave() {
 
       try {
         await f();
-        await query.invalidateQueries();
+        await Promise.all([refreshIdentity(), query.invalidateQueries()]);
         done?.();
       } catch (e) {
         setError(e);

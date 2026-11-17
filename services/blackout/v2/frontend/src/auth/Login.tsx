@@ -1,12 +1,12 @@
+import { sessionChanged } from '../session';
 import { useState, type FormEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { post } from '../api';
+import { useApi } from '../api';
 import { ErrorMessage } from '../ui';
 import { ResetPassword } from './ResetPassword';
 import { Brand } from '../app/Brand';
 
 export function Login() {
-  const query = useQueryClient();
+  const { post } = useApi();
 
   const [register, setRegister] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -23,6 +23,7 @@ export function Login() {
     try {
       const result = await post(`/api/auth/${register ? 'register' : 'login'}`, values);
 
+      sessionChanged();
       if (
         result.redirect_url &&
         new URL(result.redirect_url, location.origin).origin === location.origin
@@ -31,8 +32,6 @@ export function Login() {
 
         return;
       }
-
-      await query.invalidateQueries({ queryKey: ['me'] });
     } catch (err) {
       setError(err);
     } finally {

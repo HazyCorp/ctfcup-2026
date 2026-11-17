@@ -1,9 +1,8 @@
-CREATE OR REPLACE PROCEDURE validate_document(m jsonb, kind text, did uuid, b jsonb) LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION validated_document(m jsonb, kind text, did uuid, b jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
     r jsonb;
     x jsonb;
     ids jsonb;
-    count_ids integer;
 
 BEGIN
     IF kind='asset' THEN
@@ -58,12 +57,21 @@ BEGIN
             'invalid_graph');
         END IF;
 
-        SELECT coalesce(jsonb_agg(value->>'id'),'[]'),count(DISTINCT value->>'id') INTO ids,count_ids FROM
-            jsonb_array_elements(b->'nodes');
-
-        IF count_ids<>jsonb_array_length(b->'nodes') THEN
-            PERFORM fail(400,'duplicate_node');
+        IF EXISTS (SELECT 1 FROM jsonb_array_elements(b->'nodes') n
+                    WHERE jsonb_typeof(n->'id') IS DISTINCT FROM 'string'
+                       OR jsonb_typeof(n->'x') IS DISTINCT FROM 'number'
+                       OR jsonb_typeof(n->'y') IS DISTINCT FROM 'number') THEN
+            PERFORM fail(400,'invalid_node');
         END IF;
+        IF EXISTS (SELECT 1 FROM jsonb_array_elements(b->'edges') e
+                    WHERE jsonb_typeof(e->'id') IS DISTINCT FROM 'string'
+                       OR jsonb_typeof(e->'source') IS DISTINCT FROM 'string'
+                       OR jsonb_typeof(e->'target') IS DISTINCT FROM 'string') THEN
+            PERFORM fail(400,'invalid_edge');
+        END IF;
+
+        b=canonical_topology(b);
+        SELECT coalesce(jsonb_agg(value->>'id'),'[]') INTO ids FROM jsonb_array_elements(b->'nodes');
 
         IF (SELECT count(DISTINCT value->>'id') FROM
             jsonb_array_elements(b->'edges'))<>jsonb_array_length(b->'edges') THEN
@@ -71,11 +79,6 @@ BEGIN
         END IF;
 
         FOR x IN SELECT value FROM jsonb_array_elements(b->'nodes') LOOP
-            IF jsonb_typeof(x->'id') IS DISTINCT FROM 'string' OR jsonb_typeof(x->'x') IS DISTINCT FROM
-                'number' OR jsonb_typeof(x->'y') IS DISTINCT FROM 'number' THEN
-                PERFORM fail(400,'invalid_node');
-            END IF;
-
             r=entity(m,'asset',(x->>'id')::uuid);
 
             IF r->>'district_id'<>did::text THEN
@@ -84,10 +87,7 @@ BEGIN
         END LOOP;
 
         FOR x IN SELECT value FROM jsonb_array_elements(b->'edges') LOOP
-            IF jsonb_typeof(x->'id') IS DISTINCT FROM 'string'
-                OR jsonb_typeof(x->'source') IS DISTINCT FROM 'string'
-                OR jsonb_typeof(x->'target') IS DISTINCT FROM 'string'
-                OR (ids ? (x->>'source') AND ids ? (x->>'target') AND x->>'source'<>x->>'target') IS NOT TRUE THEN
+            IF NOT (ids ? (x->>'source') AND ids ? (x->>'target') AND x->>'source'<>x->>'target') THEN
                 PERFORM fail(400,'invalid_edge');
             END IF;
         END LOOP;
@@ -100,4 +100,10 @@ BEGIN
     ELSIF kind='shift' THEN
         PERFORM required_text(b,'summary',10000);
     END IF;
+    RETURN b;
+END $$;
+
+CREATE OR REPLACE PROCEDURE validate_document(m jsonb, kind text, did uuid, b jsonb) LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM validated_document(m,kind,did,b);
 END $$;

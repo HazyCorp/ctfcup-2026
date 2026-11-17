@@ -1,10 +1,11 @@
+import { notifySessionChange } from '../session';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { api, post } from '../api';
+import { useApi } from '../api';
 import { ErrorMessage, date } from '../ui';
 
 export function Profile({ user }: { user: any }) {
-  const query = useQueryClient();
+  const { post, refreshIdentity } = useApi();
   const [error, setError] = useState<unknown>();
   const [done, setDone] = useState('');
   const [pending, setPending] = useState(false);
@@ -21,7 +22,8 @@ export function Profile({ user }: { user: any }) {
       await post('/api/auth/password', Object.fromEntries(new FormData(form)));
       form.reset();
       setDone('Пароль изменён.');
-      await query.invalidateQueries({ queryKey: ['me'] });
+      notifySessionChange();
+      await refreshIdentity();
     } catch (err) {
       setError(err);
     } finally {
@@ -68,6 +70,7 @@ export function Profile({ user }: { user: any }) {
 }
 
 export function Sessions() {
+  const { api, refreshIdentity } = useApi();
   const query = useQueryClient();
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api('/api/sessions') });
   const [error, setError] = useState<unknown>();
@@ -75,7 +78,7 @@ export function Sessions() {
   async function revoke(id: string) {
     try {
       await api('/api/sessions/' + id, { method: 'DELETE' });
-      await query.invalidateQueries();
+      await Promise.all([refreshIdentity(), query.invalidateQueries()]);
     } catch (e) {
       setError(e);
     }

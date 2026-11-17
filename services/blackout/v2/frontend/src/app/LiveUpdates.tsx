@@ -1,8 +1,10 @@
+import { useApi } from '../api';
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 export function LiveUpdates({ organization }: { organization: string }) {
   const query = useQueryClient();
+  const { request, refreshIdentity } = useApi();
 
   const [connected, setConnected] = useState(false);
 
@@ -32,18 +34,9 @@ export function LiveUpdates({ organization }: { organization: string }) {
         let failed = false;
 
         try {
-          const response = await fetch('/api/events', {
-            headers: { 'X-Organization-Id': organization },
-            credentials: 'same-origin',
-            signal: abort.signal,
-          });
+          const response = await request('/api/events', { signal: abort.signal });
 
-          if (!response.ok || !response.body) {
-            if (response.status === 401 || response.status === 403)
-              await query.invalidateQueries({ queryKey: ['me'] });
-
-            throw new Error('Connection unavailable');
-          }
+          if (!response.ok || !response.body) throw new Error('Connection unavailable');
 
           const frame = await response.text();
           if (!active) return;
@@ -52,9 +45,10 @@ export function LiveUpdates({ organization }: { organization: string }) {
 
           setConnected(true);
           failures = 0;
+          await refreshIdentity();
+          if (!active) return;
           await query.invalidateQueries({
             predicate: (q) =>
-              q.queryKey[0] === 'me' ||
               q.queryKey[0] === organization ||
               (q.queryKey[0] === 'restoration' && q.queryKey[1] === organization),
           });
@@ -80,7 +74,7 @@ export function LiveUpdates({ organization }: { organization: string }) {
       clearTimeout(timer);
       abort.abort();
     };
-  }, [organization, query]);
+  }, [organization, query, request, refreshIdentity]);
 
   return (
     <span className="connection" style={!connected ? { color: '#915c13' } : {}}>
