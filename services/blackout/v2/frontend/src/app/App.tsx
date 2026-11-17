@@ -1,18 +1,115 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, post, setOrganization, ApiError } from '../api';
+import { ApiError, useApi } from '../api';
 import { ErrorMessage } from '../ui';
 import { Brand } from './Brand';
 import { Login } from '../auth/Login';
 import { AppShell } from './AppShell';
 import { PageContent } from './routes';
-import type { CurrentUser } from './types';
+import type { CurrentUser, Organization } from './types';
+import {
+  accessKey,
+  RequestScope,
+  sessionChanged,
+  notifySessionChange,
+  useSessionRevision,
+} from '../session';
 
 export function App() {
-  const query = useQueryClient();
-  const me = useQuery({ queryKey: ['me'], queryFn: () => api<CurrentUser>('/api/me') });
+  const revision = useSessionRevision();
+  return (
+    <RequestScope key={revision}>
+      <Session />
+    </RequestScope>
+  );
+}
 
-  const [org, setOrg] = useState('');
+function Session() {
+  const query = useQueryClient();
+  const { api } = useApi();
+  const me = useQuery({
+    queryKey: ['me'],
+    queryFn: async ({ signal }) => {
+      try {
+        return await api<CurrentUser>('/api/me', { signal });
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          if (query.getQueryData(['me'])) notifySessionChange();
+          return null;
+        }
+        throw error;
+      }
+    },
+    refetchInterval: 15000,
+    refetchOnWindowFocus: 'always',
+  });
+
+  if (me.isPending)
+    return (
+      <main className="startup">
+        <Brand />
+        <p role="status">Подключаемся к диспетчерской…</p>
+      </main>
+    );
+
+  if (me.data === null) return <Login />;
+  if (!me.data)
+    return (
+      <main className="startup">
+        <Brand />
+        <h1>Не удалось подключиться</h1>
+        <ErrorMessage error={me.error} />
+        <button onClick={() => me.refetch()}>Повторить</button>
+      </main>
+    );
+
+  return <Account key={me.data.user.id} current={me.data} />;
+}
+
+function Account({ current }: { current: CurrentUser }) {
+  const query = useQueryClient();
+  const refreshIdentity = useCallback(
+    () => query.invalidateQueries({ queryKey: ['me'] }, { cancelRefetch: false }),
+    [query],
+  );
+  const [org, setOrg] = useState(
+    () => localStorage.getItem('blackout:organization:' + current.user.id) || '',
+  );
+  const [revision, setRevision] = useState(0);
+  const membership = current.organizations.find((o) => o.id === org) ?? current.organizations[0];
+
+  function selectOrganization(id: string) {
+    setOrg(id);
+    localStorage.setItem('blackout:organization:' + current.user.id, id);
+  }
+
+  return (
+    <RequestScope
+      key={accessKey(current.user, membership) + revision}
+      organizationId={membership?.id}
+      refreshIdentity={refreshIdentity}
+      onReadDenied={() => setRevision((previous) => previous + 1)}
+    >
+      <Workspace
+        current={current}
+        membership={membership}
+        selectOrganization={selectOrganization}
+      />
+    </RequestScope>
+  );
+}
+
+function Workspace({
+  current,
+  membership,
+  selectOrganization,
+}: {
+  current: CurrentUser;
+  membership?: Organization;
+  selectOrganization: (id: string) => void;
+}) {
+  const { post, organizationId: selected } = useApi();
+  const organizations = current.organizations;
   const [page, setPage] = useState(location.hash.slice(1) || 'overview');
 
   useEffect(() => {
@@ -25,34 +122,6 @@ export function App() {
 
   const [error, setError] = useState<unknown>();
 
-  if (me.isPending)
-    return (
-      <main className="startup">
-        <Brand />
-        <p role="status">Подключаемся к диспетчерской…</p>
-      </main>
-    );
-
-  if (me.error instanceof ApiError && me.error.status === 401) return <Login />;
-  if (me.error)
-    return (
-      <main className="startup">
-        <Brand />
-        <h1>Не удалось подключиться</h1>
-        <ErrorMessage error={me.error} />
-        <button onClick={() => me.refetch()}>Повторить</button>
-      </main>
-    );
-
-  const organizations = me.data?.organizations ?? [];
-  const preferred = org || localStorage.getItem('blackout:organization:' + me.data.user.id) || '';
-  const selected = organizations.some((o) => o.id === preferred)
-    ? preferred
-    : organizations[0]?.id || '';
-
-  setOrganization(selected);
-
-  const membership = organizations.find((o) => o.id === selected);
   const can = (role: string) => membership?.roles?.includes(role) || false;
 
   const navigate = (p: string) => {
@@ -60,29 +129,20 @@ export function App() {
     setPage(p);
   };
 
-  const userId = me.data.user.id;
-  const currentPage = me.data.user.must_change_password ? 'profile' : page;
+  const currentPage = current.user.must_change_password ? 'profile' : page;
 
   async function logout() {
     try {
       await post('/api/auth/logout', {});
-      query.clear();
-      location.reload();
+      sessionChanged();
     } catch (err) {
       setError(err);
     }
   }
 
-  function selectOrganization(id: string) {
-    setOrg(id);
-    localStorage.setItem('blackout:organization:' + userId, id);
-    setOrganization(id);
-    query.invalidateQueries();
-  }
-
   return (
     <AppShell
-      user={me.data.user}
+      user={current.user}
       organizations={organizations}
       organizationId={selected}
       page={currentPage}
@@ -94,7 +154,7 @@ export function App() {
     >
       <PageContent
         page={currentPage}
-        user={me.data.user}
+        user={current.user}
         can={can}
         allDistricts={!!membership?.all_districts}
         navigate={navigate}

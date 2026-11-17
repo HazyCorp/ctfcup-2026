@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, post } from '../../api';
+import { useApi } from '../../api';
 import { ErrorMessage, Modal } from '../../ui';
 import { useRows, useSave } from '../shared/queries';
 import { type Row } from '../shared/types';
@@ -8,6 +8,7 @@ import { Loading } from '../shared/Loading';
 import { Table } from '../shared/Table';
 
 export function Clients({ can }: { can: (r: string) => boolean }) {
+  const { api, post } = useApi();
   const q = useRows('oidc/clients'),
     save = useSave();
 

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { api, organizationId } from '../api';
+import { useApi } from '../api';
 import { Attachments } from '../components/attachments';
 import { MeasurementChart } from '../components/measurement-chart';
 import { Loading } from '../components/page';
@@ -18,6 +18,7 @@ export function AssetDetail({
   close: () => void;
   edit?: (r: Row) => void;
 }) {
+  const { api, organizationId } = useApi();
   const q = useRow('assets', id);
   const [period, setPeriod] = useState('1h');
   const [anchor, setAnchor] = useState(Date.now());

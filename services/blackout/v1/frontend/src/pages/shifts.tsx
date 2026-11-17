@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { post } from '../api';
+import { useApi } from '../api';
 import { District } from '../components/forms';
 import { heading, Loading } from '../components/page';
 import { Table } from '../components/table';
@@ -8,6 +8,7 @@ import { type Row } from '../types';
 import { Badge, date, ErrorMessage, Modal } from '../ui';
 
 export function Shifts({ can, userId }: { can: (r: string) => boolean; userId: string }) {
+  const { post } = useApi();
   const q = useRows('shifts');
   const audit = useRows('audit');
   const districts = useRows('districts');

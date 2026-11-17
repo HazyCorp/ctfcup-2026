@@ -13,7 +13,11 @@ DECLARE
 BEGIN
     IF eid IS NULL THEN
         IF method='GET' THEN
-            r=list_entities(m,kind,q->>'q');
+            IF kind='topology' THEN
+                r=list_topology(m,coalesce(q->>'status'='published',false));
+            ELSE
+                r=list_entities(m,kind,q->>'q');
+            END IF;
 
         ELSIF method='POST' THEN
             CALL create_document(m,kind,b,r);
@@ -33,6 +37,8 @@ BEGIN
                     '[]') FROM workorder_assets WHERE workorder_id=eid),
             'history',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY created_at,id),'[]') FROM
                 workflow_history t WHERE organization_id=oid AND entity_type=kind AND entity_id=eid));
+            ELSIF kind='topology' THEN
+                r=canonical_topology(r,true);
             ELSIF kind='shift' THEN
                 r=visible_shift(m,r);
             END IF;

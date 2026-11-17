@@ -9,7 +9,7 @@ import {
   ReactFlow,
 } from '@xyflow/react';
 import { useState } from 'react';
-import { api, post } from '../api';
+import { ApiError, useApi } from '../api';
 import { Network } from '../components/network';
 import { heading, Loading } from '../components/page';
 import { useRows, useSave } from '../hooks/queries';
@@ -17,12 +17,14 @@ import { type Row } from '../types';
 import { Badge, ErrorMessage } from '../ui';
 
 export function Topology({ can }: { can: (r: string) => boolean }) {
+  const { api, post } = useApi();
+  const published = useRows('topology?status=published');
   const q = useRows('topology');
   const assets = useRows('assets');
   const districts = useRows('districts');
   const telemetry = useRows('telemetry');
   const [selected, setSelected] = useState('');
-  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<{ id: string; version: number } | 'new' | null>(null);
   const [district, setDistrict] = useState('');
   const [nodes, setNodes] = useState<Node[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
@@ -30,13 +32,21 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
   const [impactAsset, setImpactAsset] = useState('');
   const [impact, setImpact] = useState<Row>();
   const save = useSave();
+  const [conflict, setConflict] = useState(false);
+  const current = published.data?.items || [];
+  const currentIds = new Set(current.map((g) => g.id));
+  const recent = q.data?.items || [];
+  const graphs = [...current, ...recent.filter((g) => !currentIds.has(g.id))];
   const graph =
-    q.data?.items.find((g) => g.id === selected) ||
-    q.data?.items.find((g) => g.status === 'published') ||
-    q.data?.items[0];
+    graphs.find((g) => g.id === selected) || graphs.find((g) => g.status === 'published') || graphs[0];
 
   function start(fresh: boolean) {
-    setDistrict(fresh ? districts.data?.items[0]?.id || '' : graph?.district_id || '');
+    if (!fresh && graph?.status !== 'draft') return;
+    if (!fresh) setSelected(graph.id);
+    setDraft(fresh ? 'new' : { id: graph.id, version: graph.version });
+    setConflict(false);
+    setAsset('');
+    setDistrict(fresh ? districts.data?.items[0]?.id || '' : graph.district_id);
     setNodes(
       fresh
         ? []
@@ -47,31 +57,36 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
           })),
     );
     setEdges(fresh ? [] : graph?.edges || []);
-    setSelected(fresh ? '' : graph?.id || '');
-    setEditing(true);
   }
 
   async function store() {
-    await save.run(
-      () =>
-        api(`/api/topology${selected ? '/' + selected : ''}`, {
-          method: selected ? 'PUT' : 'POST',
+    if (!draft || conflict || save.pending) return;
+    await save.run(async () => {
+      try {
+        const path = draft === 'new' ? '/api/topology' : `/api/topology/${draft.id}`;
+        const saved = await api<Row>(path, {
+          method: draft === 'new' ? 'POST' : 'PUT',
           body: JSON.stringify({
             district_id: district,
             nodes: nodes.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y })),
             edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
-            ...(selected ? { version: graph?.version } : {}),
+            ...(draft === 'new' ? {} : { version: draft.version }),
           }),
-        }),
-      () => setEditing(false),
-    );
+        });
+        setSelected(saved.id);
+        setDraft(null);
+      } catch (e) {
+        if (draft === 'new' || !(e instanceof ApiError) || e.status !== 409) throw e;
+        setConflict(true);
+      }
+    });
   }
 
   return (
     <>
       {heading(
         'Схема сети',
-        can('engineer') && (
+        !draft && can('engineer') && (
           <div className="actions">
             <button onClick={() => start(true)}>Новый черновик</button>
             {graph?.status === 'draft' && (
@@ -81,15 +96,16 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
         ),
       )}
       <Loading q={q} />
+      <ErrorMessage error={published.error} />
       <div className="toolbar">
-        {!editing && (
+        {!draft && (
           <select
             aria-label="Версия схемы"
             style={{ maxWidth: 430 }}
             value={graph?.id || ''}
             onChange={(e) => setSelected(e.target.value)}
           >
-            {q.data?.items.map((g) => (
+            {graphs.map((g) => (
               <option key={g.id} value={g.id}>
                 {districts.data?.items.find((d) => d.id === g.district_id)?.name} —{' '}
                 {g.status === 'published'
@@ -102,15 +118,15 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
             ))}
           </select>
         )}
-        {graph && !editing && <Badge value={graph.status} />}
+        {graph && !draft && <Badge value={graph.status} />}
       </div>
-      {editing ? (
+      {draft ? (
         <>
           <div className="toolbar">
             <select
               aria-label="Район схемы"
               value={district}
-              disabled={nodes.length > 0}
+              disabled={draft !== 'new' || nodes.length > 0}
               onChange={(e) => setDistrict(e.target.value)}
             >
               {districts.data?.items.map((d) => (
@@ -170,11 +186,23 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
               <Controls />
             </ReactFlow>
           </div>
+          {conflict && (
+            <p role="alert">
+              Схема изменилась. Ваши правки остались в редакторе. Отмените редактирование,
+              чтобы открыть актуальную версию.
+            </p>
+          )}
           <div className="actions" style={{ marginTop: 16 }}>
-            <button className="primary" disabled={save.pending || !nodes.length} onClick={store}>
+            <button
+              className="primary"
+              disabled={save.pending || conflict || !nodes.length}
+              onClick={store}
+            >
               Сохранить черновик
             </button>
-            <button onClick={() => setEditing(false)}>Отменить редактирование</button>
+            <button disabled={save.pending} onClick={() => setDraft(null)}>
+              Отменить редактирование
+            </button>
           </div>
         </>
       ) : (
@@ -185,7 +213,7 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
         />
       )}
       <ErrorMessage error={save.error} />
-      {!editing && graph?.status === 'draft' && can('engineer') && (
+      {!draft && graph?.status === 'draft' && can('engineer') && (
         <button
           className="primary"
           style={{ marginTop: 16 }}
@@ -197,7 +225,7 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
           Опубликовать схему
         </button>
       )}
-      {!editing && graph && (
+      {!draft && graph && !graph.invalid_graph && (
         <section className="panel" style={{ marginTop: 24 }}>
           <h3>Предполагаемые отключения</h3>
           <form

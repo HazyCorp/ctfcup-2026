@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react';
-import { api } from '../api';
+import { useApi } from '../api';
 import { Attachments } from '../components/attachments';
 import { AssetSelect, District, MemberSelect } from '../components/forms';
 import { heading, Loading } from '../components/page';
@@ -9,6 +9,7 @@ import { type Row } from '../types';
 import { Badge, date, ErrorMessage, localDateTime, Modal } from '../ui';
 
 export function Incidents({ can }: { can: (r: string) => boolean }) {
+  const { api } = useApi();
   const q = useRows('incidents');
   const assets = useRows('assets');
   const districts = useRows('districts');

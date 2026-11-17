@@ -80,8 +80,7 @@ BEGIN
     END LOOP;
 
     FOR t IN SELECT r.*,c.name AS crew_name,c.status AS crew_status,c.available_from,c.available_until,
-        c.skills, (ms.enabled AND u.enabled AND 'crew_lead'=ANY(ms.roles)
-            AND (ms.all_districts OR c.district_id=ANY(ms.district_ids))) AS leader_active,
+        c.skills,restoration_leader_name(ms,u,c.district_id) IS NOT NULL AS leader_active,
           v.name AS vehicle_name,v.status AS vehicle_status,v.inspection_due
         FROM restoration_tasks r LEFT JOIN restoration_crews c ON c.id=r.crew_id
           LEFT JOIN memberships ms ON ms.user_id=c.leader_id AND ms.organization_id=c.organization_id
@@ -163,7 +162,9 @@ BEGIN
     END LOOP;
 
     FOR x IN SELECT n.warehouse_id,n.material_id,w.name AS warehouse_name,mat.name AS material_name,mat.unit,
-          w.active AS warehouse_active,mat.active AS material_active,sum(n.quantity-n.consumed) AS required,
+          w.active AS warehouse_active,mat.active AS material_active,
+          coalesce(sum(n.quantity-n.consumed) FILTER (WHERE plan_task.status NOT IN ('completed','cancelled')),0)
+              AS required,
           sum(n.reserved) AS own_reserved,coalesce(s.on_hand-s.reserved,0) AS available,
           sum(n.quantity*n.unit_cost) AS planned_cost,sum(n.consumed*n.unit_cost) AS consumed_cost
         FROM restoration_requirements n JOIN restoration_tasks plan_task ON plan_task.id=n.task_id
@@ -183,7 +184,7 @@ BEGIN
             'warehouse_id',x.warehouse_id,'material_id',x.material_id,'shortage',shortage));
         END IF;
 
-        IF NOT x.warehouse_active OR NOT x.material_active THEN
+        IF x.required>0 AND (NOT x.warehouse_active OR NOT x.material_active) THEN
             issues=issues||jsonb_build_array(jsonb_build_object('code','resource_inactive','message',
                 'Склад или материал отключён'));
         END IF;

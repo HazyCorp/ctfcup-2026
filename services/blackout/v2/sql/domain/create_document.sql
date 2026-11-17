@@ -19,7 +19,7 @@ BEGIN
     END IF;
 
     did=district(m,(b->>'district_id')::uuid);
-    CALL validate_document(m,kind,did,b);
+    b=validated_document(m,kind,did,b);
     ends=coalesce((b->>'scheduled_end')::timestamptz,starts+interval '1 day');
 
     IF ends<=starts THEN

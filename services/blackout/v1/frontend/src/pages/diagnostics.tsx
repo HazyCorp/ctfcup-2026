@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { api, organizationId, post } from '../api';
+import { useApi } from '../api';
 import { heading, Loading } from '../components/page';
 import { Table } from '../components/table';
 import { useRows, useSave } from '../hooks/queries';
 import { Badge, date, ErrorMessage } from '../ui';
 
 export function Diagnostics() {
+  const { api, organizationId, post } = useApi();
   const status = useQuery({
     queryKey: [organizationId, 'diagnostics'],
     queryFn: () => api('/api/diagnostics'),

@@ -23,13 +23,23 @@ BEGIN
         'late_tasks',count(*) FILTER(WHERE coalesce(t.finished_at,now())>t.planned_end AND
             t.status<>'cancelled')
     ) INTO totals FROM restoration_tasks t WHERE t.plan_id=$2;
+    WITH assignments AS (
+        SELECT t.*,
+            CASE WHEN t.status='pending' THEN 'planned' WHEN t.crew_at_start IS NOT NULL THEN 'at_start'
+                WHEN t.status='cancelled' THEN 'cancelled' ELSE 'unrecorded' END AS roster_source,
+            CASE WHEN t.status='pending' THEN jsonb_build_object('name',c.name,'headcount',c.headcount,
+                'leader_id',c.leader_id,'leader_name',u.display_name) ELSE t.crew_at_start END AS roster
+        FROM restoration_tasks t JOIN restoration_crews c ON c.id=t.crew_id
+            LEFT JOIN users u ON t.status='pending' AND u.id=c.leader_id
+        WHERE t.plan_id=$2
+    )
     SELECT coalesce(jsonb_agg(to_jsonb(r)),'[]') INTO people FROM (
-        SELECT c.id,c.name,c.headcount,u.display_name AS leader_name,count(*) AS tasks,
-            count(*) FILTER(WHERE t.status='completed') AS completed,
-            sum(t.duration_minutes) AS planned_minutes,
-            round(sum(extract(epoch FROM coalesce(t.finished_at,now())-t.started_at)/60),1) AS actual_minutes
-        FROM restoration_tasks t JOIN restoration_crews c ON c.id=t.crew_id JOIN users u ON u.id=c.leader_id
-        WHERE t.plan_id=$2 GROUP BY c.id,u.display_name ORDER BY c.name,c.id
+        SELECT crew_id AS id,roster->>'name' AS name,roster->'headcount' AS headcount,
+            roster->'leader_id' AS leader_id,roster->>'leader_name' AS leader_name,roster_source,
+            array_agg(id ORDER BY sequence,id) AS task_ids,count(*) AS tasks,
+            count(*) FILTER(WHERE status='completed') AS completed,sum(duration_minutes) AS planned_minutes,
+            round(sum(extract(epoch FROM coalesce(finished_at,now())-started_at)/60),1) AS actual_minutes
+        FROM assignments GROUP BY crew_id,roster_source,roster ORDER BY name,crew_id,min(sequence)
     ) r;
     SELECT coalesce(jsonb_agg(to_jsonb(r)),'[]') INTO costs FROM (
         SELECT mat.id,mat.sku,mat.name,mat.unit,sum(n.quantity) AS planned_quantity,
@@ -46,8 +56,9 @@ BEGIN
             round(extract(epoch FROM t.finished_at-t.started_at)/60,1) AS actual_minutes,
             greatest(0,round(extract(epoch FROM coalesce(t.finished_at,now())-t.planned_end)/60,1))
                 AS delay_minutes,
-            u.display_name AS accepted_by_name
-        FROM restoration_tasks t LEFT JOIN users u ON u.id=t.accepted_by WHERE t.plan_id=$2 ORDER BY
+            t.reported_by,reporter.display_name AS reported_by_name,u.display_name AS accepted_by_name
+        FROM restoration_tasks t LEFT JOIN users u ON u.id=t.accepted_by
+            LEFT JOIN users reporter ON reporter.id=t.reported_by WHERE t.plan_id=$2 ORDER BY
             t.sequence,t.id
     ) r;
 

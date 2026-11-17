@@ -1,4 +1,4 @@
-import { post } from '../../api';
+import { useApi } from '../../api';
 import { ErrorMessage } from '../../ui';
 import { useRows, useSave } from '../shared/queries';
 import { Loading } from '../shared/Loading';
@@ -6,6 +6,7 @@ import { Table } from '../shared/Table';
 import { District } from '../shared/fields';
 
 export function Sources() {
+  const { post } = useApi();
   const q = useRows('telemetry/sources'),
     districts = useRows('districts'),
     save = useSave();

@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../api';
+import { useApi } from '../api';
 import { ErrorMessage, date } from '../ui';
 
 export function Sessions() {
+  const { api, refreshIdentity } = useApi();
   const query = useQueryClient();
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api('/api/sessions') });
 
@@ -12,7 +13,7 @@ export function Sessions() {
   async function revoke(id: string) {
     try {
       await api('/api/sessions/' + id, { method: 'DELETE' });
-      await query.invalidateQueries();
+      await Promise.all([refreshIdentity(), query.invalidateQueries()]);
     } catch (e) {
       setError(e);
     }

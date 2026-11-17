@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, post } from '../api';
+import { useApi } from '../api';
 import { District } from '../components/forms';
 import { heading, Loading } from '../components/page';
 import { Table } from '../components/table';
@@ -8,6 +8,7 @@ import { type Row } from '../types';
 import { ErrorMessage, Modal } from '../ui';
 
 export function Clients({ can }: { can: (r: string) => boolean }) {
+  const { api, post } = useApi();
   const q = useRows('oidc/clients');
   const save = useSave();
   const [creating, setCreating] = useState(false);
@@ -141,6 +142,7 @@ export function Clients({ can }: { can: (r: string) => boolean }) {
 }
 
 export function Sources() {
+  const { post } = useApi();
   const q = useRows('telemetry/sources');
   const districts = useRows('districts');
   const save = useSave();

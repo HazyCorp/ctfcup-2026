@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
-import { api, ApiError, post, setOrganization } from './api';
+import { useCallback, useEffect, useState } from 'react';
+import { ApiError, useApi } from './api';
 import { Login } from './auth/login';
 import { Profile, Sessions } from './auth/profile';
 import { Brand } from './components/brand';
@@ -18,11 +18,100 @@ import { Switching } from './pages/switching';
 import { Topology } from './pages/topology';
 import { Workorders } from './pages/workorders';
 import { ErrorMessage } from './ui';
+import {
+  accessKey,
+  RequestScope,
+  sessionChanged,
+  notifySessionChange,
+  useSessionRevision,
+} from './session';
+import type { CurrentUser, Organization } from './types';
 
 export function App() {
+  const revision = useSessionRevision();
+  return (
+    <RequestScope key={revision}>
+      <Session />
+    </RequestScope>
+  );
+}
+
+function Session() {
   const query = useQueryClient();
-  const me = useQuery({ queryKey: ['me'], queryFn: () => api('/api/me') });
+  const { api } = useApi();
+  const me = useQuery({
+    queryKey: ['me'],
+    queryFn: async ({ signal }) => {
+      try {
+        return await api<CurrentUser>('/api/me', { signal });
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          if (query.getQueryData(['me'])) notifySessionChange();
+          return null;
+        }
+        throw error;
+      }
+    },
+    refetchInterval: 15000,
+    refetchOnWindowFocus: 'always',
+  });
+
+  if (me.isPending)
+    return (
+      <main className="startup">
+        <Brand />
+        <p role="status">Подключаемся к диспетчерской…</p>
+      </main>
+    );
+
+  if (me.data === null) return <Login />;
+
+  if (!me.data)
+    return (
+      <main className="startup">
+        <Brand />
+        <h1>Не удалось подключиться</h1>
+        <ErrorMessage error={me.error} />
+        <button onClick={() => me.refetch()}>Повторить</button>
+      </main>
+    );
+
+  return <Account key={me.data.user.id} current={me.data} />;
+}
+
+function Account({ current }: { current: CurrentUser }) {
+  const query = useQueryClient();
+  const refreshIdentity = useCallback(
+    () => query.invalidateQueries({ queryKey: ['me'] }, { cancelRefetch: false }),
+    [query],
+  );
   const [org, setOrg] = useState('');
+  const [revision, setRevision] = useState(0);
+  const membership = current.organizations.find((o) => o.id === org) ?? current.organizations[0];
+
+  return (
+    <RequestScope
+      key={accessKey(current.user, membership) + revision}
+      organizationId={membership?.id}
+      refreshIdentity={refreshIdentity}
+      onReadDenied={() => setRevision((previous) => previous + 1)}
+    >
+      <Workspace current={current} membership={membership} selectOrganization={setOrg} />
+    </RequestScope>
+  );
+}
+
+function Workspace({
+  current,
+  membership,
+  selectOrganization,
+}: {
+  current: CurrentUser;
+  membership?: Organization;
+  selectOrganization: (id: string) => void;
+}) {
+  const { post, organizationId: selected } = useApi();
+  const organizations = current.organizations;
   const [page, setPage] = useState(location.hash.slice(1) || 'overview');
 
   useEffect(() => {
@@ -34,38 +123,13 @@ export function App() {
   }, []);
   const [error, setError] = useState<unknown>();
 
-  if (me.isPending)
-    return (
-      <main className="startup">
-        <Brand />
-        <p role="status">Подключаемся к диспетчерской…</p>
-      </main>
-    );
-
-  if (me.error instanceof ApiError && me.error.status === 401) return <Login />;
-
-  if (me.error)
-    return (
-      <main className="startup">
-        <Brand />
-        <h1>Не удалось подключиться</h1>
-        <ErrorMessage error={me.error} />
-        <button onClick={() => me.refetch()}>Повторить</button>
-      </main>
-    );
-
-  const organizations = me.data?.organizations ?? [];
-  const selected = organizations.some((o: any) => o.id === org) ? org : organizations[0]?.id || '';
-
-  setOrganization(selected);
-  const membership = organizations.find((o: any) => o.id === selected);
   const can = (role: string) => membership?.roles?.includes(role) || false;
   const navigate = (p: string) => {
     location.hash = p;
     setPage(p);
   };
-  const userId = me.data.user.id;
-  const currentPage = me.data.user.must_change_password ? 'profile' : page;
+  const userId = current.user.id;
+  const currentPage = current.user.must_change_password ? 'profile' : page;
   const content =
     currentPage === 'overview' ? (
       <Overview navigate={navigate} />
@@ -94,16 +158,15 @@ export function App() {
       <Diagnostics />
     ) : (
       <>
-        <Profile user={me.data.user} />
-        {!me.data.user.must_change_password && <Sessions />}
+        <Profile user={current.user} />
+        {!current.user.must_change_password && <Sessions />}
       </>
     );
 
   async function logout() {
     try {
       await post('/api/auth/logout', {});
-      query.clear();
-      location.reload();
+      sessionChanged();
     } catch (err) {
       setError(err);
     }
@@ -119,7 +182,7 @@ export function App() {
               ([id]) =>
                 (!['clients', 'diagnostics'].includes(id) || can('org_admin')) &&
                 (id !== 'clients' || membership?.all_districts) &&
-                (!me.data.user.must_change_password || id === 'profile'),
+                (!current.user.must_change_password || id === 'profile'),
             )
             .map(([id, title]) => (
               <a key={id} href={'#' + id} aria-current={currentPage === id ? 'page' : undefined}>
@@ -136,13 +199,9 @@ export function App() {
             <select
               aria-label="Организация"
               value={selected}
-              onChange={(e) => {
-                setOrg(e.target.value);
-                setOrganization(e.target.value);
-                query.invalidateQueries();
-              }}
+              onChange={(e) => selectOrganization(e.target.value)}
             >
-              {organizations.map((o: any) => (
+              {organizations.map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.name}
                 </option>
@@ -151,15 +210,13 @@ export function App() {
           </label>
           <div className="account">
             <LiveUpdates organization={selected} />
-            <span>
-              {me.data?.user?.display_name || me.data?.user?.name || me.data?.user?.email}
-            </span>
+            <span>{current.user.display_name || current.user.name || current.user.email}</span>
             <button onClick={logout}>Выйти</button>
           </div>
         </header>
         <main className="content">
           <ErrorMessage error={error} />
-          <div key={selected}>{content}</div>
+          <div>{content}</div>
         </main>
       </div>
     </div>

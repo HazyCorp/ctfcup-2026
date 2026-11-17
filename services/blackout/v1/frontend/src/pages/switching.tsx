@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react';
-import { api } from '../api';
+import { useApi } from '../api';
 import { District } from '../components/forms';
 import { heading, Loading } from '../components/page';
 import { Table } from '../components/table';
@@ -9,6 +9,7 @@ import { Badge, ErrorMessage, Modal } from '../ui';
 import { SwitchingDetail } from './switching-detail';
 
 export function Switching({ can, userId }: { can: (r: string) => boolean; userId: string }) {
+  const { api } = useApi();
   const q = useRows('switching');
   const assets = useRows('assets');
   const districts = useRows('districts');

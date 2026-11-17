@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react';
-import { post } from '../../api';
+import { useApi } from '../../api';
 import { Badge, date, ErrorMessage, Modal } from '../../ui';
 import { useRows, useSave } from '../shared/queries';
 import { heading } from '../shared/heading';
@@ -17,6 +17,7 @@ export function Workorders({
   userId: string;
   crew?: boolean;
 }) {
+  const { post } = useApi();
   const q = useRows('workorders'),
     districts = useRows('districts'),
     assets = useRows('assets'),

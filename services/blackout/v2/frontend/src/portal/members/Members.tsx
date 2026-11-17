@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react';
-import { api, post } from '../../api';
+import { useApi } from '../../api';
 import { ErrorMessage, Modal } from '../../ui';
 import { useRows, useSave } from '../shared/queries';
 import { type Row } from '../shared/types';
@@ -17,6 +17,7 @@ export function Members({
   userId: string;
   allDistricts: boolean;
 }) {
+  const { api, post } = useApi();
   const q = useRows('members'),
     districts = useRows('districts');
 

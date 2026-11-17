@@ -9,6 +9,7 @@ DECLARE
     rid uuid=coalesce(entity_id,
     portal.uuid7());
     person_id uuid;
+    previous_leader uuid;
     title text;
     state text;
     start_time timestamptz;
@@ -18,6 +19,9 @@ DECLARE
     amount numeric;
     cost numeric;
     is_active boolean;
+    previous_leader_inactive boolean=false;
+    details jsonb='{}';
+    assignment record;
 
 BEGIN
     PERFORM require_role(m,'org_admin','engineer','dispatcher','senior_dispatcher');
@@ -39,6 +43,15 @@ BEGIN
 
     IF kind='crews' THEN
         person_id=person(m,did,(b->>'leader_id')::uuid,'crew_lead');
+        IF restoration_locked_leader_name(oid,did,person_id) IS NULL THEN
+            PERFORM fail(409,'crew_leader_inactive','Назначьте действующего руководителя бригады в этом районе');
+        END IF;
+        previous_leader=(old->>'leader_id')::uuid;
+        IF person_id<>previous_leader THEN
+            previous_leader_inactive=restoration_locked_leader_name(oid,did,previous_leader) IS NULL;
+            details=jsonb_build_object('previous_leader_id',previous_leader,'leader_id',person_id,
+                'previous_leader_inactive',previous_leader_inactive);
+        END IF;
         tags=restoration_strings(b,'skills');
         count_people=restoration_number(b,'headcount',1,100);
         start_time=(b->>'available_from')::timestamptz;
@@ -58,7 +71,8 @@ BEGIN
             WHERE t.crew_id=entity_id AND p.status IN ('approved','active') AND t.status NOT IN ('completed',
                 'cancelled')
               AND (state<>'ready' OR start_time>t.planned_start OR end_time<t.planned_end
-                   OR NOT t.required_skills<@tags OR person_id<>(old->>'leader_id')::uuid)
+                   OR NOT t.required_skills<@tags
+                   OR (person_id<>previous_leader AND NOT previous_leader_inactive))
         ) THEN
             PERFORM fail(409,'resource_committed','Бригада назначена в утверждённый план');
         END IF;
@@ -72,6 +86,21 @@ BEGIN
                 available_until=excluded.available_until,
             status=excluded.status,notes=excluded.notes,version=restoration_crews.version+1
         RETURNING to_jsonb(restoration_crews) INTO result;
+
+        IF previous_leader_inactive THEN
+            -- Preserve independent acceptance across handovers, including for
+            -- legacy work whose original roster was never recorded.
+            FOR assignment IN
+                UPDATE restoration_tasks SET version=version+1,
+                    previous_leader_ids=array_append(array_remove(previous_leader_ids,previous_leader),previous_leader)
+                WHERE crew_id=rid AND status IN ('running','blocked','review')
+                RETURNING id,plan_id
+            LOOP
+                CALL restoration_touch(assignment.plan_id,false);
+                CALL restoration_note(m,assignment.plan_id,assignment.id,'crew_leader_changed',
+                    'Назначен новый руководитель бригады',details);
+            END LOOP;
+        END IF;
 
     ELSIF kind='vehicles' THEN
         state=coalesce(b->>'status','ready');
@@ -152,6 +181,6 @@ BEGIN
         PERFORM fail(404,'not_found');
     END IF;
 
-    CALL audit_event(m,did,'restoration_'||kind,rid,CASE WHEN old IS NULL THEN 'created' ELSE 'updated' END);
+    CALL audit_event(m,did,'restoration_'||kind,rid,CASE WHEN old IS NULL THEN 'created' ELSE 'updated' END,details);
 END $$;
 

@@ -56,7 +56,7 @@ export function Restoration({ route, can, userId }: Access & { route: string }) 
             ) : section === 'stock' ? (
               <Stock directory={directory.data} can={can} userId={userId} />
             ) : section === 'calendar' ? (
-              <Calendar directory={directory.data} />
+              <Calendar />
             ) : section === 'templates' ? (
               <Templates directory={directory.data} can={can} userId={userId} />
             ) : (

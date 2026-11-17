@@ -23,11 +23,12 @@ BEGIN
             PERFORM fail(409,'invalid_state');
         END IF;
 
-        CALL validate_document(m,kind,did,r);
+        r=validated_document(m,kind,did,r);
         UPDATE topology_versions SET status='superseded'
             WHERE organization_id=(m->>'organization_id')::uuid
               AND district_id=did AND status='published';
-        UPDATE topology_versions SET status='published',published_at=now(),version=topology_versions.version+1
+        UPDATE topology_versions SET status='published',published_at=now(),version=topology_versions.version+1,
+            nodes=r->'nodes',edges=r->'edges'
             WHERE id=eid RETURNING to_jsonb(topology_versions) INTO result;
 
     ELSIF kind='switching' THEN

@@ -33,6 +33,7 @@
 (def max-size 20971520)
 
 (def org-quota (* 25 max-size))
+(def max-files-per-org 10000)
 
 (defn client
   [cfg]
@@ -185,13 +186,40 @@
            (finally (delete-object! s3 key))))))
 
 (defn- check-upload-quota!
-  [tx organization-id size]
-  (let [used (:used (db/execute-one!
-                     tx
-                     ["SELECT coalesce(sum(size_bytes),0) AS used FROM files
-                       WHERE organization_id=? AND status IN ('pending','ready')" organization-id]))]
-    (when (> (+ used size) org-quota)
+  [tx organization-id size new-file?]
+  (let [{:keys [used total]}
+        (db/execute-one! tx
+          ["SELECT coalesce(sum(size_bytes) FILTER (WHERE status IN ('pending','ready')),0) AS used,
+                   count(*) AS total FROM files WHERE organization_id=?" organization-id])]
+    (when (or (> (+ used size) org-quota) (and new-file? (>= total max-files-per-org)))
       (d/fail! 413 :org-quota-exceeded "Превышен лимит хранилища организации."))))
+
+(defn- commit-upload!
+  [ds cfg request row attempt ciphertext]
+  (db/with-transaction [tx ds]
+    ;; The collector takes this same file lock before deleting the object. A writer
+    ;; resuming after collection must verify its reservation before touching S3.
+    (when-not (db/execute-one! tx
+                ["SELECT id FROM files WHERE id=? AND status='pending' AND upload_attempt=? FOR UPDATE"
+                 (:id row) attempt])
+      (d/fail! 409 :upload-conflict "Резервирование загрузки истекло"))
+    (with-client [s3 cfg]
+      (.putObject s3
+                  (-> (PutObjectRequest/builder)
+                      (.bucket bucket)
+                      (.key (:object-key row))
+                      (.contentType "application/octet-stream")
+                      .build)
+                  (RequestBody/fromBytes ciphertext)))
+    (let [member (d/context! tx request)]
+      (owner! tx member (:owner-type row) (:owner-id row) true)
+      (let [ready (db/execute-one! tx
+                    ["UPDATE files SET status='ready',updated_at=now(),upload_attempt=NULL
+                      WHERE id=? RETURNING *" (:id row)])]
+        (d/audit-event! tx member (:district-id row) "file" (:id row) "uploaded"
+                        {:owner_type (:owner-type row) :owner_id (str (:owner-id row))
+                         :size_bytes (:size-bytes row)})
+        ready))))
 
 (defn upload!
   [ds cfg request]
@@ -231,7 +259,7 @@
                "ready" existing
                "pending" (d/fail! 409 :upload-pending "Загрузка ещё выполняется")
                (do
-                 (check-upload-quota! tx organization-id size)
+                 (check-upload-quota! tx organization-id size (nil? existing))
                  (if existing
                    (db/execute-one! tx ["UPDATE files SET status='pending',updated_at=now(),object_cleaned_at=NULL,upload_attempt=?
                                          WHERE id=? RETURNING *" attempt id])
@@ -246,35 +274,8 @@
         (if (= "ready" (:status row))
           {:status 200 :body (metadata row)}
           (try
-            (with-client [s3 cfg]
-              (.putObject s3
-                          (-> (PutObjectRequest/builder)
-                              (.bucket bucket)
-                              (.key key)
-                              (.contentType "application/octet-stream")
-                              .build)
-                          (RequestBody/fromBytes (encrypt! (attachment-key cfg)
-                                                           (Files/readAllBytes path)))))
-            (let [ready
-                  (db/with-transaction [tx ds]
-                    (let [current-member (d/context! tx request)]
-                      (owner! tx current-member owner-type owner-id true)
-                      (let
-                        [ready
-                         (db/execute-one!
-                          tx
-                          ["UPDATE files SET status='ready',updated_at=now(),upload_attempt=NULL
-                            WHERE id=? AND status='pending' AND upload_attempt=? RETURNING *" id attempt])]
-                        (when-not ready
-                          (d/fail! 409 :upload-conflict "Резервирование загрузки истекло"))
-                        (d/audit-event! tx
-                                        current-member
-                                        (:district-id entity)
-                                        "file" id
-                                        "uploaded" {:owner_type owner-type
-                                                    :owner_id (str owner-id)
-                                                    :size_bytes size})
-                        ready)))]
+            (let [ciphertext (encrypt! (attachment-key cfg) (Files/readAllBytes path))
+                  ready (commit-upload! ds cfg request row attempt ciphertext)]
               {:status 201 :body (metadata ready)})
             (catch Exception e
               ;; The collector deletes the object under a row lock. A retry can reuse the

@@ -5,6 +5,7 @@ DECLARE
     did uuid=nullif(q->>'district_id','')::uuid;
     wid uuid=nullif(q->>'warehouse_id','')::uuid;
     mid uuid=nullif(q->>'material_id','')::uuid;
+    below_only boolean=q->>'below_minimum'='true';
 
 BEGIN
     IF did IS NOT NULL THEN
@@ -32,7 +33,8 @@ BEGIN
         WHERE w.organization_id=(m->>'organization_id')::uuid AND visible(m,w.district_id)
           AND (did IS NULL OR w.district_id=did) AND (wid IS NULL OR w.id=wid) AND (mid IS NULL OR n.id=mid)
           AND w.active AND n.active
-        ORDER BY w.name,n.name,n.id LIMIT 1000
+          AND (below_only IS NOT TRUE OR coalesce(s.on_hand-s.reserved,0)<n.minimum_stock)
+        ORDER BY w.name,n.name,w.id,n.id LIMIT 1000
     ) r;
 
     RETURN jsonb_build_object('items',rows,'limit',1000);

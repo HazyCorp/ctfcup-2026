@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { organizationId } from '../../api';
+import { useApi } from '../../api';
 import { date, ErrorMessage } from '../../ui';
 import { type Row } from '../shared/types';
 import { Status, QueryState } from '../shared/presentation';
@@ -8,16 +8,14 @@ import { units } from '../shared/labels';
 import { quantity, money, download } from '../shared/format';
 
 export function PlanReport({ planId }: { planId: string }) {
+  const { request } = useApi();
   const query = useData('/plans/' + planId + '/report');
 
   const [error, setError] = useState<unknown>();
 
   async function exportFile() {
     try {
-      const response = await fetch(root + '/plans/' + planId + '/export', {
-        credentials: 'same-origin',
-        headers: { 'X-Organization-Id': organizationId },
-      });
+      const response = await request(root + '/plans/' + planId + '/export');
 
       if (!response.ok) throw new Error('Не удалось выгрузить отчёт');
 
@@ -124,11 +122,15 @@ export function PlanReport({ planId }: { planId: string }) {
 
                 <tbody>
                   {report.crews.map((c: Row) => (
-                    <tr key={c.id}>
+                    <tr key={c.task_ids[0]}>
                       <td>
-                        {c.name}
+                        {c.name || 'Бригада ' + c.id}
                         <small className="restore-cell-note">
-                          {c.leader_name} · {c.headcount} чел.
+                          {c.roster_source === 'unrecorded'
+                            ? 'Состав на начало работы неизвестен'
+                            : c.roster_source === 'cancelled'
+                              ? 'Работа отменена до начала'
+                              : `${c.roster_source === 'planned' ? 'По плану' : 'На начало работы'} · ${c.leader_name} · ${c.headcount} чел.`}
                         </small>
                       </td>
                       <td>
@@ -152,7 +154,7 @@ export function PlanReport({ planId }: { planId: string }) {
                 <tr>
                   <th>Работа</th>
                   <th>Состояние</th>
-                  <th>Завершена</th>
+                    <th>Отчёт передал</th>
                   <th>Принята</th>
                   <th>Опоздание, мин</th>
                 </tr>
@@ -167,7 +169,10 @@ export function PlanReport({ planId }: { planId: string }) {
                     <td>
                       <Status value={t.status} />
                     </td>
-                    <td>{date(t.finished_at)}</td>
+                    <td>
+                      {t.reported_by_name || '—'}
+                      <small className="restore-cell-note">{date(t.finished_at)}</small>
+                    </td>
                     <td>
                       {t.accepted_by_name || '—'}
                       <small className="restore-cell-note">{date(t.accepted_at)}</small>

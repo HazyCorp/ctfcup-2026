@@ -19,6 +19,7 @@ DECLARE
     rid uuid;
     checks text[];
     is_leader boolean;
+    leader_name text;
 
 BEGIN
     p=restoration_entity(m,'plans',plan_id,true);
@@ -39,7 +40,7 @@ BEGIN
     IF action IN ('accept','reject_report') THEN
         PERFORM require_role(m,'dispatcher','senior_dispatcher');
 
-        IF uid::text=c->>'leader_id' OR uid::text=t->>'reported_by' THEN
+        IF uid::text=c->>'leader_id' OR t->'previous_leader_ids' ? uid::text OR uid::text=t->>'reported_by' THEN
             PERFORM fail(403,'independent_acceptance','Отчёт принимает другой диспетчер');
         END IF;
 
@@ -68,6 +69,12 @@ BEGIN
             PERFORM fail(409,'crew_unavailable');
         END IF;
 
+        leader_name=restoration_locked_leader_name((c->>'organization_id')::uuid,
+            (c->>'district_id')::uuid,(c->>'leader_id')::uuid);
+        IF leader_name IS NULL THEN
+            PERFORM fail(409,'crew_leader_inactive','Назначьте действующего руководителя бригады в этом районе');
+        END IF;
+
         -- Running work keeps its resource even after the nominal end of a slot.
         IF EXISTS(SELECT 1 FROM restoration_tasks other JOIN restoration_plans op ON op.id=other.plan_id
             WHERE other.id<>task_id AND op.organization_id=(m->>'organization_id')::uuid
@@ -88,6 +95,8 @@ BEGIN
         END IF;
 
         UPDATE restoration_tasks SET version=version+1,status='running',started_at=now(),
+            crew_at_start=jsonb_build_object('name',c->'name','leader_id',c->'leader_id',
+                'leader_name',leader_name,'headcount',c->'headcount'),
             safety_confirmed=to_jsonb(checks) WHERE id=task_id;
         message='Работа начата, допуск подтверждён';
 

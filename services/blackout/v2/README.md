@@ -44,7 +44,7 @@ PORTAL_BIND=0.0.0.0 PORTAL_PORT=8080 PUBLIC_BASE_URL=http://HOST:8080 make up
 
 Резервная копия включает том `postgres-data` и директорию `.secrets/`.
 Документы по таймеру не удаляются. Вложения до 20 МиБ зашифрованы в БД;
-квота организации — 500 МиБ. Для ротации OIDC-ключа:
+квота организации — 500 МиБ и 10 000 вложений. Для ротации OIDC-ключа:
 
 ```sh
 python3 scripts/generate-secrets.py --rotate-oidc

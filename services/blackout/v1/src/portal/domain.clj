@@ -106,7 +106,10 @@
    ["/api/workorders/:id/actions" {:post (update-handler ds workorders/action! 202)}]
 
    ["/api/topology"
-    {:get (list-handler ds topology/list!) :post (create-handler ds topology/create!)}]
+    {:get (fn [r]
+            (response 200 {:items (topology/list! ds (d/context! ds r)
+                                                 (= "published" (get-in r [:query-params "status"])))}))
+     :post (create-handler ds topology/create!)}]
    ["/api/topology/:id" {:put (update-handler ds topology/update! 200)}]
    ["/api/topology/:id/publish" {:post (update-handler ds topology/publish! 200)}]
    ["/api/topology/:id/impact" {:post (update-handler ds topology/impact! 200)}]

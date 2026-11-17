@@ -18,7 +18,7 @@ BEGIN
     PERFORM version(r,b);
     did=(r->>'district_id')::uuid;
 
-    CALL validate_document(m,kind,did,b);
+    b=validated_document(m,kind,did,b);
 
     IF b->>'district_id' IS NOT NULL AND b->>'district_id'<>did::text THEN
         PERFORM fail(400,'district_fixed');

@@ -1,10 +1,10 @@
+import { notifySessionChange } from '../session';
 import { useState, type FormEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { post } from '../api';
+import { useApi } from '../api';
 import { ErrorMessage } from '../ui';
 
 export function Profile({ user }: { user: any }) {
-  const query = useQueryClient();
+  const { post, refreshIdentity } = useApi();
 
   const [error, setError] = useState<unknown>();
   const [done, setDone] = useState('');
@@ -23,7 +23,8 @@ export function Profile({ user }: { user: any }) {
       await post('/api/auth/password', Object.fromEntries(new FormData(form)));
       form.reset();
       setDone('Пароль изменён.');
-      await query.invalidateQueries({ queryKey: ['me'] });
+      notifySessionChange();
+      await refreshIdentity();
     } catch (err) {
       setError(err);
     } finally {

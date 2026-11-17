@@ -1,29 +1,48 @@
 (ns portal.topology.service
   (:require [portal.ids :as ids]
-            [next.jdbc :as jdbc]
             [portal.db :as db]
             [portal.domain-support :as d]
-            [portal.organizations.service :as org])
-  (:import (java.util UUID)))
+            [portal.organizations.service :as org]))
 
-(defn list! [ds member] (d/list-entities ds member "topology_versions"))
+(defn- canonical-id [value] (str (d/uuid value)))
+
+(defn- canonical-graph [row]
+  (let [nodes (mapv #(update % :id canonical-id) (:nodes row))]
+    (when-not (= (count nodes) (count (set (map :id nodes))))
+      (d/fail! 400 :duplicate-node "Идентификаторы узлов должны быть уникальны"))
+    (assoc row :nodes nodes
+               :edges (mapv #(-> % (update :source canonical-id) (update :target canonical-id))
+                            (:edges row)))))
+
+(defn- display-graph [row]
+  ;; Preserve the original node spellings when an old graph needs manual repair.
+  (try (canonical-graph row)
+       (catch clojure.lang.ExceptionInfo e
+         (if (#{:duplicate-node :invalid-id} (:code (ex-data e)))
+           (assoc row :invalid-graph true)
+           (throw e)))))
+
+(defn list! [ds member & [published-only?]]
+  (mapv display-graph
+        (d/list-entities ds member "topology_versions" (when published-only? " AND status='published'"))))
 
 (defn validate-graph!
-  [tx member district {:keys [nodes edges]}]
+  [tx member district row]
   (d/validate! [:map [:nodes [:vector {:max 1000} [:map [:id :string] [:x number?] [:y number?]]]]
                 [:edges
                  [:vector {:max 5000} [:map [:id :string] [:source :string] [:target :string]]]]]
-               {:nodes nodes :edges edges})
-  (let [ids (set (map :id nodes))
-        edge-ids (map :id edges)]
-    (when-not (and (= (count ids) (count nodes)) (= (count edge-ids) (count (set edge-ids))))
-      (d/fail! 400 :duplicate-node "Идентификаторы узлов и связей должны быть уникальны"))
+               row)
+  (let [{:keys [nodes edges] :as graph} (canonical-graph row)
+        ids (set (map :id nodes))]
+    (when-not (= (count edges) (count (set (map :id edges))))
+      (d/fail! 400 :duplicate-edge "Идентификаторы связей должны быть уникальны"))
     (doseq [asset (d/entities! tx member "assets" ids)]
       (when-not (= district (:district-id asset))
         (d/fail! 400 :district-mismatch "Узел относится к другому району")))
     (doseq [{:keys [source target]} edges]
       (when-not (and (contains? ids source) (contains? ids target) (not= source target))
-        (d/fail! 400 :invalid-edge "Связь должна соединять два узла схемы")))))
+        (d/fail! 400 :invalid-edge "Связь должна соединять два узла схемы")))
+    graph))
 
 (defn create!
   [ds member body]
@@ -31,13 +50,13 @@
   (db/with-transaction [tx ds]
     (let
       [district (org/require-district! tx member (:district-id body))
-       _ (validate-graph! tx member district body)
+       graph (validate-graph! tx member district body)
        row
        (db/execute-one!
         tx
         ["INSERT INTO topology_versions(id,organization_id,district_id,author_id,nodes,edges) VALUES (?,?,?,?,?,?) RETURNING *"
          (ids/uuid7) (:organization-id member) district (:user-id member)
-         (db/jsonb (:nodes body)) (db/jsonb (:edges body))])]
+         (db/jsonb (:nodes graph)) (db/jsonb (:edges graph))])]
       (d/audit-event! tx member district "topology" (:id row) "created" {:version 1})
       row)))
 
@@ -49,13 +68,13 @@
       (d/require-version! row (:version body))
       (when-not (= "draft" (:status row))
         (d/fail! 409 :immutable-topology "Создайте новый черновик опубликованной схемы"))
-      (validate-graph! tx member (:district-id row) body)
       (let
-        [updated
+        [graph (validate-graph! tx member (:district-id row) body)
+         updated
          (db/execute-one!
           tx
           ["UPDATE topology_versions SET nodes=?,edges=?,version=version+1 WHERE id=? RETURNING *"
-           (db/jsonb (:nodes body)) (db/jsonb (:edges body)) (:id row)])]
+           (db/jsonb (:nodes graph)) (db/jsonb (:edges graph)) (:id row)])]
         (d/audit-event! tx
                         member
                         (:district-id row)
@@ -72,28 +91,26 @@
       (d/require-version! row (:version body))
       (when-not (= "draft" (:status row))
         (d/fail! 409 :invalid-state "Публикация доступна только для черновика"))
-      (validate-graph! tx member (:district-id row) row)
-      (db/write!
-       tx
-       ["UPDATE topology_versions SET status='superseded' WHERE organization_id=? AND district_id=? AND status='published'"
-        (:organization-id member) (:district-id row)])
-      (let
-        [updated
-         (db/execute-one!
-          tx
-          ["UPDATE topology_versions SET status='published',published_at=now(),version=version+1 WHERE id=? RETURNING *"
-           (:id row)])]
-        (d/audit-event! tx
-                        member
-                        (:district-id row)
-                        "topology" (:id row)
-                        "published" {:version (:version updated)})
-        updated))))
+      (let [graph (validate-graph! tx member (:district-id row) row)]
+        (db/write!
+         tx
+         ["UPDATE topology_versions SET status='superseded' WHERE organization_id=? AND district_id=? AND status='published'"
+          (:organization-id member) (:district-id row)])
+        (let [updated (db/execute-one!
+                       tx
+                       ["UPDATE topology_versions SET status='published',published_at=now(),version=version+1,
+                                nodes=?,edges=? WHERE id=? RETURNING *"
+                        (db/jsonb (:nodes graph)) (db/jsonb (:edges graph)) (:id row)])]
+          (d/audit-event! tx member (:district-id row) "topology" (:id row)
+                          "published" {:version (:version updated)})
+          updated)))))
 
 (defn impact!
   [ds member id body]
-  (let [row (d/entity! ds member "topology_versions" id)
-        disabled (set (:disabled-asset-ids body))
+  (let [row (canonical-graph (d/entity! ds member "topology_versions" id))
+        disabled-ids (get body :disabled-asset-ids [])
+        _ (d/validate! [:vector :string] disabled-ids)
+        disabled (set (map canonical-id disabled-ids))
         nodes (set (map :id (:nodes row)))
         _ (when-not (every? nodes disabled)
             (d/fail! 400 :invalid-node "Отключаемый узел отсутствует в схеме"))
