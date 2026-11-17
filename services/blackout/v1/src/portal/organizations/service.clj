@@ -56,12 +56,6 @@
    ["INSERT INTO membership_roles(user_id,organization_id,role) VALUES (?,?,'org_admin')" user-id
     organization-id]))
 
-(defn- mailbox-confirmed?
-  [email]
-  ;; Test identities on @example.test are auto-confirmed; every other address must be
-  ;; confirmed out of band, except owners created during first bootstrap.
-  (str/ends-with? email "@example.test"))
-
 (defn- registration-event!
   [tx user-id organization-id]
   (let [event-id (ids/uuid7)]
@@ -94,9 +88,9 @@
         (let [uid (ids/uuid7) oid (ids/uuid7) event-id (ids/uuid7)
               [users organizations]
               (db/execute-many! tx
-                [["INSERT INTO users(id,email,display_name,password_hash,email_verified) VALUES (?,?,?,?,?)
-                    RETURNING id,email,display_name,must_change_password"
-                  uid email name password-hash (mailbox-confirmed? email)]
+                [["INSERT INTO users(id,email,display_name,password_hash) VALUES (?,?,?,?)
+                    RETURNING id,email,display_name,must_change_password,credential_version"
+                  uid email name password-hash]
                  ["INSERT INTO organizations(id,name) VALUES (?,?) RETURNING *" oid organization-name]
                  ["INSERT INTO memberships(user_id,organization_id,all_districts) VALUES (?,?,true)" uid oid]
                  ["INSERT INTO membership_roles(user_id,organization_id,role) VALUES (?,?,'org_admin')" uid oid]

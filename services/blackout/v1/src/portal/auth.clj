@@ -4,6 +4,7 @@
             [portal.db :as db]
             [portal.organizations.service :as organizations]
             [portal.auth.security :as security]
+            [portal.auth.sessions :as sessions]
             [portal.auth.passwords :as passwords])
   (:import [java.util UUID]
            [org.springframework.security.core.context SecurityContextHolder]
@@ -62,6 +63,8 @@
         authentication
         (UsernamePasswordAuthenticationToken. principal nil (.getAuthorities principal))
         context (SecurityContextHolder/createEmptyContext)]
+    (.setAttribute (.getSession servlet-request true)
+                   sessions/credential-version-attribute (:credential-version user))
     (.setAuthentication context authentication)
     (SecurityContextHolder/setContext context)
     (.saveContext (HttpSessionSecurityContextRepository.)
@@ -171,23 +174,25 @@
     (when-not (and (string? current_password)
                    (.matches encoder current_password (:password-hash row)))
       (failure 403 :invalid_password "Текущий пароль неверен."))
-    (let [new-hash (hash-password new_password)]
-      (jdbc/with-transaction [tx ds]
-        (let [locked (db/execute-one! tx
-                                      ["SELECT password_hash FROM users WHERE id=? FOR UPDATE"
-                                       (:id user)])]
-          (when-not (= (:password-hash row) (:password-hash locked))
-            (failure 409 :password_changed "Пароль уже изменён. Повторите вход."))
-          (db/execute!
-           tx
-           ["UPDATE users SET password_hash = ?, must_change_password = false, updated_at = now() WHERE id = ?"
-            new-hash (:id user)])
-          (db/execute! tx ["DELETE FROM spring_session WHERE principal_name = ?" (str (:id user))])
-          (db/execute! tx
-                       ["DELETE FROM oauth2_authorization WHERE principal_name = ?"
-                        (str (:id user))])
-          (audit-user! tx (:id user) (:id user) "password_changed"))))
-    (establish-session! request user)
+    (let [new-hash (hash-password new_password)
+          current-user
+          (jdbc/with-transaction [tx ds]
+            (let [locked (db/execute-one! tx
+                                          ["SELECT password_hash FROM users WHERE id=? FOR UPDATE"
+                                           (:id user)])]
+              (when-not (= (:password-hash row) (:password-hash locked))
+                (failure 409 :password_changed "Пароль уже изменён. Повторите вход."))
+              (let [updated (db/execute-one! tx
+                              ["UPDATE users SET password_hash=?, must_change_password=false, updated_at=now(),
+                                credential_version=credential_version+1 WHERE id=? RETURNING id,credential_version"
+                               new-hash (:id user)])]
+                (db/execute! tx ["UPDATE password_reset_codes SET used_at=now() WHERE user_id=? AND used_at IS NULL"
+                                 (:id user)])
+                (db/execute! tx ["DELETE FROM spring_session WHERE principal_name = ?" (str (:id user))])
+                (db/execute! tx ["DELETE FROM oauth2_authorization WHERE principal_name = ?" (str (:id user))])
+                (audit-user! tx (:id user) (:id user) "password_changed")
+                updated)))]
+      (establish-session! request current-user))
     {:ok true}))
 
 (defn sessions

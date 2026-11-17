@@ -11,6 +11,7 @@
 ;; flush). Reuse it only within one servlet dispatch; the next request always
 ;; reads the database again, so revocation has no cross-request cache delay.
 (def ^:dynamic *request-sessions* nil)
+(def credential-version-attribute "portal.credential-version")
 
 (defn with-request-sessions [f]
   (binding [*request-sessions* (atom {})] (f)))
@@ -65,9 +66,19 @@
             (do (.execute transaction
                   (reify TransactionCallback
                     (doInTransaction [_ _]
-                      (.save ^SessionRepository repository delegate)
-                      (fast-session/project! jdbc delegate)
-                      nil)))
+                      (let [uid (fast-session/session-user-id delegate)]
+                        ;; Password rotation locks the same user before deleting sessions.
+                        ;; Pre-migration credentials and sessions both start at version zero.
+                        (when (and uid
+                                   (empty? (.queryForList jdbc
+                                             "SELECT 1 FROM users WHERE id=? AND enabled
+                                                AND credential_version=? FOR SHARE"
+                                             (object-array [uid (or (.getAttribute delegate credential-version-attribute) 0)]))))
+                          (throw (ex-info "Учётные данные изменились. Повторите вход."
+                                          {:status 401 :code :credentials_changed})))
+                        (.save ^SessionRepository repository delegate)
+                        (fast-session/project! jdbc delegate uid)
+                        nil))))
                 (reset! dirty false))
             ;; An unchanged canonical session needs no projection transaction.
             ;; The delegate still persists activity/timeout changes when needed.
