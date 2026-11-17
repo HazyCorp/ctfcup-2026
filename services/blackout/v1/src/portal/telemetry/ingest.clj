@@ -9,13 +9,14 @@
             [portal.domain-support :as domain]
             [portal.files.service :as files]
             [portal.messaging.nats :as nats]
-            [portal.telemetry.store :as store])
+            [portal.telemetry.store :as store]
+            [portal.telemetry.packet :as packet])
   (:import (java.util UUID Base64)
            (java.time Instant Duration LocalDate ZoneOffset)
            (java.sql Timestamp)))
 
 (defn- parse-event
-  [subject payload]
+  [ds subject payload]
   (let [event (json/parse-string (String. ^bytes payload "UTF-8") true)
         {:keys [event_id organization_id district_id source_id asset_id epoch sequence measured_at
                 value unit quality]}
@@ -44,20 +45,24 @@
         (throw (ex-info "Invalid simulator incident" {:code :invalid-simulator-incident}))))
     (let [measured (Instant/parse measured_at)
           now (Instant/now)]
-      {:event-id (UUID/fromString event_id)
-       :organization-id (UUID/fromString organization_id)
-       :district-id (UUID/fromString district_id)
-       :source-id source_id
-       :asset-id (UUID/fromString asset_id)
-       :epoch epoch
-       :sequence sequence
-       :measured-at (Timestamp/from measured)
-       :received-at (Timestamp/from now)
-       :value (double value)
-       :unit unit
-       :source-quality quality
-       :quality (if (.isAfter measured (.plusSeconds now 300)) "invalid" quality)
-       :incident (:incident event)})))
+      (with-meta
+       {:event-id (UUID/fromString event_id)
+        :organization-id (UUID/fromString organization_id)
+        :district-id (UUID/fromString district_id)
+        :source-id source_id
+        :asset-id (UUID/fromString asset_id)
+        :epoch epoch
+        :sequence sequence
+        :measured-at (Timestamp/from measured)
+        :received-at (Timestamp/from now)
+        :value (double value)
+        :unit unit
+        :source-quality quality
+        :quality (if (.isAfter measured (.plusSeconds now 300)) "invalid" quality)
+        :incident (:incident event)}
+       ;; The history fingerprint keeps its original format across upgrades. Only
+       ;; the current delivery's provenance can authorize creating a system incident.
+       {:simulator-incident? (boolean (packet/simulator-incident? ds event))}))))
 
 (defn- incident!
   [tx event]
@@ -94,7 +99,7 @@
   event)
 
 (defn save-event!
-  [tx event]
+  [tx event simulator-incident?]
   (validate-source! tx event)
   (let [{:keys [event-id organization-id district-id source-id asset-id epoch sequence measured-at
                 received-at value unit quality]}
@@ -113,7 +118,7 @@
                        WHERE (excluded.epoch,excluded.sequence)>(telemetry_current.epoch,telemetry_current.sequence)"
         event-id organization-id district-id source-id asset-id epoch sequence measured-at
         received-at value unit quality])
-      (when (= "good" quality) (incident! tx event))
+      (when (and simulator-incident? (= "good" quality)) (incident! tx event))
       true)))
 
 (defn- transient-failure?
@@ -128,9 +133,9 @@
 (defn ingest-message!
   [ds history-ds connection message]
   (try
-    (let [parsed (validate-source! ds (parse-event (.getSubject message) (.getData message)))
+    (let [parsed (validate-source! ds (parse-event ds (.getSubject message) (.getData message)))
           event (first (store/persist-history-batch! history-ds [parsed]))]
-      (jdbc/with-transaction [tx ds] (save-event! tx event))
+      (jdbc/with-transaction [tx ds] (save-event! tx event (:simulator-incident? (meta parsed))))
       (.ack message))
     (catch Exception error
       (if (and (not (transient-failure? error)) (>= (.deliveredCount (.metaData message)) 5))
@@ -169,10 +174,12 @@
 (defn ingest-batch!
   [ds history-ds connection messages]
   (when (seq messages)
-    (try (let [parsed (mapv #(validate-source! ds (parse-event (.getSubject %) (.getData %)))
+    (try (let [parsed (mapv #(validate-source! ds (parse-event ds (.getSubject %) (.getData %)))
                             messages)
                events (store/persist-history-batch! history-ds parsed)]
-           (jdbc/with-transaction [tx ds] (doseq [event events] (save-event! tx event)))
+           (jdbc/with-transaction [tx ds]
+             (doseq [[event input] (map vector events parsed)]
+               (save-event! tx event (:simulator-incident? (meta input)))))
            ;; A lost ACK redelivers the batch; committed event IDs are checked against a cache
            ;; before re-inserting.
            (doseq [message messages] (.ack message)))
@@ -220,6 +227,8 @@
    ds
    ["DELETE FROM spring_session WHERE expiry_time < (extract(epoch FROM now())*1000)::bigint"])
   (db/execute! ds ["DELETE FROM failed_messages WHERE created_at<now()-interval '30 days'"])
+  ;; JetStream keeps measurements for seven days and the DLQ for another thirty.
+  (db/execute! ds ["DELETE FROM simulator_incident_packets WHERE created_at<now()-interval '38 days'"])
   (try (files/cleanup! ds cfg)
        (catch Exception _
          (log/log!

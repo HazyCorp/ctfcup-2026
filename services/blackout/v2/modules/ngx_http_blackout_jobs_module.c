@@ -65,7 +65,7 @@ static void jobs_work(void *data, ngx_log_t *log)
     jobs_task *t = data;
     static const char *queries[] = {"CALL portal.tick()", "CALL portal.wal_probe()",
                                     "CALL portal.maintain()"};
-    PGresult *result = blackout_query(t->dsn, queries[t->kind], NULL);
+    PGresult *result = blackout_query(t->dsn, queries[t->kind], 0, NULL);
     (void)log;
     t->ok = result && PQresultStatus(result) == PGRES_COMMAND_OK;
     if (t->kind == WAL) {

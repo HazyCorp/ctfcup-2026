@@ -162,7 +162,7 @@ static void blackout_work(void *data, ngx_log_t *log)
     ngx_str_t src, encoded;
     cJSON *input = t->request_json, *parsed = NULL, *headers, *type, *path;
     PGresult *result = NULL;
-    const char *state;
+    const char *state, *params[2] = {NULL, NULL};
     (void)log;
     t->request_json = NULL;
     if (!input)
@@ -225,11 +225,16 @@ static void blackout_work(void *data, ngx_log_t *log)
             goto done;
         }
 
-        parsed = cJSON_ParseWithLengthOpts((char *)raw, size + 1, &end, 1);
-        if (!cJSON_IsObject(parsed))
+        if (memchr(raw, '\0', size))
             goto bad_json;
 
-        cJSON_AddItemToObject(input, "body", parsed);
+        parsed = cJSON_ParseWithLengthOpts((char *)raw, size + 1, &end, 1);
+        if (!cJSON_IsObject(parsed) || end != (char *)raw + size)
+            goto bad_json;
+
+        /* PostgreSQL parses the original number tokens without a double round trip. */
+        params[1] = (char *)raw;
+        cJSON_Delete(parsed);
         parsed = NULL;
     }
 
@@ -237,7 +242,11 @@ static void blackout_work(void *data, ngx_log_t *log)
     if (!t->input)
         goto fail;
 
-    result = blackout_query(t->dsn, "CALL portal.http($1::jsonb, NULL, NULL)", t->input);
+    params[0] = t->input;
+    result = blackout_query(t->dsn,
+                            "CALL portal.http(CASE WHEN $2::jsonb IS NULL THEN $1::jsonb "
+                            "ELSE jsonb_set($1::jsonb, '{body}', $2::jsonb) END, NULL, NULL)",
+                            2, params);
     if (!result || PQresultStatus(result) != PGRES_TUPLES_OK || PQntuples(result) != 1) {
         t->output = blackout_error_response(result);
         if (t->output)

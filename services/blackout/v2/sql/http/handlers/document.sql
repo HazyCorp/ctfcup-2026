@@ -33,6 +33,8 @@ BEGIN
                     '[]') FROM workorder_assets WHERE workorder_id=eid),
             'history',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY created_at,id),'[]') FROM
                 workflow_history t WHERE organization_id=oid AND entity_type=kind AND entity_id=eid));
+            ELSIF kind='shift' THEN
+                r=visible_shift(m,r);
             END IF;
 
         ELSIF method='PUT' THEN

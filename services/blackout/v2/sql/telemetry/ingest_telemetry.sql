@@ -1,4 +1,4 @@
-CREATE OR REPLACE PROCEDURE ingest_telemetry(b jsonb) LANGUAGE plpgsql AS $$
+CREATE OR REPLACE PROCEDURE ingest_telemetry(b jsonb, from_simulator boolean) LANGUAGE plpgsql AS $$
 DECLARE
     eid uuid=(b->>'event_id')::uuid;
     oid uuid=(b->>'organization_id')::uuid;
@@ -17,17 +17,27 @@ DECLARE
     incident_id uuid;
 
 BEGIN
+    IF (oid='00000000-0000-4000-8000-000000000002' AND source='simulator')
+        IS DISTINCT FROM from_simulator THEN
+        PERFORM fail(403,'forbidden');
+    END IF;
+
     IF NOT EXISTS(SELECT 1 FROM assets a JOIN telemetry_sources s USING(organization_id,district_id) WHERE
         a.id=aid AND a.organization_id=oid AND a.district_id=did AND s.source_id=source AND s.enabled) THEN
         PERFORM fail(404,'invalid_telemetry_source');
     END IF;
 
-    INSERT INTO telemetry_receipts(event_id,payload) VALUES(eid,b) ON CONFLICT DO NOTHING;
+    INSERT INTO telemetry_receipts(event_id,payload,measured_hour)
+    VALUES(eid,b,date_trunc('hour',measured)) ON CONFLICT DO NOTHING;
 
     IF NOT FOUND THEN
         SELECT payload INTO old FROM telemetry_receipts WHERE event_id=eid;
 
-        IF old<>b THEN
+        IF old ? '_projection_only' THEN
+            IF NOT b @> (old-'_projection_only') THEN
+                PERFORM fail(409,'event_conflict');
+            END IF;
+        ELSIF old<>b THEN
             PERFORM fail(409,'event_conflict');
         END IF;
 
@@ -58,7 +68,7 @@ BEGIN
         value=excluded.value,unit=excluded.unit,quality=excluded.quality
     WHERE (excluded.epoch,excluded.sequence)>(telemetry_current.epoch,telemetry_current.sequence);
 
-    IF source='simulator' AND quality='good' AND b ? 'incident' THEN
+    IF from_simulator AND quality='good' AND b ? 'incident' THEN
         INSERT INTO incidents(id,organization_id,district_id,asset_id,title,description,priority,author_id,
             source_event_id)
         VALUES(portal.uuid7(),oid,did,aid,b#>>'{incident,title}',b#>>'{incident,description}',
@@ -70,4 +80,9 @@ BEGIN
                 '00000000-0000-4000-8000-000000000900'),did,'incident',incident_id,'detected');
         END IF;
     END IF;
+END $$;
+
+CREATE OR REPLACE PROCEDURE ingest_telemetry(b jsonb) LANGUAGE plpgsql AS $$
+BEGIN
+    CALL ingest_telemetry(b,false);
 END $$;

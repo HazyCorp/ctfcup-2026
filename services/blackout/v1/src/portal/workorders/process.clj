@@ -59,7 +59,7 @@
             updated))))))
 
 (defn project!
-  [ds payload {:keys [table entity-type initial-status transition switching?]}]
+  [ds payload {:keys [table entity-type initial-status transition switching? rejection-reason]}]
   (let [oid (d/uuid (:organization_id payload))
         id (d/uuid (:entity_id payload))
         aid (str (:activity_id payload))]
@@ -88,8 +88,9 @@
                                     (= "pending" (:status command))
                                     (= cid (:pending-command row)))))
                  (throw (ex-info "Invalid process command" {})))
+             reason (when (and command rejection-reason) (rejection-reason tx row command))
              result (if cid
-                      (transition row (:action command))
+                      (if reason {:status (:status row)} (transition row (:action command)))
                       (if (= "pending" (:status row))
                         {:status initial-status}
                         (throw (ex-info "Invalid initial process state" {}))))
@@ -112,7 +113,8 @@
             (when cid
               (db/write!
                tx
-               ["UPDATE workflow_commands SET status='applied',applied_at=now() WHERE id=?" cid]))
+               ["UPDATE workflow_commands SET status=?,applied_at=now() WHERE id=?"
+                (if reason "rejected" "applied") cid]))
             (db/write!
              tx
              ["INSERT INTO workflow_history(id,organization_id,entity_type,entity_id,activity_id,from_status,to_status,command_id) VALUES (?,?,?,?,?,?,?,?)"
@@ -124,11 +126,11 @@
                             (:district-id row)
                             entity-type
                             id
-                            target
-                            {:version (:version updated)
-                             :command_id (some-> cid
-                                                 str)
-                             :current_step (:current-step updated)})
+                            (if reason "command_rejected" target)
+                            (cond-> {:version (:version updated)
+                                     :command_id (some-> cid str)
+                                     :current_step (:current-step updated)}
+                              reason (assoc :reason reason)))
             updated))))))
 
 (defn remind!

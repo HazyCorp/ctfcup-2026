@@ -9,6 +9,7 @@ DECLARE
     target text;
     m jsonb;
     step integer;
+    rejected boolean=false;
 
 BEGIN
     IF kind NOT IN ('workorder','switching','planned_outage') THEN
@@ -67,6 +68,14 @@ BEGIN
         PERFORM fail(409,'invalid_transition');
     END IF;
 
+    -- Older queues may already contain competing activations. The first
+    -- projection claims the equipment. Leave a conflicting outage scheduled
+    -- so dispatch can cancel it or submit a new activation after release.
+    IF kind='planned_outage' AND target='active' AND outage_equipment_occupied(event.organization_id,eid,false) THEN
+        target='scheduled';
+        rejected=true;
+    END IF;
+
     PERFORM workflow_state(kind,eid,target);
 
     IF kind='switching' AND cmd.action='confirm_step' THEN
@@ -97,9 +106,15 @@ BEGIN
             jsonb_build_object('workorder_id',eid));
     END IF;
 
-    UPDATE workflow_commands SET status='applied',applied_at=now() WHERE id=cid;
+    UPDATE workflow_commands SET status=CASE WHEN rejected THEN 'rejected' ELSE 'applied' END,applied_at=now()
+        WHERE id=cid;
     INSERT INTO workflow_history VALUES(portal.uuid7(),event.organization_id,kind,eid,event.id::text,
         r->>'status',target,cid,now());
 
-    CALL audit_event(m,event.district_id,kind,eid,target,jsonb_build_object('command_id',cid));
+    IF rejected THEN
+        CALL audit_event(m,event.district_id,kind,eid,'command_rejected',
+            jsonb_build_object('command_id',cid,'reason','equipment_conflict'));
+    ELSE
+        CALL audit_event(m,event.district_id,kind,eid,target,jsonb_build_object('command_id',cid));
+    END IF;
 END $$;

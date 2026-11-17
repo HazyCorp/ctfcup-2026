@@ -23,7 +23,7 @@ BEGIN
                     'description','Автоматическое наблюдение симулятора','priority','normal'));
             END IF;
 
-            CALL ingest_telemetry(p);
+            CALL ingest_telemetry(p,true);
         END LOOP;
     END LOOP;
 END $$;

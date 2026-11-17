@@ -6,7 +6,7 @@
 #include "blackout_durability.h"
 
 /* Each pool thread owns its libpq connection. Never share one between tasks. */
-PGresult *blackout_query(const char *dsn, const char *sql, const char *param);
+PGresult *blackout_query(const char *dsn, const char *sql, int count, const char *const *params);
 char *blackout_error_response(PGresult *result);
 int blackout_sign_response(char **response);
 int blackout_wal_read(blackout_wal *wal);

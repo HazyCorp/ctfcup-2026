@@ -71,8 +71,8 @@ BEGIN
         END IF;
 
         FOR x IN SELECT value FROM jsonb_array_elements(b->'nodes') LOOP
-            IF jsonb_typeof(x->'x') IS DISTINCT FROM 'number' OR jsonb_typeof(x->'y') IS DISTINCT FROM
-                'number' THEN
+            IF jsonb_typeof(x->'id') IS DISTINCT FROM 'string' OR jsonb_typeof(x->'x') IS DISTINCT FROM
+                'number' OR jsonb_typeof(x->'y') IS DISTINCT FROM 'number' THEN
                 PERFORM fail(400,'invalid_node');
             END IF;
 
@@ -84,7 +84,10 @@ BEGIN
         END LOOP;
 
         FOR x IN SELECT value FROM jsonb_array_elements(b->'edges') LOOP
-            IF NOT ids ? (x->>'source') OR NOT ids ? (x->>'target') OR x->>'source'=x->>'target' THEN
+            IF jsonb_typeof(x->'id') IS DISTINCT FROM 'string'
+                OR jsonb_typeof(x->'source') IS DISTINCT FROM 'string'
+                OR jsonb_typeof(x->'target') IS DISTINCT FROM 'string'
+                OR (ids ? (x->>'source') AND ids ? (x->>'target') AND x->>'source'<>x->>'target') IS NOT TRUE THEN
                 PERFORM fail(400,'invalid_edge');
             END IF;
         END LOOP;
