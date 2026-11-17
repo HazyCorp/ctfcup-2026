@@ -1,0 +1,2 @@
+gornilo @ git+https://github.com/HackerDom/Gornilo.git@33ad23985d70b775229f9ec1569e72483eed96b4
+requests==2.32.5

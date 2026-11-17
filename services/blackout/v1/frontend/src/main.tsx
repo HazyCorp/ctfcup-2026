@@ -1,46 +1,24 @@
-import React, { useEffect, useState, type FormEvent } from 'react';
+import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@fontsource/ibm-plex-sans/cyrillic-400.css';
 import '@fontsource/ibm-plex-sans/cyrillic-500.css';
 import '@fontsource/ibm-plex-sans/cyrillic-600.css';
 import '@fontsource/ibm-plex-sans/latin-400.css';
 import '@fontsource/ibm-plex-sans/latin-500.css';
 import '@fontsource/ibm-plex-sans/latin-600.css';
-import { api, post, setOrganization, ApiError } from './api';
 import './style.css';
-import { ErrorMessage, date } from './ui';
-import { pages, LiveUpdates, Overview, Topology, Assets, Incidents, Workorders, Switching, PlannedOutages, Shifts, Members, Clients, Sources, Diagnostics } from './portal';
-const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: true, staleTime: 5000 } } });
+import '@xyflow/react/dist/style.css';
+import { App } from './app';
 
-function Brand() { return <div className="brand"><span className="brand-mark" aria-hidden="true">ϟ</span><span>Контур<small>Диспетчерская электросети</small></span></div>; }
-function Login() {
-  const query = useQueryClient(); const [register, setRegister] = useState(false); const [resetting, setResetting] = useState(false); const [pending, setPending] = useState(false); const [error, setError] = useState<unknown>();
-  async function submit(e: FormEvent<HTMLFormElement>) { e.preventDefault(); setPending(true); setError(null); const values = Object.fromEntries(new FormData(e.currentTarget)); try { const result = await post(`/api/auth/${register ? 'register' : 'login'}`, values); if (result.redirect_url && new URL(result.redirect_url, location.origin).origin === location.origin) { location.assign(result.redirect_url); return; } await query.invalidateQueries({ queryKey: ['me'] }); } catch (err) { setError(err); } finally { setPending(false); } }
-  if (resetting) return <ResetPassword back={() => setResetting(false)}/>;
-  return <main className="auth-layout"><section className="auth-intro"><Brand/><div><h1>Вся сеть.<br/>Одна диспетчерская.</h1><p>Состояние оборудования, оперативные переключения и работа бригад в едином журнале.</p><div className="circuit" aria-hidden="true"><i/><b/><i/><b/><i/></div></div><p className="intro-foot">Оперативное управление распределительной сетью</p></section><section className="auth-form"><div className="auth-box"><h2>{register ? 'Новая организация' : 'Вход в диспетчерскую'}</h2><p className="muted">{register ? 'Создайте учётную запись владельца и рабочее пространство организации.' : 'Используйте учётную запись вашей организации.'}</p><form onSubmit={submit}>{register && <><label>Ваше имя<input name="name" autoComplete="name" required maxLength={120}/></label><label>Название организации<input name="organization_name" autoComplete="organization" required maxLength={160}/></label></>}<label>Электронная почта<input name="email" type="email" autoComplete="username" required/></label><label>Пароль<input name="password" type="password" minLength={register ? 12 : undefined} autoComplete={register ? 'new-password' : 'current-password'} required/></label>{register && <small className="muted">Не менее 12 символов. Подтверждение почты не требуется.</small>}<ErrorMessage error={error}/><button className="primary" disabled={pending}>{pending ? 'Подождите…' : register ? 'Создать организацию' : 'Войти'}</button></form><button className="text-button" onClick={() => { setRegister(!register); setError(null); }}>{register ? 'У меня уже есть учётная запись' : 'Зарегистрировать организацию'}</button><br/><button className="text-button" onClick={() => setResetting(true)}>Восстановить доступ по коду</button></div></section></main>;
-}
-function ResetPassword({back}: {back:()=>void}) {
-  const [error,setError] = useState<unknown>(), [pending,setPending] = useState(false), [done,setDone] = useState(false);
-  return <main className="startup"><Brand/><section className="panel"><h2>Восстановление доступа</h2>{done?<p role="status" className="success">Пароль установлен. Войдите с новым паролем.</p>:<form onSubmit={async e=>{e.preventDefault();const values=Object.fromEntries(new FormData(e.currentTarget));setPending(true);setError(null);try{await post('/api/auth/reset',values);setDone(true);}catch(e){setError(e);}finally{setPending(false);}}}><p className="muted">Получите одноразовый код у администратора вашей организации.</p><label>Одноразовый код<input name="code" required autoComplete="one-time-code"/></label><label>Новый пароль<input type="password" name="new_password" required minLength={12} autoComplete="new-password"/></label><ErrorMessage error={error}/><button className="primary" disabled={pending}>Установить пароль</button></form>}<button className="text-button" onClick={back}>Вернуться ко входу</button></section></main>;
-}
-export function Profile({ user }: { user: any }) {
-  const query = useQueryClient(); const [error, setError] = useState<unknown>(); const [done, setDone] = useState(''); const [pending, setPending] = useState(false);
-  async function change(e: FormEvent<HTMLFormElement>) { e.preventDefault(); const form = e.currentTarget; setError(null); setDone(''); setPending(true); try { await post('/api/auth/password', Object.fromEntries(new FormData(form))); form.reset(); setDone('Пароль изменён.'); await query.invalidateQueries({ queryKey: ['me'] }); } catch (err) { setError(err); } finally { setPending(false); } }
-  return <section className="panel narrow"><h2>{user.must_change_password ? 'Установите новый пароль' : 'Профиль'}</h2><p>{user.display_name || user.name} <span className="muted">{user.email}</span></p>{user.must_change_password && <p className="notice">Перед началом работы замените первоначальный пароль.</p>}<form onSubmit={change}><label>Текущий пароль<input name="current_password" type="password" autoComplete="current-password" required/></label><label>Новый пароль<input name="new_password" type="password" autoComplete="new-password" minLength={12} required/></label><ErrorMessage error={error}/>{done && <p role="status" className="success">{done}</p>}<button className="primary" disabled={pending}>{pending ? 'Сохранение…' : 'Изменить пароль'}</button></form></section>;
-}
-function Sessions() {
-  const query = useQueryClient(); const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => api('/api/sessions') }); const [error, setError] = useState<unknown>();
-  async function revoke(id: string) { try { await api('/api/sessions/' + id, { method: 'DELETE' }); await query.invalidateQueries(); } catch (e) { setError(e); } }
-  return <section className="panel narrow" style={{ marginTop: 24 }}><h2>Активные сессии</h2><ErrorMessage error={error || sessions.error}/>{sessions.isPending ? <p>Загрузка…</p> : <div className="timeline">{sessions.data?.items?.map((s: any) => <article key={s.id}><p>Последняя активность: {date(s.last_access_time)}</p><small>Действует до {date(s.expiry_time)}</small><div><button className="text-button" onClick={() => revoke(s.id)}>Завершить сессию</button></div></article>)}</div>}</section>;
-}
-function App() {
-  const query = useQueryClient(); const me = useQuery({ queryKey: ['me'], queryFn: () => api('/api/me') }); const [org, setOrg] = useState(''); const [page, setPage] = useState(location.hash.slice(1) || 'overview'); useEffect(() => { const handler = () => setPage(location.hash.slice(1) || 'overview'); window.addEventListener('hashchange', handler); return () => window.removeEventListener('hashchange', handler); }, []); const [error, setError] = useState<unknown>();
-  if (me.isPending) return <main className="startup"><Brand/><p role="status">Подключаемся к диспетчерской…</p></main>;
-  if (me.error instanceof ApiError && me.error.status === 401) return <Login/>;
-  if (me.error) return <main className="startup"><Brand/><h1>Не удалось подключиться</h1><ErrorMessage error={me.error}/><button onClick={() => me.refetch()}>Повторить</button></main>;
-  const organizations = me.data?.organizations ?? []; const selected = organizations.some((o: any) => o.id === org) ? org : organizations[0]?.id || ''; setOrganization(selected); const membership = organizations.find((o: any) => o.id === selected); const can = (role: string) => membership?.roles?.includes(role) || false; const navigate = (p: string) => { location.hash = p; setPage(p); }; const userId = me.data.user.id; const currentPage = me.data.user.must_change_password ? 'profile' : page; const content = currentPage === 'overview' ? <Overview navigate={navigate}/> : currentPage === 'topology' ? <Topology can={can}/> : currentPage === 'assets' ? <Assets can={can}/> : currentPage === 'incidents' ? <Incidents can={can}/> : currentPage === 'workorders' || currentPage === 'crew' ? <Workorders can={can} userId={userId} crew={currentPage === 'crew'}/> : currentPage === 'switching' ? <Switching can={can} userId={userId}/> : currentPage === 'planned-outages' ? <PlannedOutages can={can}/> : currentPage === 'shifts' ? <Shifts can={can} userId={userId}/> : currentPage === 'members' ? <Members can={can} userId={userId} allDistricts={!!membership?.all_districts}/> : currentPage === 'clients' ? <><Clients can={can}/><Sources/></> : currentPage === 'diagnostics' ? <Diagnostics/> : <><Profile user={me.data.user}/>{!me.data.user.must_change_password && <Sessions/>}</>;
-  async function logout() { try { await post('/api/auth/logout', {}); query.clear(); location.reload(); } catch (err) { setError(err); } }
-  return <div className="app-shell"><aside className="sidebar"><Brand/><nav>{pages.filter(([id]) => (!['clients','diagnostics'].includes(id) || can('org_admin')) && (id !== 'clients' || membership?.all_districts) && (!me.data.user.must_change_password || id === 'profile')).map(([id,title]) => <a key={id} href={'#'+id} aria-current={currentPage === id ? 'page' : undefined}>{title}</a>)}</nav><span className="sidebar-foot">Оперативный портал</span></aside><div className="workspace"><header className="topbar"><label className="org-label">Организация<select aria-label="Организация" value={selected} onChange={e => { setOrg(e.target.value); setOrganization(e.target.value); query.invalidateQueries(); }}>{organizations.map((o: any) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label><div className="account"><LiveUpdates organization={selected}/><span>{me.data?.user?.display_name || me.data?.user?.name || me.data?.user?.email}</span><button onClick={logout}>Выйти</button></div></header><main className="content"><ErrorMessage error={error}/><div key={selected}>{content}</div></main></div></div>;
-}
-createRoot(document.getElementById('root')!).render(<React.StrictMode><QueryClientProvider client={client}><App/></QueryClientProvider></React.StrictMode>);
+const client = new QueryClient({
+  defaultOptions: { queries: { retry: false, refetchOnWindowFocus: true, staleTime: 5000 } },
+});
+
+createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <QueryClientProvider client={client}>
+      <App />
+    </QueryClientProvider>
+  </React.StrictMode>,
+);

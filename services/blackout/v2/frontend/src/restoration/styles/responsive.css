@@ -1,0 +1,74 @@
+@media (max-width: 1100px) {
+  .restore-plan-context {
+    grid-template-columns: 1fr 240px;
+    gap: 20px;
+  }
+  .restore-phase-ribbon > div {
+    padding: 12px 10px;
+    gap: 6px;
+  }
+  .restore-journal-layout {
+    grid-template-columns: minmax(0, 1fr) 230px;
+    gap: 24px;
+  }
+  .restore-report-facts {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .restore-subheading {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .restore-nav a {
+    padding: 12px 16px;
+  }
+  .restore-plan-context,
+  .restore-journal-layout {
+    grid-template-columns: 1fr;
+  }
+  .restore-plan-context dl {
+    padding-left: 0;
+    border: 0;
+  }
+  .restore-plan-context {
+    gap: 16px;
+  }
+  .restore-facts {
+    gap: 16px;
+  }
+  .restore-replenishment li {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+  .restore-approval-log {
+    padding: 20px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .restore-template-list > article {
+    grid-template-columns: 1fr;
+    padding: 20px;
+  }
+  .restore-template-list details {
+    grid-column: auto;
+  }
+  .restore-requirement {
+    grid-template-columns: 1fr;
+  }
+  .restore-phase-ribbon {
+    margin-right: 0;
+  }
+  .restore-action-bar button {
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .restoration * {
+    transition: none;
+    scroll-behavior: auto;
+  }
+}

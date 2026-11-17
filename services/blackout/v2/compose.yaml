@@ -1,0 +1,144 @@
+name: blackout-v2
+
+services:
+  postgres:
+    build: ./postgres
+    image: blackout-postgres:v2
+    environment:
+      POSTGRES_DB: blackout
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+    command:
+      [
+        postgres,
+        -c,
+        "unix_socket_directories=/var/run/postgresql,/run/blackout-pg",
+        -c,
+        hba_file=/etc/blackout/pg_hba.conf,
+        -c,
+        max_connections=100,
+        -c,
+        shared_buffers=512MB,
+        -c,
+        default_statistics_target=100,
+        -c,
+        autovacuum_naptime=5s,
+        -c,
+        autovacuum_max_workers=2,
+        -c,
+        autovacuum_vacuum_cost_delay=5ms,
+        -c,
+        bgwriter_lru_maxpages=1000,
+        -c,
+        max_wal_size=4GB,
+        -c,
+        min_wal_size=1GB,
+        -c,
+        checkpoint_timeout=15min,
+        -c,
+        log_min_error_statement=panic,
+        -c,
+        log_min_messages=warning,
+        -c,
+        jit=off,
+        -c,
+        default_toast_compression=lz4,
+        -c,
+        wal_compression=lz4,
+        -c,
+        wal_writer_delay=1ms,
+        -c,
+        wal_writer_flush_after=0,
+        -c,
+        commit_delay=100,
+        -c,
+        commit_siblings=5,
+        -c,
+        shared_preload_libraries=pg_stat_statements,
+        -c,
+        pg_stat_statements.track=none,
+        -c,
+        pg_stat_statements.track_planning=off,
+      ]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - postgres-socket:/run/blackout-pg
+      - ./sql:/opt/blackout/sql:ro
+      - ./scripts/init-db.sh:/docker-entrypoint-initdb.d/10-blackout.sh:ro
+    secrets:
+      [
+        postgres-password,
+        api-password,
+        jobs-password,
+        file-key,
+        metrics-token,
+        demo-password,
+      ]
+    networks: [portal]
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          CMD-SHELL,
+          'pg_isready -U postgres -d blackout && psql -U postgres -d blackout -Atc "SELECT 1 FROM portal.bootstrap_state WHERE phase=''v2-ready''" | grep -qx 1',
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    mem_limit: 3g
+    memswap_limit: 3g
+    shm_size: 256m
+
+  migrate:
+    image: postgres:17-alpine@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7
+    entrypoint: [sh, /opt/blackout/migrate-db.sh]
+    environment:
+      POSTGRES_DB: blackout
+      PGHOST: postgres
+    volumes:
+      - ./sql:/opt/blackout/sql:ro
+      - ./scripts/migrate-db.sh:/opt/blackout/migrate-db.sh:ro
+    secrets: [postgres-password]
+    networks: [portal]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    mem_limit: 128m
+    memswap_limit: 128m
+
+  api:
+    build: .
+    image: blackout-nginx:v2
+    ports: ["${PORTAL_BIND:-127.0.0.1}:${PORTAL_PORT:-8080}:8080"]
+    volumes:
+      - postgres-socket:/run/blackout-pg:ro
+    depends_on:
+      postgres: { condition: service_healthy, restart: true }
+      migrate: { condition: service_completed_successfully }
+    secrets: [api-password, jobs-password, oidc-key, oidc-jwks]
+    networks: [portal]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 384m
+    memswap_limit: 384m
+
+volumes:
+  postgres-data:
+  postgres-socket:
+
+networks:
+  portal:
+
+secrets:
+  postgres-password: { file: .secrets/postgres-password }
+  api-password: { file: .secrets/api-password }
+  jobs-password: { file: .secrets/jobs-password }
+  file-key: { file: .secrets/file-key }
+  metrics-token: { file: .secrets/metrics-token }
+  demo-password: { file: .secrets/demo-password }
+  oidc-key: { file: .secrets/oidc-key }
+  oidc-jwks: { file: .secrets/oidc-jwks }

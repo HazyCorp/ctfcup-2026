@@ -1,0 +1,95 @@
+.restore-calendar-scroll {
+  overflow: auto;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.restore-calendar {
+  min-width: 860px;
+}
+
+.restore-calendar-head,
+.restore-calendar-row {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+}
+
+.restore-calendar-head {
+  background: #edf3f7;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.restore-calendar-head > span {
+  padding: 14px 20px;
+}
+
+.restore-calendar-head > div {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+}
+
+.restore-calendar-head > div > span {
+  padding: 14px 8px;
+  border-left: 1px solid var(--line);
+}
+
+.restore-calendar-lane {
+  border-bottom: 1px solid var(--line);
+  padding: 14px 0;
+}
+
+.restore-calendar-lane:last-child {
+  border-bottom: 0;
+}
+
+.restore-calendar-lane h3 {
+  font-size: 14px;
+  padding: 0 20px;
+  margin: 0 0 10px;
+}
+
+.restore-calendar-row {
+  min-height: 54px;
+}
+
+.restore-calendar-row > button {
+  text-align: left;
+  padding: 8px 20px;
+  margin: 0;
+  white-space: normal;
+  font-size: 13px;
+}
+
+.restore-calendar-row small {
+  display: block;
+  color: #6b8292;
+  margin-top: 4px;
+  font-size: 11px;
+}
+
+.restore-calendar-track {
+  position: relative;
+  background: repeating-linear-gradient(to right, #dbe3e8 0 1px, transparent 1px calc(100% / 7));
+}
+
+.restore-booking {
+  position: absolute;
+  top: 15px;
+  padding: 0;
+  height: 23px;
+  min-width: 6px;
+  background: #f4f8fb;
+  border: 1px dashed #7597ae;
+  border-radius: 2px;
+}
+
+.restore-booking.is-committed {
+  background: #4f7a94;
+  border: 1px solid #355e77;
+}
+
+.restore-booking:hover {
+  background: #90b6cc;
+}

@@ -1,5 +1,7 @@
+# Keep Temporal's production metadata cache. Forced refresh is a development
+# switch that adds database reads to normal namespace/search-attribute lookups.
 system.forceSearchAttributesCacheRefreshOnRead:
-  - value: true
+  - value: false
     constraints: {}
 frontend.enableUpdateWorkflowExecution:
   - value: true

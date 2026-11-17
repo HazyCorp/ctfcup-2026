@@ -1,0 +1,20 @@
+import { type ReactNode } from 'react';
+import { ErrorMessage } from '../ui';
+
+export function heading(title: string, action?: ReactNode) {
+  return (
+    <div className="page-heading">
+      <h1>{title}</h1>
+      {action}
+    </div>
+  );
+}
+
+export function Loading({ q }: { q: any }) {
+  return (
+    <>
+      {q.isPending && <p role="status">Загрузка…</p>}
+      <ErrorMessage error={q.error} />
+    </>
+  );
+}

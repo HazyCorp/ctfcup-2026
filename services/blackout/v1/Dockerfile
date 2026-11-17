@@ -11,6 +11,11 @@ WORKDIR /build
 COPY deps.edn build.clj ./
 RUN --mount=type=cache,target=/root/.m2 clojure -P && clojure -P -T:build
 ADD --checksum=sha256:5f9d1f10056ed2b246fbb19543519b8066cda23d6aff19022dbdb84402d6c3ab https://repo.maven.apache.org/maven2/io/opentelemetry/javaagent/opentelemetry-javaagent/2.33.0/opentelemetry-javaagent-2.33.0.jar /build/opentelemetry-javaagent.jar
+# ACCP supplies native RSA/AES/SHA while preserving the JCA/Spring APIs.
+ARG TARGETARCH
+ADD --checksum=sha256:e03899f5cc33de706b5059a62107b5a3262dd2816d4295d998f0fb843db0c80d https://repo.maven.apache.org/maven2/software/amazon/cryptools/AmazonCorrettoCryptoProvider/2.5.0/AmazonCorrettoCryptoProvider-2.5.0-linux-aarch_64.jar /build/crypto-arm64.jar
+ADD --checksum=sha256:94e92977ee52af1f50cf6744684c214f300e668ee6e1793be1802b209543dc9f https://repo.maven.apache.org/maven2/software/amazon/cryptools/AmazonCorrettoCryptoProvider/2.5.0/AmazonCorrettoCryptoProvider-2.5.0-linux-x86_64.jar /build/crypto-amd64.jar
+RUN cp "/build/crypto-${TARGETARCH}.jar" /build/crypto.jar
 COPY src/ src/
 COPY resources/ resources/
 COPY --from=frontend /build/frontend/dist/ resources/public/
@@ -21,11 +26,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends make=4.3-4.1bui
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /build/target/portal.jar /app/portal.jar
+COPY --chmod=0444 --from=build /build/crypto.jar /app/crypto.jar
 COPY --chmod=0444 --from=build /build/opentelemetry-javaagent.jar /app/opentelemetry-javaagent.jar
 COPY Makefile /app/Makefile
 COPY --chmod=0555 scripts/run-app.sh scripts/healthcheck.sh /app/scripts/
 USER 10001:10001
-ENV PORTAL_JAR=/app/portal.jar
+ENV PORTAL_JAR=/app/portal.jar PORTAL_CRYPTO_JAR=/app/crypto.jar PORTAL_NATIVE_CRYPTO=true
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8"
 EXPOSE 8080
 ENTRYPOINT ["make", "--no-print-directory"]

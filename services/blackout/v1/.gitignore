@@ -31,3 +31,4 @@ frontend/playwright.config.ts
 scripts/*
 !scripts/run-app.sh
 !scripts/healthcheck.sh
+!scripts/benchmark-sustained.py

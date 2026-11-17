@@ -1,0 +1,92 @@
+import { type FormEvent } from 'react';
+import { api, organizationId } from '../api';
+import { useRows, useSave } from '../hooks/queries';
+import { type Row } from '../types';
+import { Badge, ErrorMessage } from '../ui';
+import { Loading } from './page';
+
+export function Attachments({
+  owner,
+  id,
+  onUploaded,
+}: {
+  owner: string;
+  id: string;
+  onUploaded?: (r: Row) => void;
+}) {
+  const q = useRows(`files?owner_type=${owner}&owner_id=${id}`);
+  const save = useSave();
+
+  async function upload(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const file = (form.elements.namedItem('file') as HTMLInputElement).files?.[0];
+
+    if (!file) return;
+
+    await save.run(async () => {
+      const data = await api(`/api/files?owner_type=${owner}&owner_id=${id}`, {
+        method: 'POST',
+        body: file,
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream',
+          'X-File-Name': encodeURIComponent(file.name),
+        },
+      });
+
+      onUploaded?.(data);
+      form.reset();
+    });
+  }
+
+  async function download(file: Row) {
+    await save.run(async () => {
+      const r = await fetch(`/api/files/${file.id}/content`, {
+        headers: { 'X-Organization-Id': organizationId },
+        credentials: 'same-origin',
+      });
+
+      if (!r.ok) throw new Error('Не удалось скачать вложение. Проверьте доступность хранилища.');
+
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement('a');
+
+      a.href = url;
+      a.download = file.filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+  }
+
+  return (
+    <section style={{ marginTop: 24 }}>
+      <h3>Вложения</h3>
+      <Loading q={q} />
+      <div className="timeline">
+        {q.data?.items.map((f) => (
+          <article key={f.id}>
+            <div className="actions">
+              <button
+                className="text-button"
+                disabled={f.status !== 'ready'}
+                onClick={() => download(f)}
+              >
+                {f.filename}
+              </button>
+              <Badge value={f.status} />
+            </div>
+            <small>{Math.ceil(f.size_bytes / 1024)} КБ</small>
+          </article>
+        ))}
+      </div>
+      <form onSubmit={upload} style={{ marginTop: 12 }}>
+        <label>
+          Добавить файл (до 20 МБ)
+          <input name="file" type="file" required />
+        </label>
+        <ErrorMessage error={save.error} />
+        <button disabled={save.pending}>{save.pending ? 'Загрузка…' : 'Загрузить файл'}</button>
+      </form>
+    </section>
+  );
+}

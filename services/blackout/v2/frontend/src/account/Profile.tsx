@@ -1,0 +1,74 @@
+import { useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { post } from '../api';
+import { ErrorMessage } from '../ui';
+
+export function Profile({ user }: { user: any }) {
+  const query = useQueryClient();
+
+  const [error, setError] = useState<unknown>();
+  const [done, setDone] = useState('');
+  const [pending, setPending] = useState(false);
+
+  async function change(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+
+    const form = e.currentTarget;
+
+    setError(null);
+    setDone('');
+    setPending(true);
+
+    try {
+      await post('/api/auth/password', Object.fromEntries(new FormData(form)));
+      form.reset();
+      setDone('Пароль изменён.');
+      await query.invalidateQueries({ queryKey: ['me'] });
+    } catch (err) {
+      setError(err);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="panel narrow">
+      <h2>{user.must_change_password ? 'Установите новый пароль' : 'Профиль'}</h2>
+      <p>
+        {user.display_name || user.name} <span className="muted">{user.email}</span>
+      </p>
+
+      {user.must_change_password && (
+        <p className="notice">Перед началом работы замените первоначальный пароль.</p>
+      )}
+
+      <form onSubmit={change}>
+        <label>
+          Текущий пароль
+          <input name="current_password" type="password" autoComplete="current-password" required />
+        </label>
+        <label>
+          Новый пароль
+          <input
+            name="new_password"
+            type="password"
+            autoComplete="new-password"
+            minLength={12}
+            required
+          />
+        </label>
+
+        <ErrorMessage error={error} />
+        {done && (
+          <p role="status" className="success">
+            {done}
+          </p>
+        )}
+
+        <button className="primary" disabled={pending}>
+          {pending ? 'Сохранение…' : 'Изменить пароль'}
+        </button>
+      </form>
+    </section>
+  );
+}

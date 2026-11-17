@@ -1,0 +1,45 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { api, organizationId } from '../api';
+import { type Row } from '../types';
+
+export function useRows(path: string) {
+  return useQuery({
+    queryKey: [organizationId, path],
+    queryFn: () => api<{ items: Row[] }>(`/api/${path}`),
+    refetchInterval: 15000,
+  });
+}
+
+export function useRow(path: string, id: string) {
+  return useQuery({
+    queryKey: [organizationId, path, id],
+    queryFn: () => api<Row>(`/api/${path}/${id}`),
+    refetchInterval: 5000,
+  });
+}
+
+export function useSave() {
+  const query = useQueryClient();
+  const [error, setError] = useState<unknown>();
+  const [pending, setPending] = useState(false);
+
+  return {
+    error,
+    pending,
+    run: async (f: () => Promise<unknown>, done?: () => void) => {
+      setError(null);
+      setPending(true);
+
+      try {
+        await f();
+        await query.invalidateQueries();
+        done?.();
+      } catch (e) {
+        setError(e);
+      } finally {
+        setPending(false);
+      }
+    },
+  };
+}

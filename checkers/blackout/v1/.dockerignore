@@ -2,3 +2,12 @@
 !checker.py
 !client.py
 !requirements.txt
+
+!identity.py
+!documents.py
+!scenarios/
+!scenarios/*.py
+
+!transport.py
+!http_response.py
+!cookie_state.py
