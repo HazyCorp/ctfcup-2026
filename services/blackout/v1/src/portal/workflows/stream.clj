@@ -3,6 +3,7 @@
   (:require [next.jdbc :as jdbc]
             [next.jdbc.transaction :as transaction]
             [portal.db :as db]
+            [portal.domain-support :as domain]
             [portal.json :as json]
             [portal.logging :as log]
             [portal.workflows.client :as client])
@@ -10,8 +11,26 @@
            [java.util UUID]
            [java.util.concurrent ConcurrentHashMap LinkedBlockingQueue TimeUnit]))
 
+(def partition-count 16)
+
 (defn stream-id [^UUID organization-id]
-  (int (bit-and 15 (.getLeastSignificantBits organization-id))))
+  (int (bit-and (dec partition-count) (.getLeastSignificantBits organization-id))))
+
+(defn partitions-ready? [ds]
+  (:ready (db/execute-one! ds
+            ["SELECT coalesce(bit_or(active_partitions),0)=? AS ready
+              FROM workflow_stream_workers WHERE observed_at > now() - interval '6 seconds'"
+             (dec (bit-shift-left 1 partition-count))])))
+
+(defn- report-partitions! [{:keys [datasource worker-id queues]}]
+  ;; One ephemeral row per dispatcher. A partition can run on any replica.
+  (db/write! datasource
+    ["WITH expired AS (DELETE FROM workflow_stream_workers
+                       WHERE observed_at < now() - interval '1 minute')
+      INSERT INTO workflow_stream_workers(worker_id,active_partitions,observed_at)
+      VALUES (?, ?, now()) ON CONFLICT (worker_id) DO UPDATE
+      SET active_partitions=EXCLUDED.active_partitions,observed_at=EXCLUDED.observed_at"
+     worker-id (int (reduce bit-set 0 (.keySet ^ConcurrentHashMap queues)))]))
 
 (def terminal-states #{"closed" "completed" "cancelled"})
 
@@ -127,6 +146,7 @@
 
 (defn state [ds workflow-client config]
   {:datasource ds :client workflow-client :config config
+   :worker-id (UUID/randomUUID) :stream-mode? (domain/stream-workflows?)
    :queues (ConcurrentHashMap.) :starting (ConcurrentHashMap.) :closed (atom false)})
 
 (defn- ensure-running! [state partition]
@@ -143,27 +163,38 @@
         (Thread.
           (fn []
             (try
-              (loop [last-sweep 0]
+              (loop [last-sweep 0 last-report 0]
                 (when-not @(:closed state)
                   (let [now (System/nanoTime)
+                        report? (and (:stream-mode? state) (>= (- now last-report) 1000000000))
                         sweep? (>= (- now last-sweep) 5000000000)]
                     (try
                       (doseq [row (db/execute! (:datasource state) [ready-sql])]
                         (if-let [entry (.get ^ConcurrentHashMap (:queues state) (stream-id (:organization-id row)))]
                           (offer! entry row)
                           (ensure-running! state (stream-id (:organization-id row)))))
-                      ;; Restore idle but nonterminal organizations after a worker
-                      ;; restart too; they still need reminders without new commands.
+                      ;; A new organization can map to any partition. In legacy
+                      ;; mode only existing nonterminal streams need reminders.
                       (when sweep?
                         (.clear ^ConcurrentHashMap (:starting state))
-                        (doseq [row (db/execute! (:datasource state)
-                                     ["SELECT DISTINCT stream_id FROM workflow_stream_entities WHERE NOT terminal"])]
-                          (ensure-running! state (int (:stream-id row)))))
+                        (if (:stream-mode? state)
+                          (doseq [partition (range partition-count)]
+                            (ensure-running! state (int partition)))
+                          (doseq [row (db/execute! (:datasource state)
+                                       ["SELECT DISTINCT stream_id FROM workflow_stream_entities WHERE NOT terminal"])]
+                            (ensure-running! state (int (:stream-id row))))))
+                      (when report? (report-partitions! state))
                       (catch InterruptedException e (throw e))
                       (catch Exception _ (Thread/sleep 250)))
                     (Thread/sleep 20)
-                    (recur (if sweep? now last-sweep)))))
-              (catch InterruptedException _ nil)))
+                    (recur (if sweep? now last-sweep) (if report? now last-report)))))
+              (catch InterruptedException _ nil)
+              (finally
+                (when (:stream-mode? state)
+                  (try (db/write! (:datasource state)
+                         ["DELETE FROM workflow_stream_workers WHERE worker_id=?" (:worker-id state)])
+                       ;; An unreachable database also expires the heartbeat.
+                       (catch Exception _ nil))))))
           "portal-stream-dispatcher")]
     (.setDaemon thread true)
     (.start thread)

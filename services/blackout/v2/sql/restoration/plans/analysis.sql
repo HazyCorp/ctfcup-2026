@@ -4,7 +4,7 @@ RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
     p jsonb;
     t record;
-    d record;
+    predecessor uuid;
     x record;
     issue jsonb;
     issues jsonb='[]';
@@ -15,7 +15,6 @@ DECLARE
     earliest timestamptz;
     finish timestamptz;
     latest_start timestamptz;
-    latest_end timestamptz;
     project_finish timestamptz;
     total integer;
     visited integer=0;
@@ -42,18 +41,18 @@ BEGIN
     WHILE visited<total LOOP
         advanced=false;
 
-        FOR t IN SELECT * FROM restoration_tasks r WHERE r.plan_id=$2 AND NOT r.id=ANY(done_ids) ORDER BY
-            sequence,id LOOP
-            IF EXISTS(SELECT 1 FROM restoration_dependencies dep WHERE dep.task_id=t.id AND
-                NOT dep.predecessor_id=ANY(done_ids)) THEN
+        FOR t IN SELECT r.id,r.planned_start,r.duration_minutes,
+                ARRAY(SELECT dep.predecessor_id FROM restoration_dependencies dep WHERE dep.task_id=r.id)
+                    AS predecessors
+            FROM restoration_tasks r WHERE r.plan_id=$2 AND NOT r.id=ANY(done_ids) ORDER BY r.sequence,r.id LOOP
+            IF NOT t.predecessors <@ done_ids THEN
                 CONTINUE;
             END IF;
 
             earliest=greatest((p->>'starts_at')::timestamptz,t.planned_start);
 
-            FOR d IN SELECT predecessor_id FROM restoration_dependencies WHERE
-                restoration_dependencies.task_id=t.id LOOP
-                earliest=greatest(earliest,(schedule->d.predecessor_id::text->>'finish')::timestamptz);
+            FOREACH predecessor IN ARRAY t.predecessors LOOP
+                earliest=greatest(earliest,(schedule->predecessor::text->>'finish')::timestamptz);
             END LOOP;
 
             finish=earliest+make_interval(mins=>t.duration_minutes);
@@ -72,22 +71,21 @@ BEGIN
     END LOOP;
 
     FOREACH task_id IN ARRAY reverse_ids LOOP
-        SELECT * INTO t FROM restoration_tasks r WHERE r.id=task_id;
-        latest_end=(p->>'deadline')::timestamptz;
-
-        FOR d IN SELECT dep.task_id AS child FROM restoration_dependencies dep WHERE
-            dep.predecessor_id=task_id LOOP
-            latest_end=least(latest_end,(latest->>d.child::text)::timestamptz);
-        END LOOP;
-
-        latest_start=latest_end-make_interval(mins=>t.duration_minutes);
+        SELECT least((p->>'deadline')::timestamptz,
+            (SELECT min((latest->>dep.task_id::text)::timestamptz)
+             FROM restoration_dependencies dep WHERE dep.predecessor_id=r.id))
+            - make_interval(mins=>r.duration_minutes)
+        INTO latest_start FROM restoration_tasks r WHERE r.id=task_id;
         latest=latest||jsonb_build_object(task_id::text,latest_start);
     END LOOP;
 
     FOR t IN SELECT r.*,c.name AS crew_name,c.status AS crew_status,c.available_from,c.available_until,
-        c.skills,
+        c.skills, (ms.enabled AND u.enabled AND 'crew_lead'=ANY(ms.roles)
+            AND (ms.all_districts OR c.district_id=ANY(ms.district_ids))) AS leader_active,
           v.name AS vehicle_name,v.status AS vehicle_status,v.inspection_due
         FROM restoration_tasks r LEFT JOIN restoration_crews c ON c.id=r.crew_id
+          LEFT JOIN memberships ms ON ms.user_id=c.leader_id AND ms.organization_id=c.organization_id
+          LEFT JOIN users u ON u.id=ms.user_id
           LEFT JOIN restoration_vehicles v ON v.id=r.vehicle_id WHERE r.plan_id=$2 ORDER BY r.sequence,r.id
               LOOP
         issue='[]';
@@ -112,13 +110,7 @@ BEGIN
                     'Работа вне периода доступности бригады'));
             END IF;
 
-            IF NOT EXISTS(SELECT 1 FROM restoration_crews c JOIN memberships ms ON ms.user_id=c.leader_id AND
-                ms.organization_id=c.organization_id
-                JOIN users u ON u.id=ms.user_id JOIN membership_roles mr ON mr.user_id=ms.user_id AND
-                    mr.organization_id=ms.organization_id AND mr.role='crew_lead'
-                WHERE c.id=t.crew_id AND ms.enabled AND u.enabled AND (ms.all_districts OR EXISTS(
-                    SELECT 1 FROM membership_districts md WHERE md.user_id=ms.user_id AND
-                        md.organization_id=ms.organization_id AND md.district_id=c.district_id))) THEN
+            IF t.leader_active IS NOT TRUE THEN
                 issue=issue||jsonb_build_array(jsonb_build_object('code','crew_leader_inactive','message',
                     'Руководитель бригады потерял доступ к району'));
             END IF;

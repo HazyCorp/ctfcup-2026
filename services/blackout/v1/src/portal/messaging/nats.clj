@@ -2,7 +2,7 @@
   (:require [portal.json :as json]
             [clojure.java.io :as io]
             [clojure.string :as str])
-  (:import (io.nats.client Nats Options$Builder PublishOptions PullSubscribeOptions)
+  (:import (io.nats.client Connection Nats Options$Builder PublishOptions PullSubscribeOptions)
            (io.nats.client.api StreamConfiguration
                                StorageType
                                DiscardPolicy
@@ -36,7 +36,7 @@
                      connection)))))
 
 (defn publish!
-  [connection subject id payload]
+  [^Connection connection ^String subject id payload]
   (.publish (.jetStream connection)
             subject
             (.getBytes (json/generate-string payload) "UTF-8")
@@ -46,12 +46,12 @@
 
 (defn publish-batch!
   "Submit a bounded batch before waiting for individual JetStream ACKs."
-  [connection rows]
+  [^Connection connection rows]
   (let [stream (.jetStream connection)
         pending (mapv (fn [row]
                         (try
                           (.publishAsync stream
-                                         (:subject row)
+                                         ^String (:subject row)
                                          (.getBytes (json/generate-string (:payload row)) "UTF-8")
                                          (-> (PublishOptions/builder)
                                              (.messageId (str (:id row)))

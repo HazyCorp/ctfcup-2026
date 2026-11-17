@@ -1,5 +1,5 @@
-CREATE OR REPLACE PROCEDURE restoration_task_save(m jsonb, plan_id uuid, task_id uuid, b jsonb, OUT result
-    jsonb)
+CREATE OR REPLACE FUNCTION restoration_write_task(m jsonb, plan_id uuid, task_id uuid, b jsonb)
+RETURNS uuid
 LANGUAGE plpgsql AS $$
 #variable_conflict use_variable
 DECLARE
@@ -122,6 +122,13 @@ BEGIN
     CALL restoration_note(m,plan_id,rid,CASE WHEN old IS NULL THEN 'task_created' ELSE 'task_edited' END,
         required_text(b,'title',200));
 
+    RETURN rid;
+END $$;
+
+CREATE OR REPLACE PROCEDURE restoration_task_save(m jsonb, plan_id uuid, task_id uuid, b jsonb, OUT result jsonb)
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM restoration_write_task(m,plan_id,task_id,b);
     result=restoration_detail(m,plan_id);
 END $$;
 

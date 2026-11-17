@@ -1,18 +1,22 @@
-CREATE OR REPLACE FUNCTION members_list(m jsonb) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+CREATE OR REPLACE FUNCTION members_list(m jsonb, target_user uuid) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
 BEGIN
     RETURN (
-    SELECT jsonb_build_object('items',coalesce(jsonb_agg(row ORDER BY row->>'display_name'),'[]')) FROM (
-    SELECT jsonb_build_object('id',u.id,'email',u.email,'display_name',u.display_name,'enabled',ms.enabled,
-        'all_districts',ms.all_districts,
-    'roles',(SELECT coalesce(jsonb_agg(role ORDER BY role),'[]') FROM membership_roles WHERE user_id=u.id AND
-        organization_id=ms.organization_id),
-    'district_ids',(SELECT coalesce(jsonb_agg(district_id ORDER BY district_id),'[]') FROM
-        membership_districts WHERE user_id=u.id AND organization_id=ms.organization_id)) row
-    FROM memberships ms JOIN users u ON u.id=ms.user_id WHERE ms.organization_id=(m->>'organization_id')::uuid
-    AND ((m->>'all_districts')::boolean OR ms.all_districts OR EXISTS(SELECT 1 FROM membership_districts md
-        WHERE md.user_id=u.id AND md.organization_id=ms.organization_id AND visible(m,md.district_id)))
-    ) q);
+        SELECT jsonb_build_object('items',coalesce(jsonb_agg(person ORDER BY person.display_name),'[]'))
+        FROM (
+            SELECT u.id,u.email,u.display_name,ms.enabled,ms.all_districts,
+                ARRAY(SELECT role FROM unnest(ms.roles) role ORDER BY role) AS roles,
+                ARRAY(SELECT id FROM unnest(ms.district_ids) id ORDER BY id) AS district_ids
+            FROM memberships ms JOIN users u ON u.id=ms.user_id
+            WHERE ms.organization_id=(m->>'organization_id')::uuid
+                AND (target_user IS NULL OR ms.user_id=target_user)
+                AND ((m->>'all_districts')::boolean OR ms.all_districts OR EXISTS (
+                    SELECT 1 FROM unnest(ms.district_ids) id WHERE visible(m,id)))
+        ) person);
 END $$;
+
+CREATE OR REPLACE FUNCTION members_list(m jsonb) RETURNS jsonb LANGUAGE sql STABLE AS $$
+    SELECT members_list(m,NULL::uuid)
+$$;
 
 CREATE OR REPLACE PROCEDURE grant_membership(m jsonb, uid uuid, b jsonb, creating boolean, INOUT result jsonb)
     LANGUAGE plpgsql AS $$
@@ -101,5 +105,5 @@ BEGIN
     END IF;
 
     CALL audit_event(m,NULL,'membership',uid,CASE WHEN creating THEN 'created' ELSE 'updated' END,b-'email');
-    SELECT r INTO result FROM jsonb_array_elements(members_list(m)->'items') r WHERE r->>'id'=uid::text;
+    result=members_list(m,uid)#>'{items,0}';
 END $$;

@@ -11,15 +11,7 @@
   ;; The UPDATE commits before returning to the publisher. available_at doubles
   ;; as the lease deadline so the ready index also handles abandoned claims.
   (db/execute! ds
-    ["WITH ready AS (
-        SELECT id FROM audit_deliveries WHERE delivered_at IS NULL AND available_at<=now()
-        ORDER BY available_at,id LIMIT 128 FOR UPDATE SKIP LOCKED
-      ), claimed AS (
-        UPDATE audit_deliveries d SET claim_token=?,attempts=attempts+1,
-          available_at=now()+interval '15 seconds'
-        FROM ready WHERE d.id=ready.id RETURNING d.id,d.traceparent
-      ) SELECT c.id,c.traceparent,a.organization_id,a.district_id,a.entity_type,a.entity_id,a.action
-          FROM claimed c JOIN audit a ON a.id=c.id" token]))
+    ["SELECT * FROM portal_claim_audit(?)" token]))
 
 (defn publication [row]
   (let [{:keys [id organization-id district-id entity-type entity-id action traceparent]} row]
@@ -57,4 +49,11 @@
         ;; Each UPDATE is token-fenced; neither outcome can overwrite a newer claim.
         (finish! ds token delivered true)
         (finish! ds token failed false)
-        (if (seq delivered) true :retry)))))
+        (if (seq delivered)
+          (do
+            ;; The claim limit is 128. Give new arrivals one polling interval
+            ;; to accumulate after a partial batch, with all ACKs committed.
+            ;; A full queue drains continuously, including after an outage.
+            (when (< (count rows) 128) (Thread/sleep 20))
+            true)
+          :retry)))))
