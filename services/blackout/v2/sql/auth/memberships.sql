@@ -111,6 +111,9 @@ BEGIN
         'last_administrator');
     END IF;
 
-    CALL audit_event(m,NULL,'membership',uid,CASE WHEN creating THEN 'created' ELSE 'updated' END,b-'email');
+    SELECT * INTO target FROM memberships WHERE user_id=uid AND organization_id=oid;
+    CALL audit_event(m,NULL,'membership',uid,CASE WHEN creating THEN 'created' ELSE 'updated' END,
+        jsonb_build_object('roles',target.roles,'district_ids',target.district_ids,
+                           'all_districts',target.all_districts,'enabled',target.enabled));
     result=members_list(m,uid)#>'{items,0}';
 END $$;

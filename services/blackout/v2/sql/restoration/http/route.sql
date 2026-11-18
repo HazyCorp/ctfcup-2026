@@ -17,7 +17,7 @@ DECLARE
 
 BEGIN
     IF path !~
-        '^/api/restoration/(overview|plans|crews|vehicles|materials|warehouses|stock|ledger|calendar|templates)(/[0-9a-f-]+(/(analysis|actions|tasks|comments|report|export|instantiate|approvals)(/[0-9a-f-]+(/actions)?)?)?)?$' THEN
+        '^/api/restoration/(overview|plans|crews|vehicles|materials|warehouses|stock|ledger|calendar|templates)(/[0-9a-f-]+(/(analysis|actions|tasks|comments|report|export|instantiate|approvals|updates)(/[0-9a-f-]+(/actions)?)?)?)?$' THEN
         PERFORM fail(404,'not_found');
     END IF;
 
@@ -115,6 +115,10 @@ BEGIN
             ELSIF action='approvals' THEN
                 PERFORM restoration_entity(m,'plans',eid);
                 r=restoration_approval_page(eid,nullif(q->>'cursor','')::uuid);
+
+            ELSIF action='updates' THEN
+                PERFORM restoration_entity(m,'plans',eid);
+                r=restoration_update_page(eid,q);
 
             ELSIF action='report' THEN
                 r=restoration_report(m,eid);

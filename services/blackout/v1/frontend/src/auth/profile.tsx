@@ -1,4 +1,3 @@
-import { OwnerRecovery } from './OwnerRecovery';
 import { notifySessionChange } from '../session';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
@@ -70,7 +69,6 @@ export function Profile({ user }: { user: any }) {
           {pending ? 'Сохранение…' : 'Изменить пароль'}
         </button>
       </form>
-      {!user.must_change_password && !pending && <OwnerRecovery />}
     </section>
   );
 }

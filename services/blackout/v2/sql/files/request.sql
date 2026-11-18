@@ -14,6 +14,10 @@ DECLARE
     upload_id uuid;
     uid uuid=(m->>'user_id')::uuid;
     file_hash text;
+    page_limit integer;
+    pos record;
+    entries refcursor;
+    file_status text=q->>'status';
 
 BEGIN
     IF req->>'path'='/api/files' THEN
@@ -43,9 +47,19 @@ BEGIN
         END IF;
 
         IF req->>'method'='GET' THEN
-            SELECT response(jsonb_build_object('items',coalesce(jsonb_agg(row),'[]'))) INTO result FROM
-                (SELECT to_jsonb(t)-'object_key'-'request_id' row FROM files t WHERE organization_id=oid AND
-                owner_type=kind AND owner_id=eid ORDER BY created_at DESC LIMIT 100) s;
+            IF file_status IS NOT NULL AND file_status NOT IN ('pending','ready','failed') THEN
+                PERFORM fail(400,'invalid_status');
+            END IF;
+            page_limit=page_size(q,100,100);
+            SELECT * INTO pos FROM page_position(q->>'cursor');
+            OPEN entries FOR
+                SELECT to_jsonb(t)-'object_key'-'request_id' FROM files t
+                WHERE t.organization_id=oid AND t.owner_type=kind AND t.owner_id=eid
+                    AND (file_status IS NULL OR t.status=file_status)
+                    AND (pos.after_time IS NULL OR t.created_at<pos.after_time OR
+                         (t.created_at=pos.after_time AND t.id>pos.after_id))
+                ORDER BY t.created_at DESC,t.id LIMIT page_limit+1;
+            result=response(archive_page(entries,page_limit));
 
         ELSIF req->>'method'='POST' THEN
             data=decode(coalesce(req->>'file_base64',''),'base64');

@@ -2,8 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { useApi } from '../../api';
 import { Badge, date, ErrorMessage, Modal } from '../../ui';
 import { useDocumentAction } from '../shared/document-action';
-import { useRow, useRows, useSave } from '../shared/queries';
-import { Loading } from '../shared/Loading';
+import { useArchivePage, useRow, useRows, useSave } from '../shared/queries';
+import { ArchivePages, Loading } from '../shared/Loading';
 import { Attachments } from '../attachments/Attachments';
 import { type Row } from '../shared/types';
 
@@ -20,7 +20,7 @@ export function WorkorderDetail({
 }) {
   const { post } = useApi();
   const q = useRow('workorders', id),
-    files = useRows(`files?owner_type=workorder&owner_id=${id}`),
+    files = useArchivePage(`files?owner_type=workorder&owner_id=${id}&status=ready`),
     save = useSave();
 
   const [fileId, setFileId] = useState('');
@@ -135,19 +135,24 @@ export function WorkorderDetail({
               </label>
 
               {confirmation.action === 'report' && (
-                <label>
-                  Файл отчёта
-                  <select value={fileId} onChange={(e) => setFileId(e.target.value)} required>
-                    <option value="">Сначала загрузите файл ниже</option>
-                    {files.data?.items
-                      .filter((f) => f.status === 'ready')
-                      .map((f) => (
+                <>
+                  <label>
+                    Файл отчёта
+                    <select value={fileId} onChange={(e) => setFileId(e.target.value)} required>
+                      <option value="">Сначала загрузите файл ниже</option>
+                      {fileId && !files.data?.items.some((f) => f.id === fileId) && (
+                        <option value={fileId}>Выбранный файл · {fileId}</option>
+                      )}
+                      {files.data?.items.map((f) => (
                         <option key={f.id} value={f.id}>
                           {f.filename}
                         </option>
                       ))}
-                  </select>
-                </label>
+                    </select>
+                  </label>
+                  <ErrorMessage error={files.error} />
+                  <ArchivePages query={files} label="Страницы файлов отчёта" />
+                </>
               )}
 
               <ErrorMessage error={save.error} />

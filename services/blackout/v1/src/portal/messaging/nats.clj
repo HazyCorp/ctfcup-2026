@@ -78,33 +78,42 @@
                ;; broker window must not reject every subsequent notification.
                ["DOMAIN_EVENTS" "events.>" 268435456 604800 DiscardPolicy/Old]
                ["FAILED_MESSAGES" "failed.>" 134217728 2592000 DiscardPolicy/New]]]
-        (let [configuration (-> (StreamConfiguration/builder)
-                                (.name name)
-                                (.subjects (into-array String [subject]))
-                                (.storageType StorageType/File)
-                                (.replicas 1)
-                                (.maxBytes (long bytes))
-                                (.maxAge (Duration/ofSeconds age))
-                                (.maxMsgSize 1048576)
-                                (.discardPolicy discard)
-                                (.duplicateWindow (Duration/ofMinutes 10))
-                                .build)]
-          (if (some #{name} (.getStreamNames management))
-            (.updateStream management configuration)
-            (.addStream management configuration))))
-      (.addOrUpdateConsumer management
-                            "TELEMETRY"
-                            (-> (ConsumerConfiguration/builder)
-                                (.durable "telemetry-ingest")
-                                (.filterSubject "telemetry.>")
-                                (.ackPolicy AckPolicy/Explicit)
-                                (.deliverPolicy DeliverPolicy/All)
-                                (.replayPolicy ReplayPolicy/Instant)
-                                (.ackWait (Duration/ofSeconds 30))
-                                (.maxAckPending 256)
-                                (.maxDeliver -1)
-                                (.maxPullWaiting 8)
-                                .build)))
+        (if (some #{name} (.getStreamNames management))
+          (let [old (.getConfiguration (.getStreamInfo management name))
+                size (.getMaximumMessageSize old)]
+            (when-not (= StorageType/File (.getStorageType old))
+              (throw (ex-info "Portal stream requires durable file storage" {:stream name})))
+            ;; Keep deployment storage/retention settings and the existing backlog.
+            ;; Reconcile only the subject boundary, wire limit and required discard policy.
+            (when (or (not= [subject] (vec (.getSubjects old)))
+                      (not= discard (.getDiscardPolicy old))
+                      (not (<= 1 size 1048576)))
+              (.updateStream management
+                (-> (StreamConfiguration/builder old)
+                    (.subjects (into-array String [subject]))
+                    (.discardPolicy discard)
+                    (.maxMsgSize (if (<= 1 size 1048576) size 1048576))
+                    .build))))
+          (.addStream management
+            (-> (StreamConfiguration/builder)
+                (.name name) (.subjects (into-array String [subject])) (.storageType StorageType/File)
+                (.replicas 1) (.maxBytes (long bytes)) (.maxAge (Duration/ofSeconds age))
+                (.maxMsgSize 1048576) (.discardPolicy discard) (.duplicateWindow (Duration/ofMinutes 10))
+                .build))))
+      (let [stream "TELEMETRY" durable "telemetry-ingest"]
+        (if (some #{durable} (.getConsumerNames management stream))
+          (let [old (.getConsumerConfiguration (.getConsumerInfo management stream durable))]
+            (when-not (and (= AckPolicy/Explicit (.getAckPolicy old)) (nil? (.getDeliverSubject old)))
+              (throw (ex-info "Telemetry consumer requires explicit pull acknowledgements" {:consumer durable})))
+            (when (or (not= ["telemetry.>"] (vec (.getFilterSubjects old))) (not= -1 (.getMaxDeliver old)))
+              (.updateConsumer management stream
+                (-> (ConsumerConfiguration/builder old) (.filterSubject "telemetry.>") (.maxDeliver -1) .build))))
+          (.createConsumer management stream
+            (-> (ConsumerConfiguration/builder)
+                (.durable durable) (.filterSubject "telemetry.>") (.ackPolicy AckPolicy/Explicit)
+                (.deliverPolicy DeliverPolicy/All) (.replayPolicy ReplayPolicy/Instant)
+                (.ackWait (Duration/ofSeconds 30)) (.maxAckPending 256) (.maxDeliver -1) (.maxPullWaiting 8)
+                .build)))))
     {:nats "ready"}))
 
 (defn telemetry-subscription

@@ -1,6 +1,7 @@
 (ns portal.telemetry.ingest
   (:refer-clojure :exclude [run!])
   (:require [portal.json :as json]
+            [portal.ids :as ids]
             [next.jdbc :as jdbc]
             [portal.config :as config]
             [portal.db :as db]
@@ -12,6 +13,8 @@
             [portal.telemetry.packet :as packet])
   (:import (java.util UUID Base64)
            (java.time Instant Duration)
+           (java.nio.charset StandardCharsets)
+           (java.security MessageDigest)
            (java.sql Connection Timestamp)))
 
 (defn- parse-event
@@ -151,6 +154,33 @@
         (db/execute-one! ds
           (into ["SELECT organization_id,id AS district_id FROM districts WHERE organization_id=? AND id=?"] ids))))))
 
+(defn- record-failure! [ds connection message]
+  (let [subject (.getSubject message)
+        data (.getData message)
+        meta (.metaData message)
+        sequence (.streamSequence meta)
+        published (.toInstant (.timestamp meta))
+        legacy-publication (str "telemetry-failed-" sequence)
+        legacy-id (UUID/nameUUIDFromBytes (.getBytes legacy-publication StandardCharsets/UTF_8))
+        digest (MessageDigest/getInstance "SHA-256")
+        ;; JSON length/escaping unambiguously separates the fixed metadata from the raw bytes.
+        _ (.update digest (.getBytes (json/generate-string [(.getDomain meta) (.getStream meta)
+                                                            sequence (str published) subject]) StandardCharsets/UTF_8))
+        hash (.digest digest ^bytes data)
+        payload (.encodeToString (Base64/getEncoder) data)
+        scope (subject-scope ds subject)
+        saved (:id (db/execute-one! ds
+                     ["SELECT portal_record_ingest_failure(?,?,?,?,?,?,?,?,?) AS id"
+                      (ids/uuid7) legacy-id hash (Timestamp/from published) (:organization-id scope)
+                      (:district-id scope) subject payload (Math/toIntExact (.deliveredCount meta))]))
+        publication (if (= saved legacy-id) legacy-publication (str "telemetry-failed-" saved))]
+    ;; The database owns the complete payload. A base64 notification about a large
+    ;; packet must still fit the stream's 1 MiB per-message limit.
+    (nats/publish! connection "failed.ingest" publication
+      (cond-> {:id (str saved) :subject subject :stream_sequence sequence
+               :error_code "telemetry_processing_failed" :payload_bytes (alength ^bytes data)}
+        (<= (count payload) (* 900 1024)) (assoc :payload_base64 payload)))))
+
 (defn ingest-message!
   [ds history-ds connection message]
   (try
@@ -159,20 +189,7 @@
     (catch Exception error
       (if (and (not (transient-failure? error)) (>= (.deliveredCount (.metaData message)) 5))
         (try
-          (let [subject (.getSubject message)
-                sequence (.streamSequence (.metaData message))
-                publication-id (str "telemetry-failed-" sequence)
-                id (UUID/nameUUIDFromBytes (.getBytes publication-id "UTF-8"))
-                scope (subject-scope ds subject)
-                payload (.encodeToString (Base64/getEncoder) (.getData message))]
-            (db/execute! ds
-              ["INSERT INTO failed_messages(id,organization_id,district_id,handler,subject,payload_base64,error_code,deliveries)
-                VALUES (?,?,?,'ingest',?,?,'telemetry_processing_failed',?) ON CONFLICT(id) DO NOTHING"
-               id (:organization-id scope) (:district-id scope) subject payload
-               (.deliveredCount (.metaData message))])
-            (nats/publish! connection "failed.ingest" publication-id
-                           {:subject subject :stream_sequence sequence
-                            :error_code "telemetry_processing_failed" :payload_base64 payload}))
+          (record-failure! ds connection message)
           (.term message)
           (catch Exception _ (.nakWithDelay message (Duration/ofSeconds 5))))
         (.nakWithDelay message (Duration/ofSeconds 1))))))

@@ -95,7 +95,9 @@ def _read_payload(client, place, identifier, missing):
         for row in rows:
             if row.get("id") == identifier:
                 detail = client.get("/api/shifts/" + identifier, missing=missing)
-                if detail["summary"] != row["summary"]:
+                consistent = (detail["summary"].startswith(row["summary"])
+                              if row.get("summary_truncated") else detail["summary"] == row["summary"])
+                if not consistent:
                     error = Verdict.CORRUPT if missing else Verdict.MUMBLE
                     raise error("Shift list and detail disagree")
                 return detail["summary"]

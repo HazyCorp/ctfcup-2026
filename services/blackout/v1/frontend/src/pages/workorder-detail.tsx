@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { useApi } from '../api';
 import { Attachments } from '../components/attachments';
-import { Loading } from '../components/page';
+import { ArchivePages, Loading } from '../components/page';
 import { useDocumentAction } from '../hooks/document-action';
-import { useRow, useRows, useSave } from '../hooks/queries';
+import { useArchivePage, useRow, useRows, useSave } from '../hooks/queries';
 import { type Row } from '../types';
 import { Badge, date, ErrorMessage, Modal } from '../ui';
 
@@ -20,7 +20,7 @@ export function WorkorderDetail({
 }) {
   const { post } = useApi();
   const q = useRow('workorders', id);
-  const files = useRows(`files?owner_type=workorder&owner_id=${id}`);
+  const files = useArchivePage(`files?owner_type=workorder&owner_id=${id}&status=ready`);
   const save = useSave();
   const [fileId, setFileId] = useState('');
   const assets = useRows('assets');
@@ -125,19 +125,24 @@ export function WorkorderDetail({
                 <textarea name="comment" required={confirmation.action !== 'accept'} />
               </label>
               {confirmation.action === 'report' && (
-                <label>
-                  Файл отчёта
-                  <select value={fileId} onChange={(e) => setFileId(e.target.value)} required>
-                    <option value="">Сначала загрузите файл ниже</option>
-                    {files.data?.items
-                      .filter((f) => f.status === 'ready')
-                      .map((f) => (
+                <>
+                  <label>
+                    Файл отчёта
+                    <select value={fileId} onChange={(e) => setFileId(e.target.value)} required>
+                      <option value="">Сначала загрузите файл ниже</option>
+                      {fileId && !files.data?.items.some((f) => f.id === fileId) && (
+                        <option value={fileId}>Выбранный файл · {fileId}</option>
+                      )}
+                      {files.data?.items.map((f) => (
                         <option key={f.id} value={f.id}>
                           {f.filename}
                         </option>
                       ))}
-                  </select>
-                </label>
+                    </select>
+                  </label>
+                  <ErrorMessage error={files.error} />
+                  <ArchivePages query={files} label="Страницы файлов отчёта" />
+                </>
               )}
               <ErrorMessage error={save.error} />
               <button className="primary" disabled={save.pending}>

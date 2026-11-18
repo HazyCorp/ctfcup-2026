@@ -29,6 +29,31 @@ export function useHistoryRows(path: string, search?: string) {
   });
 }
 
+export function useArchivePage(path: string) {
+  const { api, organizationId } = useApi();
+  const scope = JSON.stringify([organizationId, path]);
+  const [navigation, setNavigation] = useState({ scope, cursors: [''] });
+  const cursors = navigation.scope === scope ? navigation.cursors : [''];
+  const cursor = cursors[cursors.length - 1];
+  const result = useQuery({
+    queryKey: [organizationId, path, 'page', cursor],
+    queryFn: () => {
+      const params = new URLSearchParams({ limit: '50' });
+      if (cursor) params.set('cursor', cursor);
+      return api<{ items: Row[]; next_cursor?: string }>(
+        `/api/${path}${path.includes('?') ? '&' : '?'}${params}`,
+      );
+    },
+    refetchInterval: 15000,
+  });
+  const next = result.data?.next_cursor;
+  return {
+    ...result,
+    previousPage: cursor ? () => setNavigation({ scope, cursors: cursors.slice(0, -1) }) : undefined,
+    nextPage: next ? () => setNavigation({ scope, cursors: [...cursors, next] }) : undefined,
+  };
+}
+
 export function useRow(path: string, id: string) {
   const { api, organizationId } = useApi();
   return useQuery({

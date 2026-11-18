@@ -1,4 +1,3 @@
-import { OwnerRecovery } from './OwnerRecovery';
 import { notifySessionChange } from '../session';
 import { useState, type FormEvent } from 'react';
 import { useApi } from '../api';
@@ -72,7 +71,6 @@ export function Profile({ user }: { user: any }) {
           {pending ? 'Сохранение…' : 'Изменить пароль'}
         </button>
       </form>
-      {!user.must_change_password && !pending && <OwnerRecovery />}
     </section>
   );
 }

@@ -21,6 +21,33 @@
 
 (defn- read! [dir filename] (str/trim (slurp (io/file dir filename))))
 
+(defn- prepare-attachment-key! [app ensure-file!]
+  ;; Keep the surviving API copy intact until the restored database and an
+  ;; authenticated historical object can confirm its identity.
+  (let [name "s3-encryption-key"
+        master (io/file app name)
+        projected (io/file app "views" "api" name)
+        read-key (fn [file]
+                   (when (.isFile file)
+                     (let [key (str/lower-case (str/trim (slurp file)))]
+                       (when-not (re-matches #"[0-9a-f]{64}" key)
+                         (throw (ex-info "Invalid attachment key; restore s3-encryption-key from backup"
+                                         {:code :invalid-attachment-key})))
+                       key)))
+        canonical (read-key master)
+        copy (read-key projected)]
+    (cond
+      (and canonical copy (not= canonical copy))
+      (throw (ex-info "Conflicting attachment key copies; restore the verified key from backup"
+                      {:code :conflicting-attachment-keys}))
+
+      canonical master
+      copy (ensure-file! app name (constantly copy))
+      (.exists (io/file app "s3-access-key"))
+      (throw (ex-info "Existing attachment credentials have no encryption key; restore s3-encryption-key from backup"
+                      {:code :missing-attachment-key}))
+      :else (ensure-file! app name #(random-hex 32)))))
+
 (defn prepare-secrets!
   [config ensure-file!]
   (let [app (:secrets-dir config)
@@ -32,11 +59,11 @@
     (doseq [n ["nats-outbox-password" "nats-ingest-password" "nats-simulator-password" "nats-health-password"
                "metrics-token"]]
       (ensure-file! app n #(random-hex 32)))
+    (prepare-attachment-key! app ensure-file!)
     (ensure-file! app "s3-cleanup-access-key" #(str "GK" (random-hex 12)))
     (ensure-file! app "s3-cleanup-secret-key" #(random-hex 32))
     (ensure-file! app "s3-access-key" #(str "GK" (random-hex 12)))
     (ensure-file! app "s3-secret-key" #(random-hex 32))
-    (ensure-file! app "s3-encryption-key" #(random-hex 32))
     (ensure-file!
      infra
      "garage.toml"
@@ -109,9 +136,18 @@
                      [{:id (:id node) :zone "local" :capacity 10737418240 :tags ["portal"]}]})
         (admin-call config "POST" "ApplyClusterLayout" {:version (inc (:version layout))}))))
   (let [buckets (admin-call config "GET" "ListBuckets" nil)
-        bucket (or (some #(when (some #{"portal-attachments"} (:globalAliases %)) %) buckets)
+        existing (some #(when (some #{"portal-attachments"} (:globalAliases %)) %) buckets)
+        bucket (or existing
                    (admin-call config "POST" "CreateBucket" {:globalAlias "portal-attachments"}))
-        keys (set (map :id (admin-call config "GET" "ListKeys" nil)))]
+        keys (set (map :id (admin-call config "GET" "ListKeys" nil)))
+        previous (when (and existing (:first-storage-bootstrap? config))
+                   (admin-call config "GET" (str "GetBucketInfo?id=" (:id bucket)) nil))]
+    ;; Install defaults before authorizing a fresh bucket. A restored database
+    ;; may lack its ready marker even when Garage already serves an unlimited bucket.
+    (when (or (nil? existing) (and previous (empty? (:keys previous))
+                                   (not-any? some? (vals (:quotas previous)))))
+      (admin-call config "POST" (str "UpdateBucket?id=" (:id bucket))
+                  {:quotas {:maxSize 8589934592 :maxObjects 100000}}))
     (doseq [[prefix name read?] [["s3" "portal-attachments" true]
                                  ["s3-cleanup" "portal-attachment-cleanup" false]]]
       (let [stored-key (read! (:secrets-dir config) (str prefix "-access-key"))
@@ -121,11 +157,10 @@
                       {:accessKeyId access-key
                        :secretAccessKey (read! (:secrets-dir config) (str prefix "-secret-key"))
                        :name name}))
+        (admin-call config "POST" "DenyBucketKey"
+                    {:bucketId (:id bucket) :accessKeyId access-key
+                     :permissions {:read (not read?) :write false :owner true}})
         (admin-call config "POST" "AllowBucketKey"
                     {:bucketId (:id bucket) :accessKeyId access-key
                      :permissions {:read read? :write true :owner false}})))
-    (admin-call config
-                "POST"
-                (str "UpdateBucket?id=" (:id bucket))
-                {:quotas {:maxSize 8589934592 :maxObjects 100000}})
     {:garage "ready"}))

@@ -1,9 +1,9 @@
 import { type FormEvent } from 'react';
 import { useApi } from '../api';
-import { useRows, useSave } from '../hooks/queries';
+import { useArchivePage, useSave } from '../hooks/queries';
 import { type Row } from '../types';
 import { Badge, ErrorMessage } from '../ui';
-import { Loading } from './page';
+import { ArchivePages, Loading } from './page';
 
 export function Attachments({
   owner,
@@ -15,7 +15,7 @@ export function Attachments({
   onUploaded?: (r: Row) => void;
 }) {
   const { api, request } = useApi();
-  const q = useRows(`files?owner_type=${owner}&owner_id=${id}`);
+  const q = useArchivePage(`files?owner_type=${owner}&owner_id=${id}`);
   const save = useSave();
 
   async function upload(e: FormEvent<HTMLFormElement>) {
@@ -77,6 +77,7 @@ export function Attachments({
           </article>
         ))}
       </div>
+      <ArchivePages query={q} label="Страницы вложений" />
       <form onSubmit={upload} style={{ marginTop: 12 }}>
         <label>
           Добавить файл (до 20 МБ)
