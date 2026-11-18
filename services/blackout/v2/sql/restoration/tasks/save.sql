@@ -113,9 +113,9 @@ BEGIN
             PERFORM fail(409,'resource_inactive');
         END IF;
 
-        INSERT INTO restoration_requirements(task_id,warehouse_id,material_id,quantity,unit_cost)
+        INSERT INTO restoration_requirements(task_id,warehouse_id,material_id,quantity,unit_cost,resource_labels)
         VALUES(rid,(w->>'id')::uuid,(n->>'id')::uuid,restoration_number(item,'quantity',0.001,100000000,3),
-            (n->>'unit_cost')::numeric);
+            (n->>'unit_cost')::numeric,restoration_stock_labels((w->>'id')::uuid,(n->>'id')::uuid));
     END LOOP;
 
     CALL restoration_touch(plan_id);

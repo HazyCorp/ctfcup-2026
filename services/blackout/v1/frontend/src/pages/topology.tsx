@@ -1,3 +1,4 @@
+import { useCurrentTelemetry } from '../hooks/current-telemetry';
 import {
   addEdge,
   applyEdgeChanges,
@@ -22,7 +23,7 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
   const q = useHistoryRows('topology');
   const assets = useRows('assets');
   const districts = useRows('districts');
-  const telemetry = useRows('telemetry');
+  const telemetry = useCurrentTelemetry();
   const [selected, setSelected] = useState('');
   const [draft, setDraft] = useState<{ id: string; version: number } | 'new' | null>(null);
   const [district, setDistrict] = useState('');
@@ -210,7 +211,7 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
         <Network
           assets={assets.data?.items || []}
           graph={graph}
-          telemetry={telemetry.data?.items || []}
+          telemetry={telemetry}
         />
       )}
       <ErrorMessage error={save.error} />

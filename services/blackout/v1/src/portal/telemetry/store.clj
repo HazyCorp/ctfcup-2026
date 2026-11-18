@@ -1,6 +1,7 @@
 (ns portal.telemetry.store
   (:require [portal.json :as json]
             [clojure.walk :as walk]
+            [portal.workorders.service :as workorders]
             [next.jdbc :as jdbc]
             [portal.db :as db]
             [portal.domain-support :as d]
@@ -134,7 +135,7 @@
   (jdbc/with-transaction [tx history-ds]
     (let
       [{:keys [organization-id asset-id source-id interval-kind bucket sample-count sum-value
-               min-value max-value unit]}
+               min-value max-value]}
        row
        old
        (db/execute-one!
@@ -143,17 +144,18 @@
          asset-id source-id interval-kind (Timestamp/from bucket)])
        delta (- sample-count (or (:sample-count old) 0))
        delta-sum (- sum-value (or (:sum-value old) 0.0))
-       unit (or (:unit old) unit "")]
+       ;; Keep the original receipt key for idempotent late additions.
+       unit (or (:unit old) "")]
       (when (neg? delta)
         (throw (ex-info "Legacy aggregate was reduced during migration"
                         {:code :legacy-history-changed})))
       (when (pos? delta)
         (db/execute!
          tx
-         ["INSERT INTO telemetry_aggregates(organization_id,asset_id,source_id,interval_kind,bucket,unit,sample_count,sum_value,min_value,max_value,quality_rank)
-                         VALUES (?,?,?,?,?,?,?,?,?,?,1) ON CONFLICT(asset_id,source_id,interval_kind,bucket,unit) DO UPDATE SET
+         ["INSERT INTO telemetry_aggregates(organization_id,asset_id,source_id,interval_kind,bucket,unit,sample_count,sum_value,min_value,max_value,quality_rank,unit_verified)
+                         VALUES (?,?,?,?,?,?,?,?,?,?,1,false) ON CONFLICT(asset_id,source_id,interval_kind,bucket,unit) DO UPDATE SET
                          sample_count=telemetry_aggregates.sample_count+excluded.sample_count,sum_value=telemetry_aggregates.sum_value+excluded.sum_value,
-                         min_value=least(telemetry_aggregates.min_value,excluded.min_value),max_value=greatest(telemetry_aggregates.max_value,excluded.max_value),quality_rank=greatest(telemetry_aggregates.quality_rank,1)"
+                         min_value=least(telemetry_aggregates.min_value,excluded.min_value),max_value=greatest(telemetry_aggregates.max_value,excluded.max_value),quality_rank=greatest(telemetry_aggregates.quality_rank,1),unit_verified=false"
           organization-id asset-id source-id interval-kind (Timestamp/from bucket) unit delta
           delta-sum min-value max-value])
         (db/execute!
@@ -240,7 +242,7 @@
                  copied 0]
             (let
               [query
-               "SELECT a.*,c.unit FROM telemetry_aggregates a LEFT JOIN telemetry_current c ON c.asset_id=a.asset_id AND c.source_id=a.source_id WHERE ((a.interval_kind='minute' AND a.bucket>=now()-(?::int * interval '1 day')) OR (a.interval_kind='hour' AND a.bucket>=now()-(?::int * interval '1 day')))"
+               "SELECT a.* FROM telemetry_aggregates a WHERE ((a.interval_kind='minute' AND a.bucket>=now()-(?::int * interval '1 day')) OR (a.interval_kind='hour' AND a.bucket>=now()-(?::int * interval '1 day')))"
                batch
                (db/execute!
                 app
@@ -268,17 +270,51 @@
           :aggregate-records aggregate-count
           :source-tables-preserved true})))))
 
-(defn latest
-  [ds member]
-  (let [[scope & params] (org/district-scope member "district_id")]
-    (db/execute!
-     ds
-     (into
-      [(str
-        "SELECT *, (received_at < now()-interval '30 seconds' OR measured_at < now()-interval '30 seconds') AS stale FROM telemetry_current WHERE organization_id=? AND "
-        scope
-        " ORDER BY asset_id,source_id LIMIT 1000") (:organization-id member)]
-      params))))
+(defn- overview [tx member]
+  (let [[scope & districts] (org/district-scope member "district_id")
+        where (str " WHERE organization_id=? AND " scope)
+        params (cons (:organization-id member) districts)
+        crew? (workorders/crew-only? member)
+        counts (db/execute-one! tx
+                 (into [(str "SELECT (SELECT count(*) FROM assets" where ") AS assets,"
+                             "(SELECT count(*) FROM incidents" where " AND status<>'resolved') AS incidents,"
+                             "(SELECT count(*) FROM workorders" where " AND status NOT IN ('closed','cancelled')"
+                             (when crew? " AND assignee_id=?") ") AS workorders,"
+                             "count(*) FILTER (WHERE least(received_at,measured_at)+interval '30 seconds'<now()) AS stale,"
+                             "min(least(received_at,measured_at)+interval '30 seconds') FILTER "
+                             "(WHERE least(received_at,measured_at)+interval '30 seconds'>=now()) AS next_stale_at "
+                             "FROM telemetry_current" where
+                             " AND EXISTS (SELECT 1 FROM assets a WHERE a.id=telemetry_current.asset_id"
+                             " AND a.organization_id=telemetry_current.organization_id AND a.district_id=telemetry_current.district_id)")]
+                       (concat params params params (when crew? [(:user-id member)]) params)))]
+    {:counts counts
+     :attention (db/execute! tx
+                  (into [(str "SELECT id,title,priority,status,created_at FROM incidents" where
+                              " AND status<>'resolved' ORDER BY created_at DESC,id LIMIT 50")] params))}))
+
+(defn latest [ds member query]
+  (let [[scope & districts] (org/district-scope member "t.district_id")
+        limit (d/page-size query 1000 1000)
+        cursor (get query "cursor")
+        [_ asset source] (when (string? cursor)
+                           (re-matches #"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\|([A-Za-z0-9_-]{1,64})" cursor))]
+    (when (and cursor (nil? source)) (d/fail! 400 :invalid-cursor "Некорректный курсор измерений"))
+    (jdbc/with-transaction [tx ds {:read-only true :isolation :repeatable-read}]
+      (let [rows (db/execute! tx
+                   (into [(str "SELECT t.*,least(t.received_at,t.measured_at)<now()-interval '30 seconds' AS stale,"
+                               "left(a.designation,120) AS designation FROM telemetry_current t JOIN assets a "
+                               "ON a.id=t.asset_id AND a.organization_id=t.organization_id AND a.district_id=t.district_id "
+                               "WHERE t.organization_id=? AND " scope
+                               (when source " AND (t.asset_id,t.source_id)>(?,?)")
+                               " ORDER BY t.asset_id,t.source_id LIMIT ?")]
+                         (concat [(:organization-id member)] districts (when source [(d/uuid asset) source]) [(inc limit)])))
+            items (vec (take limit rows))
+            more? (> (count rows) limit)
+            last-row (peek items)
+            at (:at (db/execute-one! tx ["SELECT now() AS at"]))]
+        (cond-> {:items items :truncated more? :as-of at}
+          more? (assoc :next-cursor (str (:asset-id last-row) "|" (:source-id last-row)))
+          (= "overview" (get query "view")) (merge (overview tx member)))))))
 
 (defn purge-history-receipts!
   ([history-ds] (purge-history-receipts! history-ds {}))
@@ -301,21 +337,21 @@
         from (if-let [value (get query "from")]
                (d/instant! value)
                (.minusSeconds to 900))
-        seconds (.getSeconds (Duration/between from to))
+        duration (Duration/between from to)
         requested (get query "resolution" "auto")
         resolution (if (= requested "auto")
-                     (cond (and (<= seconds 900)
+                     (cond (and (not (pos? (.compareTo duration (Duration/ofMinutes 15))))
                                 (not (.isBefore from (.minusSeconds now (get horizons "raw")))))
                            "raw"
-                           (and (<= seconds 604800)
+                           (and (not (pos? (.compareTo duration (Duration/ofDays 7))))
                                 (not (.isBefore from (.minusSeconds now (get horizons "minute")))))
                            "minute"
                            :else "hour")
                      requested)
         max-seconds (get horizons resolution)]
     (when-not (and max-seconds
-                   (pos? seconds)
-                   (<= seconds max-seconds)
+                   (.isAfter to from)
+                   (not (.isAfter to (.plusSeconds from max-seconds)))
                    (not (.isAfter to (.plusSeconds now 300)))
                    (not (.isBefore from (.minusSeconds now (+ max-seconds 60)))))
       (d/fail! 400 :invalid-interval "Некорректный интервал или разрешение графика"))
@@ -327,23 +363,31 @@
    (let
      [asset (d/entity! app-ds member "assets" asset-id)
       {:keys [from to resolution] :as interval} (interval! query cfg)
-      limit (if (= resolution "raw") 1000 10000)
+      raw? (= resolution "raw")
+      limit (if raw? 1000 10000)
+      bounds (when-not raw?
+               ;; All historian connections use UTC for date_trunc when persisting buckets.
+               (let [step (if (= resolution "minute") ChronoUnit/MINUTES ChronoUnit/HOURS)
+                     end (.truncatedTo to step)]
+                 {:bucket-from (.truncatedTo from step)
+                  :bucket-to (if (= end to) end (.plus end 1 step))}))
       rows
-      (if (= resolution "raw")
+      (if raw?
         (db/execute!
          history-ds
          ["SELECT value,unit,quality,measured_at,received_at,source_id,epoch,sequence,event_id FROM telemetry_history
                                         WHERE organization_id=? AND asset_id=? AND received_at>now()-(?::int * interval '1 day') AND measured_at>=? AND measured_at<?
-                                        ORDER BY measured_at DESC,received_at DESC LIMIT 1001"
+                                        ORDER BY measured_at DESC,received_at DESC,event_id LIMIT 1001"
           (:organization-id member) (:id asset) (:raw-days (config/telemetry-retention cfg))
           (Timestamp/from from) (Timestamp/from to)])
         (db/execute!
          history-ds
-         ["SELECT sum_value/sample_count AS value,unit,
+         ["SELECT sum_value/sample_count AS value,min_value,max_value,'sample_mean' AS aggregation,
+                                        CASE WHEN unit_verified THEN unit ELSE '' END AS unit,unit_verified,
                                         CASE quality_rank WHEN 0 THEN 'good' WHEN 1 THEN 'uncertain' WHEN 2 THEN 'bad' ELSE 'invalid' END AS quality,
                                         bucket AS measured_at,source_id,sample_count FROM telemetry_aggregates
-                                        WHERE organization_id=? AND asset_id=? AND interval_kind=? AND bucket>=date_trunc(?,?::timestamptz) AND bucket<?
-                                        ORDER BY bucket DESC,source_id LIMIT 10001"
-          (:organization-id member) (:id asset) resolution resolution (Timestamp/from from)
-          (Timestamp/from to)]))]
-     (assoc interval :items (vec (take limit rows)) :truncated (> (count rows) limit)))))
+                                        WHERE organization_id=? AND asset_id=? AND interval_kind=? AND bucket>=? AND bucket<?
+                                        ORDER BY bucket DESC,source_id,telemetry_aggregates.unit LIMIT 10001"
+          (:organization-id member) (:id asset) resolution (Timestamp/from (:bucket-from bounds))
+          (Timestamp/from (:bucket-to bounds))]))]
+     (assoc (merge interval bounds) :items (vec (take limit rows)) :truncated (> (count rows) limit)))))

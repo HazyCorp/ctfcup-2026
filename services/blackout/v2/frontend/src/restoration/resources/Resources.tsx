@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { date, Empty, ErrorMessage } from '../../ui';
+import { date, Empty } from '../../ui';
 import { type Access, type Directory, type Row } from '../shared/types';
+import { useArchivePage } from '../../portal/shared/queries';
+import { ArchivePages } from '../../portal/shared/Loading';
 import { useData } from '../shared/queries';
-import { QueryState, Status } from '../shared/presentation';
+import { DirectoryChoices, QueryState, Status } from '../shared/presentation';
 import { resourceEditor } from '../shared/permissions';
 import { units, vehicleKinds } from '../shared/labels';
 import { money } from '../shared/format';
@@ -15,18 +17,13 @@ export function Resources({ directory, can }: Access & { directory: Directory })
   const [search, setSearch] = useState('');
   const [edit, setEdit] = useState<Row | null | undefined>();
 
-  const query = useData('/' + kind);
-
-  const rows: Row[] = (query.data?.items || []).filter(
-    (r: Row) =>
-      (!district || r.district_id === district) &&
-      (r.name + ' ' + (r.sku || '') + ' ' + (r.registration || ''))
-        .toLowerCase()
-        .includes(search.toLowerCase()),
-  );
-  const findDistrict = (id: string) => directory.districts.find((d) => d.id === id)?.name;
+  const filters = new URLSearchParams({ view: 'list', district_id: district, q: search });
+  const query = useArchivePage('restoration/' + kind + '?' + filters);
+  const detail = useData('/' + kind + '/' + edit?.id, !!edit);
+  const rows = query.data?.items || [];
+  const findDistrict = (id: string) => directory.districts.find((d) => d.id === id)?.name || id;
   const findMember = (id: string) =>
-    directory.members.find((d) => d.id === id)?.display_name || '—';
+    directory.members.find((d) => d.id === id)?.display_name || id || '—';
 
   return (
     <>
@@ -50,6 +47,7 @@ export function Resources({ directory, can }: Access & { directory: Directory })
             aria-pressed={kind === k}
             onClick={() => {
               setKind(k);
+              setEdit(undefined);
               setSearch('');
             }}
           >
@@ -61,6 +59,7 @@ export function Resources({ directory, can }: Access & { directory: Directory })
       <div className="toolbar">
         <input
           aria-label="Поиск ресурсов"
+          maxLength={200}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Название, артикул, госномер"
@@ -80,6 +79,7 @@ export function Resources({ directory, can }: Access & { directory: Directory })
         </select>
       </div>
 
+      <DirectoryChoices directory={directory} kinds={['districts', 'members']} />
       <QueryState query={query}>
         {rows.length ? (
           <div className="table-wrap">
@@ -176,12 +176,13 @@ export function Resources({ directory, can }: Access & { directory: Directory })
         )}
       </QueryState>
 
-      <ErrorMessage error={query.error} />
-      {edit !== undefined && (
+      <ArchivePages query={query} label="Страницы ресурсов" />
+      {edit && !detail.data && <QueryState query={detail}><></></QueryState>}
+      {(edit === null || (edit && detail.data)) && (
         <ResourceForm
           key={kind + (edit?.id || 'new')}
           kind={kind}
-          row={edit || undefined}
+          row={edit ? detail.data : undefined}
           directory={directory}
           close={() => setEdit(undefined)}
         />

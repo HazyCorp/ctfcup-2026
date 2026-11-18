@@ -23,9 +23,20 @@ BEGIN
     END IF;
 
     SELECT coalesce(jsonb_agg(to_jsonb(r)),'[]') INTO rows FROM (
-        SELECT l.*,w.name AS warehouse_name,n.name AS material_name,n.unit,u.display_name AS actor_name
+        SELECT l.*,coalesce(l.resource_labels->>'warehouse_name',w.name) AS warehouse_name,
+            coalesce(l.resource_labels->>'material_name',n.name) AS material_name,
+            coalesce(l.resource_labels->>'sku',n.sku) AS sku,coalesce(l.resource_labels->>'unit',n.unit) AS unit,
+            l.resource_labels IS NULL AS labels_from_directory,u.display_name AS actor_name,
+            peer.warehouse_id AS peer_warehouse_id,
+            coalesce(peer.resource_labels->>'warehouse_name',pw.name) AS peer_warehouse_name,
+            peer.id IS NOT NULL AND peer.resource_labels IS NULL AS peer_labels_from_directory
         FROM restoration_ledger l JOIN restoration_warehouses w ON w.id=l.warehouse_id
           JOIN restoration_materials n ON n.id=l.material_id JOIN users u ON u.id=l.actor_id
+          LEFT JOIN restoration_ledger peer ON peer.kind IN ('transfer_in','transfer_out')
+            AND peer.kind=CASE l.kind WHEN 'transfer_out' THEN 'transfer_in' WHEN 'transfer_in' THEN 'transfer_out' END
+            AND (peer.organization_id,peer.actor_id,peer.operation_id,peer.material_id,peer.district_id)=
+                (l.organization_id,l.actor_id,l.operation_id,l.material_id,l.district_id)
+          LEFT JOIN restoration_warehouses pw ON pw.id=peer.warehouse_id
         WHERE l.organization_id=(m->>'organization_id')::uuid AND visible(m,l.district_id)
           AND (wid IS NULL OR l.warehouse_id=wid) AND (mid IS NULL OR l.material_id=mid)
           AND (pid IS NULL OR l.plan_id=pid) AND (l.created_at,l.id)<(before_time,before_id)

@@ -5,7 +5,7 @@ BEGIN
         SELECT t.*,
             ARRAY(SELECT d.predecessor_id FROM restoration_dependencies d
                 WHERE d.task_id=t.id ORDER BY d.predecessor_id) AS dependencies,
-            ARRAY(SELECT r FROM restoration_requirements r
+            ARRAY(SELECT to_jsonb(r)-'resource_labels' FROM restoration_requirements r
                 WHERE r.task_id=t.id ORDER BY r.id) AS requirements
         FROM restoration_tasks t WHERE t.plan_id=$1
     ) task);

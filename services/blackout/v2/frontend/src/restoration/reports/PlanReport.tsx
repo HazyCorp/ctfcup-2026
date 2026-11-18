@@ -4,13 +4,29 @@ import { date, ErrorMessage } from '../../ui';
 import { type Row } from '../shared/types';
 import { Status, QueryState } from '../shared/presentation';
 import { useData, root } from '../shared/queries';
-import { units } from '../shared/labels';
-import { quantity, money, download } from '../shared/format';
+import { useArchivePage } from '../../portal/shared/queries';
+import { ArchivePages } from '../../portal/shared/Loading';
+import { quantity, money, download, requirementLabel } from '../shared/format';
+
+function MaterialSources({ planId, materialId }: { planId: string; materialId: string }) {
+  const page = useArchivePage('restoration/plans/' + planId + '/report?material_id=' + materialId);
+  return (
+    <QueryState query={page}>
+      <ul>
+        {page.data?.items.map((s) => (
+          <li key={s.id}>Работа {s.sequence} · {requirementLabel(s)} · расход {quantity(s.consumed)}</li>
+        ))}
+      </ul>
+      <ArchivePages query={page} label="Страницы расхода материала" chronological={false} />
+    </QueryState>
+  );
+}
 
 export function PlanReport({ planId }: { planId: string }) {
   const { request } = useApi();
   const query = useData('/plans/' + planId + '/report');
 
+  const [material, setMaterial] = useState('');
   const [error, setError] = useState<unknown>();
 
   async function exportFile() {
@@ -90,10 +106,12 @@ export function PlanReport({ planId }: { planId: string }) {
                   {report.materials.map((r: Row) => (
                     <tr key={r.id}>
                       <td>
-                        {r.name}
-                        <small className="restore-cell-note">
-                          {r.sku} · {units[r.unit]}
-                        </small>
+                        <button type="button" aria-expanded={material === r.id}
+                          onClick={() => setMaterial(material === r.id ? '' : r.id)}>
+                          {r.name} · {r.sku}
+                        </button>
+                        {r.labels_from_directory && <small>Включает обозначения из текущего справочника</small>}
+                        {material === r.id && <MaterialSources planId={planId} materialId={r.id} />}
                       </td>
                       <td>{quantity(r.planned_quantity)}</td>
                       <td>{quantity(r.consumed_quantity)}</td>
@@ -177,7 +195,7 @@ export function PlanReport({ planId }: { planId: string }) {
                       {t.accepted_by_name || '—'}
                       <small className="restore-cell-note">{date(t.accepted_at)}</small>
                     </td>
-                    <td>{quantity(t.delay_minutes)}</td>
+                    <td>{t.delay_minutes == null ? '—' : quantity(t.delay_minutes)}</td>
                   </tr>
                 ))}
               </tbody>

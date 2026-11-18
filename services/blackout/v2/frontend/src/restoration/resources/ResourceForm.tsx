@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DirectoryChoices } from '../shared/presentation';
 import { Modal } from '../../ui';
 import { type Directory, type Row } from '../shared/types';
 import { Form } from '../shared/Form';
@@ -57,6 +58,7 @@ export function ResourceForm({
   return (
     <Modal title={(row ? 'Изменить ' : 'Добавить ') + singular[kind]} close={close}>
       <Form operation={operation} submit={save} button="Сохранить ресурс">
+        <DirectoryChoices directory={directory} kinds={['districts', 'members']} />
         <Select
           label="Район"
           name="district_id"

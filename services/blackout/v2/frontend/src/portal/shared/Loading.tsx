@@ -19,14 +19,15 @@ export function OlderRecords({ query }: {
   );
 }
 
-export function ArchivePages({ query, label }: {
+export function ArchivePages({ query, label, chronological = true }: {
   query: { previousPage?: () => void; nextPage?: () => void };
   label: string;
+  chronological?: boolean;
 }) {
   return (query.previousPage || query.nextPage) && (
     <nav className="actions" aria-label={label}>
-      {query.previousPage && <button type="button" onClick={query.previousPage}>Более новые записи</button>}
-      {query.nextPage && <button type="button" onClick={query.nextPage}>Более ранние записи</button>}
+      {query.previousPage && <button type="button" onClick={query.previousPage}>{chronological ? 'Более новые записи' : 'Назад'}</button>}
+      {query.nextPage && <button type="button" onClick={query.nextPage}>{chronological ? 'Более ранние записи' : 'Далее'}</button>}
     </nav>
   );
 }

@@ -1,3 +1,4 @@
+import { useCurrentTelemetry } from '../hooks/current-telemetry';
 import { Network } from '../components/network';
 import { heading } from '../components/page';
 import { Table } from '../components/table';
@@ -6,33 +7,21 @@ import { Badge, date, ErrorMessage } from '../ui';
 
 export function Overview({ navigate }: { navigate: (p: string) => void }) {
   const assets = useRows('assets');
-  const incidents = useRows('incidents');
-  const orders = useRows('workorders');
-  const telemetry = useRows('telemetry');
+  const telemetry = useCurrentTelemetry(true);
   const topology = useRows('topology?status=published');
-  const ts = telemetry.data?.items || [];
-  const as = assets.data?.items || [];
-  const ins = incidents.data?.items || [];
-  const ws = orders.data?.items || [];
+  const page = telemetry.available ? telemetry.page : undefined;
+  const missing = telemetry.loading ? '…' : '—';
 
   return (
     <>
       {heading('Обзор сети')}
-      <ErrorMessage error={assets.error || incidents.error || orders.error || topology.error} />
+      <ErrorMessage error={assets.error || topology.error || telemetry.error} />
       <div className="stats">
         {[
-          ['Объектов оборудования', assets.isPending ? '…' : as.length],
-          [
-            'Открытых аварий',
-            incidents.isPending ? '…' : ins.filter((i) => i.status !== 'resolved').length,
-          ],
-          [
-            'Нарядов в работе',
-            orders.isPending
-              ? '…'
-              : ws.filter((w) => !['closed', 'cancelled'].includes(w.status)).length,
-          ],
-          ['Устаревших измерений', telemetry.isPending ? '…' : ts.filter((t) => t.stale).length],
+          ['Объектов оборудования', page?.counts?.assets ?? missing],
+          ['Открытых аварий', page?.counts?.incidents ?? missing],
+          ['Нарядов в работе', page?.counts?.workorders ?? missing],
+          ['Устаревших измерений', telemetry.staleCount ?? missing],
         ].map(([label, value]) => (
           <div className="stat" key={label}>
             <strong>{value}</strong>
@@ -40,21 +29,25 @@ export function Overview({ navigate }: { navigate: (p: string) => void }) {
           </div>
         ))}
       </div>
+      {page?.truncated && (
+        <p className="muted">На схеме показаны первые {page.items.length} измерений сети.
+          {' '}Счётчики рассчитаны по всем доступным записям на {date(page.as_of)}.</p>
+      )}
       <div className="section-heading">
         <h2>Физическая схема</h2>
         <button onClick={() => navigate('topology')}>Открыть схему</button>
       </div>
       <Network
-        assets={as}
+        assets={assets.data?.items || []}
         graph={topology.data?.items[0]}
-        telemetry={ts}
+        telemetry={telemetry}
       />
       <div className="section-heading">
         <h2>Требуют внимания</h2>
         <button onClick={() => navigate('incidents')}>Все аварии</button>
       </div>
-      <Table
-        rows={ins.filter((i) => i.status !== 'resolved')}
+      {page && <Table
+        rows={page.attention || []}
         columns={[
           ['title', 'Авария'],
           ['priority', 'Приоритет', (r) => <Badge value={r.priority} />],
@@ -62,7 +55,10 @@ export function Overview({ navigate }: { navigate: (p: string) => void }) {
           ['created_at', 'Зарегистрирована', (r) => date(r.created_at)],
         ]}
         onSelect={() => navigate('incidents')}
-      />
+      />}
+      {page?.counts && page.counts.incidents > (page.attention?.length || 0) && (
+        <p>Показаны последние {page.attention?.length} открытых аварий из {page.counts.incidents}.</p>
+      )}
     </>
   );
 }

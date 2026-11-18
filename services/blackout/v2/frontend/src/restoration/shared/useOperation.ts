@@ -34,7 +34,11 @@ export function useOperation() {
       });
 
       last.current = null;
-      await query.invalidateQueries({ queryKey: ['restoration', organizationId] });
+      await Promise.all([
+        query.invalidateQueries({ queryKey: ['restoration', organizationId] }),
+        query.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] === organizationId &&
+          typeof queryKey[1] === 'string' && queryKey[1].startsWith('restoration/') }),
+      ]);
 
       return result;
     } catch (e) {

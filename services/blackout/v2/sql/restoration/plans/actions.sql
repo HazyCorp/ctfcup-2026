@@ -10,6 +10,7 @@ DECLARE
     comment text=optional_text(b,
     'comment',10000);
     uid uuid=(m->>'user_id')::uuid;
+    approval_id uuid;
     operation_id uuid=(b->>'command_id')::uuid;
     r record;
 
@@ -55,7 +56,8 @@ BEGIN
             CALL restoration_stock_delta(m,r.warehouse_id,r.material_id,plan_id,r.task_id,'reserve',
                 r.quantity,0,r.quantity,'Согласование плана',operation_id);
 
-            UPDATE restoration_requirements SET reserved=r.quantity WHERE id=r.id;
+            UPDATE restoration_requirements SET reserved=r.quantity,
+                resource_labels=restoration_stock_labels(r.warehouse_id,r.material_id) WHERE id=r.id;
         END LOOP;
 
         UPDATE restoration_plans SET status='approved',approver_id=uid,approved_at=now(),
@@ -149,7 +151,12 @@ BEGIN
         -- to the response since the remaining writes only touch plan metadata.
         snapshot=restoration_snapshot(plan_id);
         INSERT INTO restoration_approvals(plan_id,revision,actor_id,decision,comment,snapshot)
-          VALUES(plan_id,(p->>'revision')::integer,uid,decision,comment,snapshot);
+          VALUES(plan_id,(p->>'revision')::integer,uid,decision,comment,snapshot) RETURNING id INTO approval_id;
+        INSERT INTO restoration_approval_stock(approval_id,task_id,labels)
+            SELECT approval_id,n.task_id,jsonb_object_agg(n.id,jsonb_build_object(
+                'resource_labels',restoration_stock_labels(n.warehouse_id,n.material_id),'labels_source','decision'))
+            FROM restoration_requirements n JOIN restoration_tasks t ON t.id=n.task_id
+            WHERE t.plan_id=$2 GROUP BY n.task_id;
     END IF;
 
     CALL restoration_touch(plan_id,false);

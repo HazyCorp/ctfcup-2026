@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 import { ErrorMessage } from '../../ui';
+import type { Directory, DirectoryKind } from './types';
 import { stateNames } from './labels';
 
 export function Status({ value }: { value: string }) {
@@ -40,4 +41,24 @@ export function TaskProgress({ value, text = true }: { value: number; text?: boo
       {text && <span>{value}%</span>}
     </span>
   );
+}
+
+const directoryNames: Record<DirectoryKind, string> = {
+  districts: 'районы', members: 'сотрудники', assets: 'оборудование', incidents: 'аварии',
+  crews: 'бригады', vehicles: 'техника', materials: 'материалы', warehouses: 'склады',
+};
+
+export function DirectoryChoices({ directory, kinds }: { directory: Directory; kinds: DirectoryKind[] }) {
+  return <>{kinds.map((kind) => {
+    const page = directory.pages[kind];
+    if (!page?.next && !page?.error) return null;
+    return (
+      <div key={kind}>
+        <ErrorMessage error={page.error} />
+        <button type="button" disabled={page.pending} onClick={page.error ? page.retry : page.next}>
+          {page.error ? 'Повторить загрузку' : 'Загрузить ещё'} · {directoryNames[kind]}
+        </button>
+      </div>
+    );
+  })}</>;
 }

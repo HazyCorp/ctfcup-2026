@@ -3,9 +3,10 @@ import { Modal } from '../../ui';
 import { type Access, type Directory, type Row } from '../shared/types';
 import { Form } from '../shared/Form';
 import { Select, NumberField } from '../shared/fields';
-import { useData } from '../shared/queries';
+import { useArchivePage } from '../../portal/shared/queries';
+import { ArchivePages } from '../../portal/shared/Loading';
 import { useOperation } from '../shared/useOperation';
-import { QueryState } from '../shared/presentation';
+import { DirectoryChoices, QueryState } from '../shared/presentation';
 import { units } from '../shared/labels';
 import { quantity } from '../shared/format';
 
@@ -22,15 +23,17 @@ export function StockForm({
     initial?.warehouse_id || directory.warehouses.find((w) => w.active)?.id || '',
   );
 
-  const selected = directory.warehouses.find((w) => w.id === warehouse);
+  const warehouses = directory.warehouses.filter((w) => w.active);
+  if (initial && !directory.warehouses.some((w) => w.id === initial.warehouse_id))
+    warehouses.push({ id: initial.warehouse_id, name: initial.warehouse_name, district_id: initial.district_id });
+  const selected = warehouses.find((w) => w.id === warehouse);
   const materials = directory.materials.filter(
     (m) => m.active && m.district_id === selected?.district_id,
   );
-  const targets = directory.warehouses.filter(
-    (w) => w.active && w.id !== warehouse && w.district_id === selected?.district_id,
-  );
-
-  const stock = useData('/stock?warehouse_id=' + warehouse, !!warehouse);
+  if (initial && initial.district_id === selected?.district_id &&
+      !directory.materials.some((m) => m.id === initial.material_id))
+    materials.push({ id: initial.material_id, name: initial.name, sku: initial.sku });
+  const targets = warehouses.filter((w) => w.id !== warehouse && w.district_id === selected?.district_id);
 
   async function save(v: Row) {
     const result = await operation.run('/stock', {
@@ -57,10 +60,11 @@ export function StockForm({
           </select>
         </label>
 
+        <DirectoryChoices directory={directory} kinds={['warehouses', 'materials']} />
         <Select
           label="Склад"
           name="warehouse_id"
-          items={directory.warehouses.filter((w) => w.active)}
+          items={warehouses}
           value={warehouse}
           onChange={setWarehouse}
         />
@@ -69,8 +73,8 @@ export function StockForm({
           key={warehouse}
           label="Материал"
           name="material_id"
-          items={materials}
-          value={initial?.material_id}
+          items={materials.map((m) => ({ ...m, name: m.name + ' · ' + m.sku }))}
+          value={initial?.district_id === selected?.district_id ? initial?.material_id : ''}
         />
 
         {action === 'transfer' && (
@@ -99,20 +103,28 @@ export function StockForm({
           </p>
         )}
 
-        <QueryState query={stock}>
-          <details>
-            <summary>Остатки выбранного склада</summary>
-            <ul className="restore-plain-list">
-              {stock.data?.items.map((r: Row) => (
-                <li key={r.material_id}>
-                  {r.name}: свободно {quantity(r.available)} {units[r.unit]}, резерв{' '}
-                  {quantity(r.reserved)}
-                </li>
-              ))}
-            </ul>
-          </details>
-        </QueryState>
+        {warehouse && <WarehouseBalances warehouse={warehouse} />}
       </Form>
     </Modal>
+  );
+}
+
+function WarehouseBalances({ warehouse }: { warehouse: string }) {
+  const stock = useArchivePage('restoration/stock?warehouse_id=' + warehouse);
+  return (
+    <QueryState query={stock}>
+      <details>
+        <summary>Остатки выбранного склада</summary>
+        <ul className="restore-plain-list">
+          {stock.data?.items.map((r: Row) => (
+            <li key={r.material_id}>
+              {r.name}: свободно {quantity(r.available)} {units[r.unit]}, резерв{' '}
+              {quantity(r.reserved)}
+            </li>
+          ))}
+        </ul>
+        <ArchivePages query={stock} label="Страницы остатков склада" chronological={false} />
+      </details>
+    </QueryState>
   );
 }

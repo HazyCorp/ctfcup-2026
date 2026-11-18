@@ -1,3 +1,9 @@
+CREATE OR REPLACE FUNCTION member_visible(m jsonb, member_all boolean, member_districts uuid[])
+RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+    SELECT (m->>'all_districts')::boolean OR member_all OR EXISTS (
+        SELECT 1 FROM unnest(member_districts) did WHERE visible(m,did))
+$$;
+
 CREATE OR REPLACE FUNCTION members_list(m jsonb, target_user uuid) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
 BEGIN
     RETURN (
@@ -9,8 +15,7 @@ BEGIN
             FROM memberships ms JOIN users u ON u.id=ms.user_id
             WHERE ms.organization_id=(m->>'organization_id')::uuid
                 AND (target_user IS NULL OR ms.user_id=target_user)
-                AND ((m->>'all_districts')::boolean OR ms.all_districts OR EXISTS (
-                    SELECT 1 FROM unnest(ms.district_ids) id WHERE visible(m,id)))
+                AND member_visible(m,ms.all_districts,ms.district_ids)
         ) person);
 END $$;
 
@@ -29,6 +34,7 @@ DECLARE
 
 BEGIN
     PERFORM require_role(m,'org_admin');
+    PERFORM pg_advisory_xact_lock(hashtextextended(oid::text,20261116));
     PERFORM 1 FROM users WHERE id=uid FOR NO KEY UPDATE;
     PERFORM 1 FROM organizations WHERE id=oid FOR NO KEY UPDATE;
     m=member((m->>'user_id')::uuid,oid);

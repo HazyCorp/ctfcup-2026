@@ -1,16 +1,21 @@
 import { useState } from 'react';
-import { date, Empty } from '../../ui';
+import { date, Empty, localDateTime } from '../../ui';
 import { type Row } from '../shared/types';
 import { useData } from '../shared/queries';
 import { QueryState } from '../shared/presentation';
-import { goPlan, after } from '../shared/format';
+import { goPlan } from '../shared/format';
+
+function midnight(day: Date, offset: number) {
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + offset);
+}
 
 export function Calendar() {
-  const [from, setFrom] = useState(after(0).slice(0, 10));
+  const [from, setFrom] = useState(() => localDateTime(new Date().toISOString()).slice(0, 10));
   const [mode, setMode] = useState('crews');
 
   const start = new Date(from + 'T00:00:00');
-  const finish = new Date(start.getTime() + 7 * 86400000);
+  const finish = midnight(start, 7);
+  const days = Array.from({ length: 7 }, (_, i) => midnight(start, i));
 
   const query = useData(
     '/calendar?' + new URLSearchParams({ from: start.toISOString(), to: finish.toISOString() }),
@@ -32,7 +37,14 @@ export function Calendar() {
       });
     }
   }
-  const days = Array.from({ length: 7 }, (_, i) => new Date(start.getTime() + i * 86400000));
+  // Each calendar column is one local day; its duration can be 23 or 25 hours.
+  function weekPercent(stamp: number) {
+    const i = days.findIndex((_, index) => stamp < (days[index + 1] ?? finish).getTime());
+    if (i < 0) return 100;
+    const dayStart = days[i].getTime();
+    const dayEnd = (days[i + 1] ?? finish).getTime();
+    return (100 / 7) * (i + (stamp - dayStart) / (dayEnd - dayStart));
+  }
 
   function intervalBar(task: Row, actual: boolean) {
     const from = actual ? task.started_at : task.planned_start;
@@ -41,15 +53,15 @@ export function Calendar() {
     const first = Math.max(start.getTime(), Date.parse(from));
     const last = Math.min(finish.getTime(), until ? Date.parse(until) : finish.getTime());
     if (last <= first) return null;
-    const week = finish.getTime() - start.getTime();
+    const left = weekPercent(first);
     return (
       <button
         aria-label={task.title + ' · ' + label}
         title={label + ' · ' + date(from) + ' — ' + (until ? date(until) : 'до приёмки')}
         className={'restore-booking ' + (actual ? 'is-actual' : task.committed ? 'is-committed' : '')}
         style={{
-          left: (100 * (first - start.getTime())) / week + '%',
-          width: (100 * (last - first)) / week + '%',
+          left: left + '%',
+          width: weekPercent(last) - left + '%',
         }}
         onClick={() => goPlan(task.plan_id)}
       />
@@ -57,7 +69,7 @@ export function Calendar() {
   }
 
   function shift(direction: number) {
-    setFrom(new Date(start.getTime() + direction * 7 * 86400000).toLocaleDateString('en-CA'));
+    setFrom(localDateTime(midnight(start, direction * 7).toISOString()).slice(0, 10));
   }
 
   return (

@@ -1,3 +1,4 @@
+import { stale, type useCurrentTelemetry } from '../hooks/current-telemetry';
 import { Background, Controls, type Edge, type Node, ReactFlow } from '@xyflow/react';
 import { useState } from 'react';
 import { AssetDetail } from '../pages/asset-detail';
@@ -11,43 +12,54 @@ export function graphEdges(edges: Row[]): Edge[] {
 export function Network({
   assets,
   graph,
-  telemetry = [],
+  telemetry,
 }: {
   assets: Row[];
   graph?: Row;
-  telemetry?: Row[];
+  telemetry: ReturnType<typeof useCurrentTelemetry>;
 }) {
   const [selected, setSelected] = useState<string>();
+  const page = telemetry.page;
+  const byAsset = new Map<string, Row[]>();
+  for (const row of page?.items || []) {
+    const entries = byAsset.get(row.asset_id);
+    if (entries) entries.push(row);
+    else byAsset.set(row.asset_id, [row]);
+  }
+  const labels: Record<string, string> = {
+    good: 'достоверно', uncertain: 'сомнительно', bad: 'плохое качество', invalid: 'недействительно',
+  };
   const nodes: Node[] = (graph?.nodes || []).map((n: Row) => {
-    const a = assets.find((a) => a.id === n.id);
-    const t = telemetry.find((t) => t.asset_id === n.id);
-
+    const asset = assets.find((a) => a.id === n.id);
+    const rows = byAsset.get(n.id) || [];
+    const incomplete = page?.truncated && n.id >= page.items.at(-1)?.asset_id;
+    const warning = rows.some((r) => r.quality !== 'good');
+    const old = rows.some((r) => stale(r, telemetry.now));
+    const unknown = !telemetry.available || incomplete || !rows.length;
     return {
       id: n.id,
       position: { x: n.x, y: n.y },
       data: {
         label: (
           <>
-            <strong data-asset-id={n.id} data-sequence={t?.sequence ?? ''}>
-              {a?.designation || 'Объект'}
+            <strong data-asset-id={n.id} data-sequence={telemetry.available ? rows[0]?.sequence ?? '' : ''}>
+              {asset?.designation || rows[0]?.designation || n.id}
             </strong>
-            <br />
-            <small>
-              {t
-                ? `${t.value} ${t.unit} — ${t.stale ? 'устарело' : t.quality === 'good' ? 'достоверно' : t.quality}`
-                : 'Нет измерений'}
-            </small>
+            {telemetry.available && rows.map((r) => (
+              <div key={r.source_id}>
+                <small>{r.source_id} · {r.value} {r.unit} · {labels[r.quality] || r.quality}
+                  {stale(r, telemetry.now) && ' · устарело'}
+                </small>
+              </div>
+            ))}
+            {!telemetry.available && <div><small>{telemetry.loading ? 'Загрузка измерений…' : 'Телеметрия недоступна'}</small></div>}
+            {telemetry.available && incomplete && <div><small>Показана часть измерений сети</small></div>}
+            {telemetry.available && !incomplete && !rows.length && <div><small>Нет измерений</small></div>}
           </>
         ),
       },
       style: {
-        borderColor: !t
-          ? '#8595a0'
-          : t.stale
-            ? '#b66a12'
-            : t.quality === 'good'
-              ? '#16745c'
-              : '#b8463b',
+        borderColor: !telemetry.available ? '#8595a0' : warning ? '#b8463b' : old ? '#b66a12' : unknown ? '#8595a0' : '#16745c',
         minWidth: 160,
       },
     };

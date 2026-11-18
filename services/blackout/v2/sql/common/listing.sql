@@ -4,7 +4,7 @@ DECLARE
     value text=q->>'limit';
 BEGIN
     IF value IS NULL THEN RETURN default_size; END IF;
-    IF value !~ '^[0-9]{1,3}$' OR value::integer NOT BETWEEN 1 AND max_size THEN
+    IF value !~ '^[0-9]{1,4}$' OR value::integer NOT BETWEEN 1 AND max_size THEN
         PERFORM fail(400,'invalid_limit');
     END IF;
     RETURN value::integer;

@@ -31,10 +31,10 @@ BEGIN
         PERFORM fail(409,'stock_shortage','Недостаточно свободного остатка на складе');
     END;
     INSERT INTO restoration_ledger(organization_id,district_id,warehouse_id,material_id,plan_id,task_id,
-      kind,quantity,on_hand_delta,reserved_delta,balance_after,reserved_after,actor_id,reference,operation_id)
+      kind,quantity,on_hand_delta,reserved_delta,balance_after,reserved_after,actor_id,reference,operation_id,resource_labels)
     VALUES((m->>'organization_id')::uuid,did,warehouse_id,material_id,plan_id,task_id,
       kind,quantity,on_hand_delta,reserved_delta,s.on_hand,s.reserved,
-      (m->>'user_id')::uuid,reference,operation_id);
+      (m->>'user_id')::uuid,reference,operation_id,restoration_stock_labels(warehouse_id,material_id));
 END $$;
 
 CREATE OR REPLACE PROCEDURE restoration_release(m jsonb, plan_id uuid, operation_id uuid)

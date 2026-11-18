@@ -160,6 +160,10 @@ BEGIN
                 'Укажите фактический расход каждого материала, включая нулевой');
         END IF;
 
+        -- Legacy running tasks have no reservation-time labels. Freeze the
+        -- directory fallback when their first report is handed to dispatch.
+        UPDATE restoration_requirements n SET resource_labels=restoration_stock_labels(n.warehouse_id,n.material_id)
+          WHERE n.task_id=$3 AND n.resource_labels IS NULL;
         UPDATE restoration_tasks SET version=version+1,status='review',progress=100,
             completion_report=message,material_usage=usage,reported_by=uid,finished_at=now()
             WHERE id=task_id;

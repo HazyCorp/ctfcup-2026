@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { date, Empty } from '../../ui';
 import { type Access, type Directory, type Row } from '../shared/types';
+import { useArchivePage } from '../../portal/shared/queries';
+import { ArchivePages } from '../../portal/shared/Loading';
 import { useData } from '../shared/queries';
-import { QueryState, Status } from '../shared/presentation';
+import { DirectoryChoices, QueryState, Status } from '../shared/presentation';
 import { planner } from '../shared/permissions';
 import { goPlan, quantity } from '../shared/format';
 import { units } from '../shared/labels';
 import { PlanForm } from './PlanForm';
 
 export function PlanBoard({ directory, can, userId }: Access & { directory: Directory }) {
-  const query = useData('/plans');
   const overview = useData('/overview');
 
   const [search, setSearch] = useState('');
@@ -17,12 +18,9 @@ export function PlanBoard({ directory, can, userId }: Access & { directory: Dire
   const [status, setStatus] = useState('');
   const [create, setCreate] = useState(false);
 
-  const rows: Row[] = (query.data?.items || []).filter(
-    (p: Row) =>
-      (!district || p.district_id === district) &&
-      (!status || p.status === status) &&
-      (p.title + ' ' + p.objective).toLowerCase().includes(search.toLowerCase()),
-  );
+  const filters = new URLSearchParams({ view: 'list', q: search, status, district_id: district });
+  const query = useArchivePage('restoration/plans?' + filters);
+  const rows = query.data?.items || [];
   const attention: Row[] = overview.data?.attention || [];
 
   return (
@@ -68,6 +66,7 @@ export function PlanBoard({ directory, can, userId }: Access & { directory: Dire
       <div className="toolbar">
         <input
           aria-label="Поиск планов"
+          maxLength={200}
           placeholder="Название или цель восстановления"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -107,6 +106,7 @@ export function PlanBoard({ directory, can, userId }: Access & { directory: Dire
         </select>
       </div>
 
+      <DirectoryChoices directory={directory} kinds={['districts', 'members']} />
       <QueryState query={query}>
         {rows.length ? (
           <div className="table-wrap">
@@ -130,7 +130,7 @@ export function PlanBoard({ directory, can, userId }: Access & { directory: Dire
                       </button>
 
                       <small className="restore-cell-note">
-                        {directory.districts.find((d) => d.id === p.district_id)?.name}
+                        {directory.districts.find((d) => d.id === p.district_id)?.name || p.district_id}
                       </small>
                     </td>
                     <td>
@@ -142,7 +142,7 @@ export function PlanBoard({ directory, can, userId }: Access & { directory: Dire
                     <td>{date(p.deadline)}</td>
                     <td>
                       {directory.members.find((m) => m.id === p.coordinator_id)?.display_name ||
-                        '—'}
+                        p.coordinator_id || '—'}
                     </td>
                   </tr>
                 ))}
@@ -157,6 +157,7 @@ export function PlanBoard({ directory, can, userId }: Access & { directory: Dire
           </Empty>
         )}
       </QueryState>
+      <ArchivePages query={query} label="Страницы планов" />
 
       {overview.data?.replenishment.length > 0 && (
         <section className="restore-section">

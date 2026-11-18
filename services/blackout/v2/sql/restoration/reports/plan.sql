@@ -42,21 +42,29 @@ BEGIN
             round(sum(extract(epoch FROM coalesce(finished_at,now())-started_at)/60),1) AS actual_minutes
         FROM assignments GROUP BY crew_id,roster_source,roster ORDER BY name,crew_id,min(sequence)
     ) r;
-    SELECT coalesce(jsonb_agg(to_jsonb(r)),'[]') INTO costs FROM (
-        SELECT mat.id,mat.sku,mat.name,mat.unit,sum(n.quantity) AS planned_quantity,
-            sum(n.consumed) AS consumed_quantity,sum(n.reserved) AS reserved_quantity,
-            sum(n.quantity*n.unit_cost) AS planned_cost,sum(n.consumed*n.unit_cost) AS actual_cost
-        FROM restoration_requirements n JOIN restoration_tasks t ON t.id=n.task_id
-          JOIN restoration_materials mat ON mat.id=n.material_id
-        WHERE t.plan_id=$2 GROUP BY mat.id ORDER BY mat.name,mat.id
+    WITH amounts AS (
+        SELECT n.*,coalesce(n.resource_labels,restoration_stock_labels(n.warehouse_id,n.material_id)) AS labels
+        FROM restoration_requirements n JOIN restoration_tasks t ON t.id=n.task_id WHERE t.plan_id=$2
+    ), totals_by_material AS (
+        SELECT material_id AS id,sum(quantity) AS planned_quantity,sum(consumed) AS consumed_quantity,
+            sum(reserved) AS reserved_quantity,sum(quantity*unit_cost) AS planned_cost,
+            sum(consumed*unit_cost) AS actual_cost,bool_or(resource_labels IS NULL) AS labels_from_directory
+        FROM amounts GROUP BY material_id
+    ), names AS (
+        SELECT DISTINCT ON (material_id) material_id,labels FROM amounts ORDER BY material_id,id
+    )
+    SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.name,r.id),'[]') INTO costs FROM (
+        SELECT a.*,n.labels->>'material_name' AS name,n.labels->>'sku' AS sku,n.labels->>'unit' AS unit
+        FROM totals_by_material a JOIN names n ON n.material_id=a.id
     ) r;
     SELECT coalesce(jsonb_agg(to_jsonb(r)),'[]') INTO durations FROM (
         SELECT t.id,t.sequence,t.title,t.status,t.planned_start,t.planned_end,t.started_at,t.finished_at,
             t.accepted_at,
             t.duration_minutes,t.completion_report,t.safety_confirmed,
             round(extract(epoch FROM t.finished_at-t.started_at)/60,1) AS actual_minutes,
-            greatest(0,round(extract(epoch FROM coalesce(t.finished_at,now())-t.planned_end)/60,1))
-                AS delay_minutes,
+            CASE WHEN t.status<>'cancelled' THEN
+                greatest(0,round(extract(epoch FROM coalesce(t.finished_at,now())-t.planned_end)/60,1))
+            END AS delay_minutes,
             t.reported_by,reporter.display_name AS reported_by_name,u.display_name AS accepted_by_name
         FROM restoration_tasks t LEFT JOIN users u ON u.id=t.accepted_by
             LEFT JOIN users reporter ON reporter.id=t.reported_by WHERE t.plan_id=$2 ORDER BY
@@ -76,3 +84,27 @@ BEGIN
         'closure_report',p->'closure_report');
 END $$;
 
+-- Warehouse labels can differ between requirements for the same material.
+-- Read the individual historical rows without expanding the whole-plan report.
+CREATE OR REPLACE FUNCTION restoration_report_material(m jsonb, plan_id uuid, q jsonb)
+RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+    size integer=page_size(q,50,100);
+    material uuid=(q->>'material_id')::uuid;
+    after_id uuid=nullif(q->>'cursor','')::uuid;
+    rows jsonb;
+BEGIN
+    PERFORM restoration_entity(m,'plans',plan_id);
+    SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY v.id),'[]') INTO rows FROM (
+            SELECT n.id,n.warehouse_id,n.material_id,n.quantity,n.consumed,t.sequence,
+                coalesce(n.resource_labels,restoration_stock_labels(n.warehouse_id,n.material_id)) AS resource_labels,
+                CASE WHEN n.resource_labels IS NULL THEN 'current_directory' ELSE 'requirement' END AS labels_source
+            FROM restoration_requirements n JOIN restoration_tasks t ON t.id=n.task_id
+            WHERE t.plan_id=$2 AND n.material_id=material AND (after_id IS NULL OR n.id>after_id)
+            ORDER BY n.id LIMIT size+1
+        ) v;
+    IF jsonb_array_length(rows)>size THEN
+        RETURN jsonb_build_object('items',rows-size,'next_cursor',rows->(size-1)->>'id');
+    END IF;
+    RETURN jsonb_build_object('items',rows);
+END $$;

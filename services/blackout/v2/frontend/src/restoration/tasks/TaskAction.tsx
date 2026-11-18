@@ -3,14 +3,16 @@ import { Modal } from '../../ui';
 import { type Directory, type Row } from '../shared/types';
 import { Form } from '../shared/Form';
 import { NumberField } from '../shared/fields';
+import { useData } from '../shared/queries';
+import { QueryState } from '../shared/presentation';
 import { useOperation } from '../shared/useOperation';
-import { units, actionNames } from '../shared/labels';
+import { requirementLabel } from '../shared/format';
+import { actionNames } from '../shared/labels';
 
 export function TaskAction({
   plan,
   task,
   action,
-  directory,
   close,
 }: {
   plan: Row;
@@ -23,11 +25,17 @@ export function TaskAction({
 
   const [version] = useState(task.version);
   const [checked, setChecked] = useState<string[]>([]);
-  const [consumption, setConsumption] = useState<Row[]>(
-    task.requirements.map((r: Row) => ({ requirement_id: r.id, quantity: Number(r.reserved) })),
+  const [consumption, setConsumption] = useState<Record<string, number>>(() =>
+    Object.fromEntries(task.requirements.map((r: Row) => [r.id, Number(r.reserved)])),
   );
 
+  const needsLabels = ['report', 'accept'].includes(action) && task.requirements.length > 0;
+  const labels = useData('/plans/' + plan.id + '/tasks/' + task.id + '?view=materials', needsLabels);
+  const label = (r: Row) => requirementLabel({ ...r, ...labels.data?.labels[r.id] });
   const title = action === 'start' ? actionNames.task_start : actionNames[action];
+
+  if (needsLabels && !labels.data)
+    return <Modal title={title} close={close}><QueryState query={labels}>{null}</QueryState></Modal>;
 
   return (
     <Modal title={title} close={close}>
@@ -43,7 +51,10 @@ export function TaskAction({
             );
 
           if (action === 'progress') body.progress = Number(v.progress);
-          if (action === 'report') body.consumption = consumption;
+          if (action === 'report')
+            body.consumption = task.requirements.map((r: Row) => ({
+              requirement_id: r.id, quantity: consumption[r.id] ?? 0,
+            }));
           if (await operation.run('/plans/' + plan.id + '/tasks/' + task.id + '/actions', body))
             close();
         }}
@@ -89,33 +100,25 @@ export function TaskAction({
         {action === 'report' && (
           <fieldset>
             <legend>Фактический расход</legend>
-            {task.requirements.map((r: Row, i: number) => {
-              const material = directory.materials.find((m) => m.id === r.material_id);
-
-              return (
-                <label key={r.id}>
-                  {material?.name || 'Материал'} ({units[material?.unit]})
-                  <input
-                    type="number"
-                    min={0}
-                    max={r.reserved}
-                    step={0.001}
-                    required
-                    value={consumption[i]?.quantity ?? 0}
-                    onChange={(e) =>
-                      setConsumption(
-                        consumption.map((c, index) =>
-                          index === i ? { ...c, quantity: Number(e.target.value) } : c,
-                        ),
-                      )
-                    }
-                  />
-                  <small>
-                    В резерве: {r.reserved}. Неиспользованное количество освободится после приёмки.
-                  </small>
-                </label>
-              );
-            })}
+            {task.requirements.map((r: Row) => (
+              <label key={r.id}>
+                {label(r)}
+                <input
+                  type="number"
+                  min={0}
+                  max={r.reserved}
+                  step={0.001}
+                  required
+                  value={consumption[r.id] ?? 0}
+                  onChange={(e) =>
+                    setConsumption({ ...consumption, [r.id]: Number(e.target.value) })
+                  }
+                />
+                <small>
+                  В резерве: {r.reserved}. Неиспользованное количество освободится после приёмки.
+                </small>
+              </label>
+            ))}
 
             {task.requirements.length === 0 && <p className="muted">Материалы не предусмотрены.</p>}
           </fieldset>
@@ -128,11 +131,10 @@ export function TaskAction({
             <ul>
               {task.material_usage.map((u: Row) => {
                 const requirement = task.requirements.find((r: Row) => r.id === u.requirement_id);
-                const material = directory.materials.find((m) => m.id === requirement?.material_id);
 
                 return (
                   <li key={u.requirement_id}>
-                    {material?.name}: {u.quantity} {units[material?.unit]}
+                    {requirement ? label(requirement) : u.requirement_id} · {u.quantity}
                   </li>
                 );
               })}

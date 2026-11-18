@@ -1,3 +1,6 @@
+import { units } from './labels';
+import type { Row } from './types';
+
 export function money(value: unknown) {
   return Number(value || 0).toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' ₽';
 }
@@ -33,4 +36,13 @@ export function download(data: Blob, filename: string) {
   anchor.download = filename;
   anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function requirementLabel(requirement: Row) {
+  const labels = requirement.resource_labels;
+  if (!labels) {
+    return `Материал ${requirement.material_id} · склад ${requirement.warehouse_id} (исторические обозначения не записаны)`;
+  }
+  const source = requirement.labels_source === 'current_directory' ? ' · текущий справочник' : '';
+  return `${labels.material_name} · ${labels.sku} · ${units[labels.unit] || labels.unit} · склад ${labels.warehouse_name}${source}`;
 }

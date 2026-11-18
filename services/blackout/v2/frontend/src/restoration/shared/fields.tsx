@@ -32,6 +32,7 @@ export function Select({
         disabled={disabled}
       >
         <option value="">{optional ? 'Не выбрано' : 'Выберите…'}</option>
+        {value && !items.some((item) => item.id === value) && <option value={value}>{value}</option>}
         {items.map((item) => (
           <option key={item.id} value={item.id}>
             {item.name || item.display_name || item.designation || item.title || item.id}
