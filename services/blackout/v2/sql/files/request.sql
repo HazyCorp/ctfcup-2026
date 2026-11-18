@@ -12,6 +12,7 @@ DECLARE
     used bigint;
     file_count bigint;
     upload_id uuid;
+    uid uuid=(m->>'user_id')::uuid;
     file_hash text;
 
 BEGIN
@@ -22,7 +23,7 @@ BEGIN
 
         IF req->>'method'='GET' THEN
             SELECT response(jsonb_build_object('items',coalesce(jsonb_agg(row),'[]'))) INTO result FROM
-                (SELECT to_jsonb(t)-'object_key' row FROM files t WHERE organization_id=oid AND
+                (SELECT to_jsonb(t)-'object_key'-'request_id' row FROM files t WHERE organization_id=oid AND
                 owner_type=kind AND owner_id=eid ORDER BY created_at DESC LIMIT 100) s;
 
         ELSIF req->>'method'='POST' THEN
@@ -40,17 +41,17 @@ BEGIN
 
             upload_id=coalesce((req#>>'{headers,x-upload-id}')::uuid,portal.uuid7());
             file_hash=encode(digest(data,'sha256'),'hex');
-            PERFORM pg_advisory_xact_lock(hashtextextended(upload_id::text,2));
-
-            SELECT * INTO f FROM files WHERE id=upload_id FOR UPDATE;
+            PERFORM pg_advisory_xact_lock(hashtextextended(oid::text||uid::text||upload_id::text,2));
+            SELECT * INTO f FROM files WHERE organization_id=oid AND created_by=uid
+                AND coalesce(request_id,id)=upload_id FOR UPDATE;
 
             IF FOUND THEN
-                IF f.organization_id<>oid OR f.created_by<>(m->>'user_id')::uuid OR f.owner_type<>kind OR
-                    f.owner_id<>eid OR f.filename<>name OR f.sha256<>file_hash THEN
+                IF f.owner_type<>kind OR f.owner_id<>eid OR f.filename<>name
+                    OR f.sha256 IS DISTINCT FROM file_hash THEN
                     PERFORM fail(409,'upload_conflict');
                 END IF;
 
-                result=response(to_jsonb(f)-'object_key');
+                result=response(to_jsonb(f)-'object_key'-'request_id');
                 RETURN;
             END IF;
 
@@ -63,10 +64,10 @@ BEGIN
             END IF;
 
             INSERT INTO files(id,organization_id,district_id,owner_type,owner_id,filename,content_type,
-                size_bytes,sha256,status,object_key,created_by)
-            VALUES(upload_id,oid,(r->>'district_id')::uuid,kind,eid,name,
+                size_bytes,sha256,status,object_key,created_by,request_id)
+            VALUES(portal.uuid7(),oid,(r->>'district_id')::uuid,kind,eid,name,
                 left(coalesce(req#>>'{headers,content-type}','application/octet-stream'),200),
-                octet_length(data),file_hash,'ready',token(),(m->>'user_id')::uuid) RETURNING * INTO f;
+                octet_length(data),file_hash,'ready',token(),uid,upload_id) RETURNING * INTO f;
 
             key=portal.attachment_data_key(2);
             -- The file key is a random 256-bit secret; salted S2K needs no
@@ -77,7 +78,7 @@ BEGIN
             CALL audit_event(m,f.district_id,'file',f.id,'created',jsonb_build_object('owner_id',eid,
                 'size_bytes',f.size_bytes));
 
-            result=response(to_jsonb(f)-'object_key',201);
+            result=response(to_jsonb(f)-'object_key'-'request_id',201);
 
         ELSE
             PERFORM fail(405,'method_not_allowed');
@@ -99,7 +100,7 @@ BEGIN
         SELECT pgp_sym_decrypt_bytea(ciphertext,portal.attachment_data_key(key_version)) INTO data
             FROM file_contents WHERE file_id=f.id;
 
-        IF data IS NULL OR encode(digest(data,'sha256'),'hex')<>f.sha256 THEN
+        IF data IS NULL OR encode(digest(data,'sha256'),'hex') IS DISTINCT FROM f.sha256 THEN
             PERFORM fail(503,'storage_unavailable');
         END IF;
 

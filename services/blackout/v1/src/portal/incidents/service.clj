@@ -50,6 +50,10 @@
     (let
       [old (d/entity! tx member "incidents" id true)
        _ (d/require-version! old (:version body))
+       _ (when (and (contains? body :asset-id) (not= (:asset-id old) (d/uuid (:asset-id body))))
+           (d/fail! 400 :asset-fixed "Оборудование зарегистрированной аварии изменить нельзя"))
+       _ (when (and (contains? body :district-id) (not= (:district-id old) (d/uuid (:district-id body))))
+           (d/fail! 400 :district-fixed "Район зарегистрированной аварии изменить нельзя"))
        responsible (when (:responsible-id body)
                      (d/require-person! tx member (:district-id old) (:responsible-id body) nil))
        row

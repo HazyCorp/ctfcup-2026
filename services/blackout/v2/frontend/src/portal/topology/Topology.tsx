@@ -15,7 +15,7 @@ import { useRows, useSave } from '../shared/queries';
 import { type Row } from '../shared/types';
 import { heading } from '../shared/heading';
 import { Loading } from '../shared/Loading';
-import { Network } from '../overview/Network';
+import { graphEdges, Network } from '../overview/Network';
 
 export function Topology({ can }: { can: (r: string) => boolean }) {
   const { api, post } = useApi();
@@ -60,7 +60,7 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
             data: { label: assets.data?.items.find((a) => a.id === n.id)?.designation || 'Объект' },
           })),
     );
-    setEdges(fresh ? [] : graph?.edges || []);
+    setEdges(fresh ? [] : graphEdges(graph.edges || []));
   }
 
   async function store() {

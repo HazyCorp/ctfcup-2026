@@ -20,16 +20,24 @@ BEGIN
 
     b=validated_document(m,kind,did,b);
 
-    IF b->>'district_id' IS NOT NULL AND b->>'district_id'<>did::text THEN
+    IF b->>'district_id'<>did::text OR (kind='incident' AND b->'district_id'='null'::jsonb) THEN
         PERFORM fail(400,'district_fixed');
     END IF;
 
     IF kind='asset' THEN
+        IF b->>'type'<>r->>'type' AND b->>'type'<>'switch' AND EXISTS (
+            SELECT 1 FROM asset_reservations WHERE organization_id=(m->>'organization_id')::uuid
+                AND asset_id=eid AND entity_type='switching' AND active) THEN
+            PERFORM fail(409,'equipment_conflict');
+        END IF;
         UPDATE assets SET designation=b->>'designation',type=b->>'type',parameters=coalesce(b->'parameters',
             '{}'),restrictions=optional_text(b,'restrictions',5000),version=assets.version+1,updated_at=now()
             WHERE id=eid RETURNING to_jsonb(assets) INTO result;
 
     ELSIF kind='incident' THEN
+        IF b ? 'asset_id' AND (b->>'asset_id')::uuid IS DISTINCT FROM (r->>'asset_id')::uuid THEN
+            PERFORM fail(400,'asset_fixed','Оборудование зарегистрированной аварии изменить нельзя');
+        END IF;
         IF coalesce(b->>'status','') NOT IN ('open','in_progress','resolved') THEN
             PERFORM fail(400,'invalid_status');
         END IF;

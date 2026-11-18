@@ -91,15 +91,17 @@ def _read_payload(client, place, identifier, missing):
         return client.get("/api/switching/" + identifier, missing=missing)["steps"][0]["condition"]
 
     if place == 4:
-        # Also exercise list persistence. One organization per put keeps the
-        # document inside the 500-row list limit even after thousands of rounds.
-        for row in client.items("/api/shifts", missing=missing):
+        rows = client.items("/api/shifts", missing=missing)
+        for row in rows:
             if row.get("id") == identifier:
                 detail = client.get("/api/shifts/" + identifier, missing=missing)
                 if detail["summary"] != row["summary"]:
                     error = Verdict.CORRUPT if missing else Verdict.MUMBLE
                     raise error("Shift list and detail disagree")
                 return detail["summary"]
+
+        if len(rows) == 500:
+            return client.get("/api/shifts/" + identifier, missing=missing)["summary"]
 
         if missing:
             raise Verdict.CORRUPT("Stored shift is missing")

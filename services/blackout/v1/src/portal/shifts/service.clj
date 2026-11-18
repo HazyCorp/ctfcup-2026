@@ -10,22 +10,28 @@
 (defn- redact-snapshot
   [visible row]
   (if-let [workorders (get (:snapshot row) :workorders)]
-    (assoc
-     row
-     :snapshot
-     (assoc (:snapshot row) :workorders (filterv #(contains? visible (d/uuid (:id %))) workorders)))
+    (assoc-in row [:snapshot :workorders]
+              (filterv #(= (:district-id row) (get visible (d/uuid (:id %)))) workorders))
     row))
 
-(defn list!
-  [ds member]
-  (let [rows (d/list-entities ds member "shifts")
-        visible (when (workorders/crew-only? member)
-                  (set (map :id
-                            (db/execute!
-                             ds
-                             ["SELECT id FROM workorders WHERE organization_id=? AND assignee_id=?"
-                              (:organization-id member) (:user-id member)]))))]
-    (if visible (mapv #(redact-snapshot visible %) rows) rows)))
+(defn- visible-shifts
+  [rows ds member]
+  (if (workorders/crew-only? member)
+    (let [ids (into #{} (comp (mapcat #(get-in % [:snapshot :workorders])) (map :id)) rows)
+          assignments (when (seq ids)
+                        (db/execute! ds
+                          ["SELECT id,district_id FROM workorders WHERE organization_id=? AND assignee_id=?
+                            AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(?::jsonb))"
+                           (:organization-id member) (:user-id member) (db/jsonb (vec ids))]))
+          visible (into {} (map (juxt :id :district-id)) assignments)]
+      (mapv #(redact-snapshot visible %) rows))
+    rows))
+
+(defn page [ds member query]
+  (update (d/entity-page ds member "shifts" query) :items visible-shifts ds member))
+
+(defn get! [ds member id]
+  (first (visible-shifts [(d/entity! ds member "shifts" id)] ds member)))
 
 (defn create!
   [ds member body]

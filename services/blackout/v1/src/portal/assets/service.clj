@@ -81,6 +81,11 @@
       (d/require-version! old (:version body))
       (when (and (:district-id body) (not= (:district-id old) (d/uuid (:district-id body))))
         (d/fail! 400 :district-fixed "Район существующего оборудования изменять нельзя"))
+      (when (and (not= (:type old) (:type body)) (not= "switch" (:type body))
+                 (db/execute-one! tx
+                   ["SELECT id FROM asset_reservations WHERE organization_id=? AND asset_id=?
+                       AND entity_type='switching' AND active LIMIT 1" (:organization-id member) (:id old)]))
+        (d/fail! 409 :equipment-conflict "Тип аппарата нельзя менять во время переключений"))
       (let
         [row
          (db/execute-one!

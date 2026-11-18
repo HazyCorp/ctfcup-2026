@@ -1,15 +1,15 @@
 import { useState } from 'react';
 import { useApi } from '../api';
 import { District } from '../components/forms';
-import { heading, Loading } from '../components/page';
+import { heading, Loading, OlderRecords } from '../components/page';
 import { Table } from '../components/table';
-import { useRows, useSave } from '../hooks/queries';
+import { useHistoryRows, useRows, useSave } from '../hooks/queries';
 import { type Row } from '../types';
 import { Badge, date, ErrorMessage, Modal } from '../ui';
 
 export function Shifts({ can, userId }: { can: (r: string) => boolean; userId: string }) {
   const { post } = useApi();
-  const q = useRows('shifts');
+  const q = useHistoryRows('shifts');
   const audit = useRows('audit');
   const districts = useRows('districts');
   const [creating, setCreating] = useState(false);
@@ -36,6 +36,7 @@ export function Shifts({ can, userId }: { can: (r: string) => boolean; userId: s
         ]}
         onSelect={setSelected}
       />
+      <OlderRecords query={q} />
       <div className="section-heading">
         <h2>Оперативный журнал</h2>
       </div>

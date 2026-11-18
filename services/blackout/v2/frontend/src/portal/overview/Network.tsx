@@ -4,6 +4,10 @@ import { Empty } from '../../ui';
 import { type Row } from '../shared/types';
 import { AssetDetail } from '../assets/AssetDetail';
 
+export function graphEdges(edges: Row[]): Edge[] {
+  return edges.map(({ id, source, target }) => ({ id, source, target, type: 'smoothstep' }));
+}
+
 export function Network({
   assets,
   graph,
@@ -50,7 +54,7 @@ export function Network({
       },
     };
   });
-  const edges: Edge[] = (graph?.edges || []).map((e: Row) => ({ ...e, type: 'smoothstep' }));
+  const edges = graphEdges(graph?.edges || []);
 
   return !graph ? (
     <Empty>Опубликованной схемы пока нет. Создайте черновик в разделе «Схема сети».</Empty>

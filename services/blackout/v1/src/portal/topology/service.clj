@@ -6,8 +6,13 @@
 
 (defn- canonical-id [value] (str (d/uuid value)))
 
+(defn- graph-fields [row]
+  (assoc row :nodes (mapv #(select-keys % [:id :x :y]) (:nodes row))
+             :edges (mapv #(select-keys % [:id :source :target]) (:edges row))))
+
 (defn- canonical-graph [row]
-  (let [nodes (mapv #(update % :id canonical-id) (:nodes row))]
+  (let [row (graph-fields row)
+        nodes (mapv #(update % :id canonical-id) (:nodes row))]
     (when-not (= (count nodes) (count (set (map :id nodes))))
       (d/fail! 400 :duplicate-node "Идентификаторы узлов должны быть уникальны"))
     (assoc row :nodes nodes
@@ -19,12 +24,16 @@
   (try (canonical-graph row)
        (catch clojure.lang.ExceptionInfo e
          (if (#{:duplicate-node :invalid-id} (:code (ex-data e)))
-           (assoc row :invalid-graph true)
+           (assoc (graph-fields row) :invalid-graph true)
            (throw e)))))
 
-(defn list! [ds member & [published-only?]]
-  (mapv display-graph
-        (d/list-entities ds member "topology_versions" (when published-only? " AND status='published'"))))
+(defn page [ds member query]
+  (update (d/entity-page ds member "topology_versions" query
+            (when (= "published" (get query "status")) " AND status='published'"))
+          :items #(mapv display-graph %)))
+
+(defn get! [ds member id]
+  (display-graph (d/entity! ds member "topology_versions" id)))
 
 (defn validate-graph!
   [tx member district row]

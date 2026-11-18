@@ -8,21 +8,43 @@ AS '$libdir/blackout_crypto', 'blackout_workflow_pending' LANGUAGE C STRICT;
 CREATE OR REPLACE FUNCTION workflow_state(kind text, id uuid, state text) RETURNS void
 AS '$libdir/blackout_crypto', 'blackout_workflow_state' LANGUAGE C STRICT;
 
-CREATE OR REPLACE FUNCTION outage_equipment_occupied(oid uuid, eid uuid, include_pending boolean)
-RETURNS boolean LANGUAGE plpgsql AS $$
+-- Calendar reservations identify the assets. Only an executing document or
+-- its pending start command holds those assets across disjoint calendar slots.
+CREATE OR REPLACE FUNCTION equipment_execution_conflict(oid uuid, kind text, eid uuid, act text, include_pending boolean)
+RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+    equipment record;
 BEGIN
-    -- The caller holds its own outage row. Match the lock order in reserve_assets,
-    -- then read the state after earlier equipment owners have committed.
-    PERFORM a.id FROM assets a JOIN asset_reservations r ON r.asset_id=a.id
-        WHERE r.organization_id=oid AND r.entity_type='planned_outage' AND r.entity_id=eid
-        ORDER BY a.id FOR UPDATE OF a;
-    RETURN EXISTS (
-        SELECT 1 FROM asset_reservations ours
-        JOIN asset_reservations other ON other.organization_id=ours.organization_id
-            AND other.asset_id=ours.asset_id AND other.entity_type=ours.entity_type AND other.active
-        JOIN planned_outages p ON p.id=other.entity_id AND p.organization_id=other.organization_id
-        LEFT JOIN workflow_commands c ON c.id=p.pending_command
-        WHERE ours.organization_id=oid AND ours.entity_type='planned_outage' AND ours.entity_id=eid
-            AND p.id<>eid AND (p.status='active' OR (include_pending AND c.status='pending' AND c.action='activate'))
-    );
+    FOR equipment IN
+        SELECT a.id,a.type FROM asset_reservations r JOIN assets a ON a.id=r.asset_id
+        WHERE r.organization_id=oid AND r.entity_type=kind AND r.entity_id=eid AND r.active
+        ORDER BY a.id FOR UPDATE OF a
+    LOOP
+        IF kind='switching' AND equipment.type<>'switch' THEN
+            RETURN 'invalid_equipment';
+        END IF;
+    END LOOP;
+
+    IF act='confirm_step' THEN
+        RETURN NULL;
+    END IF;
+
+    -- Read the owners in a fresh statement after acquiring all asset locks.
+    IF EXISTS (
+        SELECT 1 FROM asset_reservations ours JOIN asset_reservations other
+            ON other.organization_id=ours.organization_id AND other.asset_id=ours.asset_id AND other.active
+        LEFT JOIN switching_programs s ON other.entity_type='switching' AND s.id=other.entity_id
+        LEFT JOIN workorders w ON other.entity_type='workorder' AND w.id=other.entity_id
+        LEFT JOIN planned_outages p ON other.entity_type='planned_outage' AND p.id=other.entity_id
+        LEFT JOIN workflow_commands c ON include_pending
+            AND c.id=coalesce(s.pending_command,w.pending_command,p.pending_command)
+        WHERE ours.organization_id=oid AND ours.entity_type=kind AND ours.entity_id=eid AND ours.active
+            AND (other.entity_type,other.entity_id)<>(kind,eid)
+            AND (s.status='running' OR w.status IN ('accepted','reported') OR p.status='active'
+                OR (c.status='pending' AND (c.entity_type,c.action) IN
+                    (('switching','start'),('workorder','accept'),('planned_outage','activate'))))
+    ) THEN
+        RETURN 'equipment_conflict';
+    END IF;
+    RETURN NULL;
 END $$;

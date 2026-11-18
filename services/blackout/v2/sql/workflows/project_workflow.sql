@@ -9,18 +9,18 @@ DECLARE
     target text;
     m jsonb;
     step integer;
-    rejected boolean=false;
+    reason text;
 
 BEGIN
     IF kind NOT IN ('workorder','switching','planned_outage') THEN
         PERFORM fail(400,'invalid_workflow');
     END IF;
 
+    r=workflow_read(kind,eid,event.organization_id);
+
     IF EXISTS(SELECT 1 FROM workflow_history WHERE activity_id=event.id::text) THEN
         RETURN;
     END IF;
-
-    r=workflow_read(kind,eid,event.organization_id);
 
     IF r IS NULL THEN
         PERFORM fail(404,'not_found');
@@ -68,17 +68,23 @@ BEGIN
         PERFORM fail(409,'invalid_transition');
     END IF;
 
-    -- Older queues may already contain competing activations. The first
-    -- projection claims the equipment. Leave a conflicting outage scheduled
-    -- so dispatch can cancel it or submit a new activation after release.
-    IF kind='planned_outage' AND target='active' AND outage_equipment_occupied(event.organization_id,eid,false) THEN
-        target='scheduled';
-        rejected=true;
+    -- Deliveries accepted by an older release may still be queued together.
+    -- Among those deliveries, the first projection acquires the physical asset.
+    IF (kind,cmd.action) IN (('switching','start'),('switching','confirm_step'),
+                             ('workorder','accept'),('planned_outage','activate')) THEN
+        reason=equipment_execution_conflict(event.organization_id,kind,eid,cmd.action,false);
+        IF reason IS NOT NULL THEN
+            target=CASE WHEN kind='switching' AND cmd.action='start' THEN 'cancelled' ELSE r->>'status' END;
+        END IF;
+    END IF;
+    IF kind='workorder' AND target IN ('closed','cancelled') AND r->>'incident_id' IS NOT NULL THEN
+        PERFORM id FROM incidents WHERE id=(r->>'incident_id')::uuid AND organization_id=event.organization_id
+            FOR UPDATE;
     END IF;
 
     PERFORM workflow_state(kind,eid,target);
 
-    IF kind='switching' AND cmd.action='confirm_step' THEN
+    IF kind='switching' AND cmd.action='confirm_step' AND reason IS NULL THEN
         UPDATE switching_programs SET current_step=current_step+1 WHERE id=eid;
     END IF;
 
@@ -100,20 +106,23 @@ BEGIN
 
     IF kind='workorder' AND target='closed' AND r->>'incident_id' IS NOT NULL THEN
         UPDATE incidents SET status='resolved',version=version+1,updated_at=now() WHERE
-            id=(r->>'incident_id')::uuid AND organization_id=event.organization_id;
-
-        CALL audit_event(m,event.district_id,'incident',(r->>'incident_id')::uuid,'resolved',
-            jsonb_build_object('workorder_id',eid));
+            id=(r->>'incident_id')::uuid AND organization_id=event.organization_id AND status<>'resolved'
+            AND NOT EXISTS (SELECT 1 FROM workorders WHERE organization_id=event.organization_id
+                AND incident_id=(r->>'incident_id')::uuid AND status NOT IN ('closed','cancelled'));
+        IF FOUND THEN
+            CALL audit_event(m,event.district_id,'incident',(r->>'incident_id')::uuid,'resolved',
+                jsonb_build_object('workorder_id',eid));
+        END IF;
     END IF;
 
-    UPDATE workflow_commands SET status=CASE WHEN rejected THEN 'rejected' ELSE 'applied' END,applied_at=now()
+    UPDATE workflow_commands SET status=CASE WHEN reason IS NOT NULL THEN 'rejected' ELSE 'applied' END,applied_at=now()
         WHERE id=cid;
     INSERT INTO workflow_history VALUES(portal.uuid7(),event.organization_id,kind,eid,event.id::text,
         r->>'status',target,cid,now());
 
-    IF rejected THEN
+    IF reason IS NOT NULL THEN
         CALL audit_event(m,event.district_id,kind,eid,'command_rejected',
-            jsonb_build_object('command_id',cid,'reason','equipment_conflict'));
+            jsonb_build_object('command_id',cid,'reason',reason));
     ELSE
         CALL audit_event(m,event.district_id,kind,eid,target,jsonb_build_object('command_id',cid));
     END IF;

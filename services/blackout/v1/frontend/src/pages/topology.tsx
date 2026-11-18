@@ -10,16 +10,16 @@ import {
 } from '@xyflow/react';
 import { useState } from 'react';
 import { ApiError, useApi } from '../api';
-import { Network } from '../components/network';
-import { heading, Loading } from '../components/page';
-import { useRows, useSave } from '../hooks/queries';
+import { graphEdges, Network } from '../components/network';
+import { heading, Loading, OlderRecords } from '../components/page';
+import { useHistoryRows, useRows, useSave } from '../hooks/queries';
 import { type Row } from '../types';
 import { Badge, ErrorMessage } from '../ui';
 
 export function Topology({ can }: { can: (r: string) => boolean }) {
   const { api, post } = useApi();
   const published = useRows('topology?status=published');
-  const q = useRows('topology');
+  const q = useHistoryRows('topology');
   const assets = useRows('assets');
   const districts = useRows('districts');
   const telemetry = useRows('telemetry');
@@ -56,7 +56,7 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
             data: { label: assets.data?.items.find((a) => a.id === n.id)?.designation || 'Объект' },
           })),
     );
-    setEdges(fresh ? [] : graph?.edges || []);
+    setEdges(fresh ? [] : graphEdges(graph.edges || []));
   }
 
   async function store() {
@@ -119,6 +119,7 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
           </select>
         )}
         {graph && !draft && <Badge value={graph.status} />}
+        {!draft && <OlderRecords query={q} />}
       </div>
       {draft ? (
         <>

@@ -73,8 +73,35 @@ export function Incidents({ can }: { can: (r: string) => boolean }) {
               <input name="title" required defaultValue={editing?.title} />
             </label>
             <div className="form-grid">
-              <District districts={districts.data?.items || []} initial={editing?.district_id} />
-              <AssetSelect assets={assets.data?.items || []} initial={editing?.asset_id} />
+              {editing ? (
+                <>
+                  <label>
+                    Район
+                    <input
+                      readOnly
+                      value={
+                        districts.data?.items.find((d) => d.id === editing.district_id)?.name ||
+                        editing.district_id
+                      }
+                    />
+                  </label>
+                  <label>
+                    Оборудование
+                    <input
+                      readOnly
+                      value={
+                        assets.data?.items.find((a) => a.id === editing.asset_id)?.designation ||
+                        editing.asset_id
+                      }
+                    />
+                  </label>
+                </>
+              ) : (
+                <>
+                  <District districts={districts.data?.items || []} />
+                  <AssetSelect assets={assets.data?.items || []} />
+                </>
+              )}
               <label>
                 Приоритет
                 <select name="priority" defaultValue={editing?.priority || 'normal'}>

@@ -25,6 +25,9 @@
 
 (defn- list-handler [ds f] (fn [request] (response 200 {:items (f ds (d/context! ds request))})))
 
+(defn- page-handler [ds f]
+  (fn [request] (response 200 (f ds (d/context! ds request) (:query-params request)))))
+
 (defn- create-handler
   [ds f]
   (fn [request] (response 201 (f ds (d/context! ds request) (d/body request)))))
@@ -106,11 +109,9 @@
    ["/api/workorders/:id/actions" {:post (update-handler ds workorders/action! 202)}]
 
    ["/api/topology"
-    {:get (fn [r]
-            (response 200 {:items (topology/list! ds (d/context! ds r)
-                                                 (= "published" (get-in r [:query-params "status"])))}))
+    {:get (page-handler ds topology/page)
      :post (create-handler ds topology/create!)}]
-   ["/api/topology/:id" {:put (update-handler ds topology/update! 200)}]
+   ["/api/topology/:id" {:get (get-handler ds topology/get!) :put (update-handler ds topology/update! 200)}]
    ["/api/topology/:id/publish" {:post (update-handler ds topology/publish! 200)}]
    ["/api/topology/:id/impact" {:post (update-handler ds topology/impact! 200)}]
 
@@ -122,10 +123,12 @@
    ["/api/switching/:id/actions" {:post (update-handler ds switching/action! 202)}]
 
    ["/api/planned-outages"
-    {:get (list-handler ds planned/list!) :post (create-handler ds planned/create!)}]
+    {:get (page-handler ds planned/page) :post (create-handler ds planned/create!)}]
+   ["/api/planned-outages/:id" {:get (get-handler ds planned/get!)}]
    ["/api/planned-outages/:id/actions" {:post (update-handler ds planned/action! 202)}]
 
-   ["/api/shifts" {:get (list-handler ds shifts/list!) :post (create-handler ds shifts/create!)}]
+   ["/api/shifts" {:get (page-handler ds shifts/page) :post (create-handler ds shifts/create!)}]
+   ["/api/shifts/:id" {:get (get-handler ds shifts/get!)}]
    ["/api/shifts/:id/accept" {:post (update-handler ds shifts/accept! 200)}]
 
    ["/api/telemetry" {:get (list-handler ds telemetry/latest)}]
