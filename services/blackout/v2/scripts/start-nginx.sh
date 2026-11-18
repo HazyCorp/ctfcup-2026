@@ -19,12 +19,40 @@ blackout_database "host=/run/blackout-pg dbname=blackout user=blackout_api passw
 blackout_jobs_database "host=/run/blackout-pg dbname=blackout user=blackout_jobs password=$jobs_password connect_timeout=3 options='-c statement_timeout=10000 -c lock_timeout=1000'";
 EOF
 
-# Compose mounts one immutable generation for this container's lifetime.
+# The API is a single signer. Keep its activation lock across exec, until all
+# old signing workers have exited. Only public keys are written to the journal.
 bundle=/run/secrets/oidc-bundle
+journal=/var/lib/blackout-oidc
+exec 9>"$journal/signer.lock"
+flock -nx 9 || { echo "Another OIDC signer is active" >&2; exit 1; }
+state=$journal/state.json
+if [ ! -s "$state" ]; then
+    echo "Missing OIDC activation journal; prepare the deployment secrets or restore the journal" >&2
+    exit 1
+fi
+
 jq -er '.private_key' "$bundle" > /run/blackout/oidc.pem
 jq -ce '{keys: [.current]}' "$bundle" > /run/blackout/jwks.json
+
+# Preserve earlier deadlines across restarts. A previously active key begins
+# its single 48-hour retention window when this process takes over signing.
+next=$(mktemp "$journal/.activation-XXXXXX")
+trap 'rm -f "$next"' EXIT
+jq -ce --slurpfile bundle "$bundle" --argjson now "$(date +%s)" '
+    if (.current.kid | type) != "string" or (.retired | type) != "array"
+        then error("Invalid OIDC activation journal") else . end |
+    $bundle[0].current as $new | .current.kid as $old_kid |
+    {current: $new, retired:
+        ([.retired[] | select(.retire_after > $now and .jwk.kid != $new.kid and .jwk.kid != $old_kid)] +
+        (if .current.kid != $new.kid then [{jwk: .current, retire_after: ($now + 172800)}] else [] end))}
+' "$state" > "$next"
 jq -er '([0, .current], (.retired[] | [.retire_after, .jwk])) |
-    "blackout_jwk \(.[0]) \(.[1] | tojson | @base64);"' "$bundle" > /run/blackout/jwks.conf
+    "blackout_jwk \(.[0]) \(.[1] | tojson | @base64);"' "$next" > /run/blackout/jwks.conf
+chmod 644 "$next"  # public journal, readable for backups under the private deployment directory
+sync -f "$next"
+mv -f "$next" "$state"
+sync -f "$journal"
+trap - EXIT
 chown root:root /run/blackout/database.conf /run/blackout/jwks.conf
 chmod 400 /run/blackout/database.conf /run/blackout/jwks.conf
 chown root:blackout /run/blackout/oidc.pem /run/blackout/jwks.json

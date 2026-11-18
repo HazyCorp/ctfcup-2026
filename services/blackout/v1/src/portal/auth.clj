@@ -153,14 +153,17 @@
   {:ok true})
 
 (defn audit-user!
-  [tx actor-id target-id action]
-  (doseq [membership (organizations/memberships-for-user tx target-id)]
-    (let [event-id (UUID/randomUUID)
-          oid (:id membership)]
+  [tx actor-id target-id action details organization-ids]
+  (when (empty? organization-ids)
+    (db/execute! tx ["INSERT INTO account_security_events(id,user_id,action) VALUES (?,?,?)"
+                     (UUID/randomUUID) target-id action]))
+  (doseq [oid organization-ids]
+    (let [event-id (UUID/randomUUID)]
       (db/execute!
        tx
-       ["INSERT INTO audit(id,organization_id,actor_id,entity_type,entity_id,action) VALUES (?,?,?,'user',?,?)"
-        event-id oid actor-id target-id action])
+       ["INSERT INTO audit(id,organization_id,actor_id,entity_type,entity_id,action,details)
+         VALUES (?,?,?,'user',?,?,?)"
+        event-id oid actor-id target-id action (db/jsonb details)])
       (db/execute!
        tx
        ["INSERT INTO outbox(id,organization_id,destination,subject,payload) VALUES (?,?,'nats',?,?)"
@@ -192,7 +195,9 @@
                                 credential_version=credential_version+1 WHERE id=? RETURNING id,credential_version"
                                new-hash (:id user)])]
                 (recovery/invalidate-credentials! tx (:id user))
-                (audit-user! tx (:id user) (:id user) "password_changed")
+                (audit-user! tx (:id user) (:id user) "password_changed"
+                             {:method "current_password" :actor_kind "authenticated_user"}
+                             (map :id (organizations/memberships-for-user tx (:id user))))
                 updated)))]
       (let [continuation (establish-session! request current-user)]
         (cond-> {:ok true} continuation (assoc :redirect-url continuation))))))

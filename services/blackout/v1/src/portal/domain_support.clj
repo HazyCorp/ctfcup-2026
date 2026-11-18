@@ -1,6 +1,7 @@
 (ns portal.domain-support
   (:require [portal.ids :as ids]
             [portal.json :as json]
+            [next.jdbc :as jdbc]
             [clojure.string :as str]
             [clojure.walk :as walk]
             [malli.core :as m]
@@ -10,6 +11,7 @@
   (:import (java.util UUID)
            (java.time Instant)
            (java.sql Timestamp)
+           (java.nio.charset StandardCharsets)
            (java.security MessageDigest)))
 
 (def uuid org/uuid)
@@ -138,21 +140,51 @@
       (fail! 400 :invalid-limit (str "Размер страницы должен быть от 1 до " max-size)))
     size))
 
+(defn- page-position [query]
+  (when-let [cursor (get query "cursor")]
+    (let [[at id] (when (string? cursor) (str/split cursor #"\|" 2))]
+      (when-not id (fail! 400 :invalid-cursor "Некорректный курсор страницы"))
+      [(timestamp at) (uuid id)])))
+
 (defn entity-page
   [ds member table query & [filter-sql {:keys [columns filter-params max-size] :or {max-size 500}}]]
   (let [size (page-size query max-size max-size)
-        cursor (get query "cursor")
-        [at id] (when (string? cursor) (str/split cursor #"\|" 2))
-        _ (when (and cursor (not id)) (fail! 400 :invalid-cursor "Некорректный курсор страницы"))
-        stamp (when cursor (timestamp at))
+        [stamp id] (page-position query)
         rows (list-entities ds member table
-               (str filter-sql (when cursor " AND (created_at<? OR (created_at=? AND id>?))"))
-               (concat filter-params (when cursor [stamp stamp (uuid id)])) columns (inc size))
+               (str filter-sql (when stamp " AND (created_at<? OR (created_at=? AND id>?))"))
+               (concat filter-params (when stamp [stamp stamp id])) columns (inc size))
         items (vec (take size rows))
         last-row (peek items)]
     (cond-> {:items items}
       (> (count rows) size)
       (assoc :next-cursor (str (:created-at last-row) "|" (:id last-row))))))
+
+(defn archive-page
+  "Read a scoped, fixed projection in creation order. A JDBC cursor stops as soon
+   as the next row would exceed the page budget; one large legacy row travels alone."
+  [ds query max-size scoped-sql params]
+  (let [size (page-size query max-size max-size)
+        [stamp id] (page-position query)
+        sql (str "SELECT row_to_json(r)::text AS entry FROM (" scoped-sql ") r"
+                 (when stamp " WHERE (created_at<? OR (created_at=? AND id>?))")
+                 " ORDER BY created_at DESC,id LIMIT ?")
+        statement (into [sql] (concat params (when stamp [stamp stamp id]) [(inc size)]))]
+    (jdbc/with-transaction [tx ds {:read-only true}]
+      (dissoc
+       (reduce (fn [{:keys [items bytes] :as page} row]
+                 (let [^String serialized (:entry row)
+                       used (+ bytes (alength (.getBytes serialized StandardCharsets/UTF_8)) 1)]
+                   (if (and (seq items) (or (= size (count items)) (> used 1048576)))
+                     (let [last-row (peek items)]
+                       (reduced (assoc page :next-cursor (str (:created_at last-row) "|" (:id last-row)))))
+                     (let [row (json/parse-string-strict serialized true)
+                           ;; Keep the same Instant representation as other JDBC metadata readers.
+                           item (cond-> (update row :created_at instant!)
+                                  (:updated_at row) (update :updated_at instant!))]
+                       {:items (conj items item) :bytes used}))))
+               {:items [] :bytes 0}
+               (jdbc/plan tx statement {:fetch-size 4}))
+       :bytes))))
 
 (defn audit-event!
   [tx member district-id entity-type entity-id action details]

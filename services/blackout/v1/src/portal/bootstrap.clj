@@ -117,6 +117,13 @@
     (throw (ex-info "Unsafe database identifier" {:code :invalid-database-identifier})))
   (str "\"" s "\""))
 
+(defn- bundled-historian? [config]
+  (let [endpoint (fn [url]
+                   (let [props (org.postgresql.Driver/parseURL url nil)]
+                     (mapv #(.getProperty props %) ["PGHOST" "PGPORT"])))
+        admin-url (or (System/getenv "POSTGRES_ADMIN_URL") "jdbc:postgresql://postgres:5432/postgres")]
+    (= (endpoint admin-url) (endpoint (:telemetry-database-url config)))))
+
 (defn migrate!
   [config]
   (with-open [ds (db/datasource config)]
@@ -127,8 +134,9 @@
       ((requiring-resolve 'portal.telemetry.store/migrate-history!) history-ds)
       ((requiring-resolve 'portal.telemetry.store/migrate-legacy-history!) ds history-ds config)
       (when (.isFile (io/file (:secrets-dir config) "runtime-api-db-password"))
-        (roles/grant! ds false)
-        (roles/grant! history-ds true))))
+        (let [local-history? (bundled-historian? config)]
+          (roles/grant! ds false local-history?)
+          (roles/grant! history-ds true local-history?)))))
   (event! "migrate" "ready"))
 
 (defn database!
@@ -139,11 +147,7 @@
                          (System/getenv "POSTGRES_SECRETS_DIR")
                          "/run/postgres-secrets")
         admin-password (read-secret pg-directory "postgres-password")
-        ;; The bundled admin must only provision historian credentials on its own cluster.
-        endpoint (fn [url]
-                   (let [props (org.postgresql.Driver/parseURL url nil)]
-                     (mapv #(.getProperty props %) ["PGHOST" "PGPORT"])))
-        local-history? (= (endpoint admin-url) (endpoint (:telemetry-database-url config)))
+        local-history? (bundled-historian? config)
         app-user (:database-user config)
         app-password (read-secret (:secrets-dir config) "database-password")
         app-db (or (System/getenv "POSTGRES_APP_DB") "portal")]
@@ -230,8 +234,8 @@
   (with-open [ds (db/datasource config)]
     (jdbc/with-transaction [tx ds]
       (db/execute! tx ["SELECT pg_advisory_xact_lock(27102702)"])
-      (retry-bounded "Garage"
-                     #((requiring-resolve 'portal.bootstrap.infrastructure/garage!) config))
+      (let [initialized (db/execute-one! tx ["SELECT phase FROM bootstrap_state WHERE phase='infrastructure-ready'"])]
+        (retry-bounded "Garage" #(infra/garage! (assoc config :first-storage-bootstrap? (nil? initialized)))))
       (retry-bounded "NATS" #((requiring-resolve 'portal.messaging.nats/bootstrap!) config))
       (retry-bounded "Storage roundtrip" #((requiring-resolve 'portal.files.service/probe!) config))
       (db/execute!

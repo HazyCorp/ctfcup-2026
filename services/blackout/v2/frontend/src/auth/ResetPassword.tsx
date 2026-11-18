@@ -40,7 +40,7 @@ export function ResetPassword({ back }: { back: () => void }) {
               }
             }}
           >
-            <p className="muted">Введите сохранённый запасной код или одноразовый код, выданный администратором организации.</p>
+            <p className="muted">Введите одноразовый код от администратора. Он действует 15 минут для учётной записи, которая состоит в одной организации.</p>
             <label>
               Одноразовый код
               <input name="code" required autoComplete="one-time-code" />

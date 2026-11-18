@@ -9,7 +9,11 @@ help:
 	@printf '%s\n' 'make up / down / build / status / logs' 'make config: validate deployment'
 
 secrets:
-	$(PYTHON) scripts/generate-secrets.py
+	@if [ -s .secrets/oidc-bundle ] && [ ! -e .secrets/oidc-activation/state.json ] && \
+	    [ -n "$$(docker compose ps -q --status running api)" ]; then \
+	    docker compose exec -T api cat /run/blackout/jwks.json | \
+	        $(PYTHON) scripts/generate-secrets.py --legacy-active-jwks -; \
+	else $(PYTHON) scripts/generate-secrets.py; fi
 
 build:
 	docker compose build

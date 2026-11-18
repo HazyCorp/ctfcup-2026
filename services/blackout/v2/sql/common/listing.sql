@@ -10,6 +10,48 @@ BEGIN
     RETURN value::integer;
 END $$;
 
+-- Keep cursor validation and tie ordering identical across all archive readers.
+CREATE OR REPLACE FUNCTION page_position(cursor_text text, OUT after_time timestamptz, OUT after_id uuid)
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF cursor_text IS NOT NULL THEN
+        IF cursor_text !~ '^[0-9T:.+Z-]{10,40}[|][0-9a-fA-F-]{36}$' THEN
+            PERFORM fail(400,'invalid_cursor');
+        END IF;
+        after_time=split_part(cursor_text,'|',1)::timestamptz;
+        after_id=split_part(cursor_text,'|',2)::uuid;
+    END IF;
+EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow OR invalid_text_representation THEN
+    PERFORM fail(400,'invalid_cursor');
+END $$;
+
+-- The caller's cursor already enforces visibility and orders by created_at DESC,id ASC.
+-- Stop reading at the byte budget, and allow an unusually large first record on its own.
+CREATE OR REPLACE FUNCTION archive_page(entries refcursor, page_limit integer) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+    rows jsonb[]='{}';
+    entry jsonb;
+    total integer=0;
+    last_cursor text;
+    more boolean=false;
+BEGIN
+    LOOP
+        FETCH entries INTO entry;
+        EXIT WHEN NOT FOUND;
+        total=total+octet_length(entry::text)+1;
+        IF cardinality(rows)>0 AND (cardinality(rows)>=page_limit OR total>1048576) THEN
+            more=true;
+            EXIT;
+        END IF;
+        rows=array_append(rows,entry);
+        last_cursor=(entry->>'created_at')||'|'||(entry->>'id');
+    END LOOP;
+    CLOSE entries;
+    RETURN jsonb_build_object('items',rows) ||
+        CASE WHEN more THEN jsonb_build_object('next_cursor',last_cursor) ELSE '{}'::jsonb END;
+END $$;
+
 CREATE OR REPLACE FUNCTION document_page(m jsonb, kind text, q jsonb, exporting boolean DEFAULT false)
 RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
@@ -22,17 +64,7 @@ DECLARE
     r jsonb;
 BEGIN
     IF length(term)>200 THEN PERFORM fail(400,'invalid_query'); END IF;
-    IF cursor_text IS NOT NULL THEN
-        BEGIN
-            IF cursor_text !~ '^[0-9T:.+Z-]{10,40}[|][0-9a-fA-F-]{36}$' THEN
-                PERFORM fail(400,'invalid_cursor');
-            END IF;
-            after_time=split_part(cursor_text,'|',1)::timestamptz;
-            after_id=split_part(cursor_text,'|',2)::uuid;
-        EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow OR invalid_text_representation THEN
-            PERFORM fail(400,'invalid_cursor');
-        END;
-    END IF;
+    SELECT p.after_time,p.after_id INTO after_time,after_id FROM page_position(cursor_text) p;
     IF kind='asset' THEN
         cols=CASE WHEN exporting THEN 'designation,restrictions,'
                   ELSE 'left(designation,120) AS designation,length(designation)>120 AS designation_truncated,' END

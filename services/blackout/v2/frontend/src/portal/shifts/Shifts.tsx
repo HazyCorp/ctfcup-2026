@@ -2,17 +2,17 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useApi } from '../../api';
 import { Badge, date, ErrorMessage, Modal } from '../../ui';
-import { useHistoryRows, useRows, useSave } from '../shared/queries';
+import { useArchivePage, useHistoryRows, useRows, useSave } from '../shared/queries';
 import { type Row } from '../shared/types';
 import { heading } from '../shared/heading';
-import { Loading, OlderRecords } from '../shared/Loading';
+import { ArchivePages, Loading, OlderRecords } from '../shared/Loading';
 import { Table } from '../shared/Table';
 import { District } from '../shared/fields';
 
 export function Shifts({ can, userId }: { can: (r: string) => boolean; userId: string }) {
   const { post } = useApi();
   const q = useHistoryRows('shifts'),
-    audit = useRows('audit'),
+    audit = useArchivePage('audit'),
     districts = useRows('districts');
 
   const [creating, setCreating] = useState(false),
@@ -72,10 +72,13 @@ export function Shifts({ can, userId }: { can: (r: string) => boolean; userId: s
           [
             'actor_id',
             'Автор',
-            (r) => (r.actor_id === userId ? 'Вы' : r.actor_id ? 'Сотрудник' : 'Система'),
+            (r) => r.actor_id === userId ? 'Вы'
+              : r.actor_id ? r.actor_id
+              : r.details?.actor_kind === 'code_holder' ? 'Предъявитель кода восстановления' : 'Система',
           ],
         ]}
       />
+      <ArchivePages query={audit} label="Страницы оперативного журнала" />
 
       {creating && (
         <Modal title="Передать смену" close={() => setCreating(false)}>

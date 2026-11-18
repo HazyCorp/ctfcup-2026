@@ -47,7 +47,7 @@
               (f ds (d/context! ds request) (get-in request [:path-params :id]) (d/body request)))))
 
 (defn audit
-  [ds member]
+  [ds member query]
   (let [[scope & districts] (org/district-scope member "a.district_id")
         restricted? (workorders/crew-only? member)
         projection
@@ -67,10 +67,9 @@
         sql (str projection " WHERE a.organization_id=? AND " scope
                  (when restricted?
                    " AND (a.entity_type NOT IN ('workorder','file') OR w.id IS NOT NULL
-                          OR f.owner_type IN ('asset','incident'))")
-                 " ORDER BY a.created_at DESC,a.id LIMIT 500")]
-    (db/execute! ds (into (cond-> [sql] restricted? (conj (:user-id member)))
-                          (cons (:organization-id member) districts)))))
+                          OR f.owner_type IN ('asset','incident'))"))]
+    (d/archive-page ds query 500 sql
+                    (concat (when restricted? [(:user-id member)]) [(:organization-id member)] districts))))
 
 (defn events
   [ds request]
@@ -144,6 +143,6 @@
                                          (:query-params r)
                                          config)))}] ["/api/events" {:get #(events ds %)}]
 
-   ["/api/audit" {:get (list-handler ds audit)}]])
+   ["/api/audit" {:get (page-handler ds audit)}]])
 
 (def seed-demo! demo/seed-demo!)

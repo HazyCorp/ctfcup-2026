@@ -27,6 +27,10 @@ export function PlanJournal({
   const cursor = pages[pages.length - 1];
   const history = useData('/plans/' + id + '/approvals?cursor=' + (cursor || ''), !!cursor);
   const page = cursor ? history.data : plan;
+  const [updatePages, setUpdatePages] = useState<string[]>([]);
+  const updateCursor = updatePages[updatePages.length - 1];
+  const updates = useData('/plans/' + id + '/updates?' + new URLSearchParams({ cursor: updateCursor || '' }), !!updateCursor);
+  const updatePage = updateCursor ? updates.data : plan;
 
   return (
     <div className="restore-journal-layout">
@@ -55,11 +59,12 @@ export function PlanJournal({
             </Form>
           )}
 
+        {updateCursor && updates.isPending && <p role="status">Загрузка сообщений…</p>}
         <div className="timeline">
-          {plan.updates.map((u: Row) => (
+          {updatePage?.updates.map((u: Row) => (
             <article key={u.id}>
               <small>
-                {date(u.created_at)} · {u.actor_name}
+                {date(u.created_at)} · {u.actor_name || u.actor_id || 'Система'}
               </small>
 
               <h3>{eventNames[u.kind] || u.kind}</h3>
@@ -72,6 +77,13 @@ export function PlanJournal({
             </article>
           ))}
         </div>
+        <ErrorMessage error={updates.error} />
+        {updateCursor && (
+          <button type="button" onClick={() => setUpdatePages(updatePages.slice(0, -1))}>К новым сообщениям</button>
+        )}
+        {updatePage?.updates_next_cursor && (
+          <button type="button" onClick={() => setUpdatePages([...updatePages, updatePage.updates_next_cursor])}>Более ранние сообщения</button>
+        )}
       </section>
 
       <aside className="restore-approval-log">
@@ -98,7 +110,7 @@ export function PlanJournal({
 
               <small>
                 {date(a.created_at)} ·{' '}
-                {directory.members.find((m) => m.id === a.actor_id)?.display_name}
+                {directory.members.find((m) => m.id === a.actor_id)?.display_name || a.actor_id}
               </small>
 
               <p>{a.comment}</p>

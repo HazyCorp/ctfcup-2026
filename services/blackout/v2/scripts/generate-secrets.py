@@ -78,7 +78,7 @@ def legacy_bundle(root, now):
     return {'private_key': pem, 'current': current, 'retired': retired}
 
 
-def prepare(root, directory_fd, rotate):
+def prepare(root, directory_fd, rotate, legacy_active_jwks):
     # The directory flock also covers initialization of the independent secrets.
     fcntl.flock(directory_fd, fcntl.LOCK_EX)
     os.fchmod(directory_fd, 0o700)
@@ -106,6 +106,33 @@ def prepare(root, directory_fd, rotate):
         if {**actual, 'e': 'AQAB'} != bundle['current']:
             raise ValueError('Inconsistent signing key bundle')
         bundle['current'] = actual
+    # Seed the public activation journal before publishing the first tracked bundle.
+    # After initialization the API owns its contents. Preparation can run while the
+    # previous API still signs tokens and makes no change to its retirement deadline.
+    journal = root / 'oidc-activation'
+    journal.mkdir(mode=0o700, exist_ok=True)
+    state = journal / 'state.json'
+    if not state.exists():
+        if bundle.get('activation_tracked'):
+            raise ValueError('Missing OIDC activation journal; restore .secrets/oidc-activation')
+        active = bundle['current']
+        if legacy_active_jwks is not None:
+            # A legacy API may still be signing with an earlier mounted generation.
+            # Its private runtime JWKS file contains only the active public key.
+            [published] = json.load(legacy_active_jwks)['keys']
+            if (published.get('kty'), published.get('alg')) != ('RSA', 'RS256') or not all(
+                isinstance(published.get(field), str) and published[field] for field in ('kid', 'n', 'e')
+            ):
+                raise ValueError('Invalid active public JWK from legacy API')
+            if published['n'] != active['n'] or published['kid'] != active['kid']:
+                active = {key: published[key] for key in ('kty', 'alg', 'kid', 'n', 'e')}
+                active['use'] = 'sig'
+        state_fd = os.open(journal, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            atomic(state, json.dumps({'current': active, 'retired': bundle['retired']}).encode(), state_fd)
+        finally:
+            os.close(state_fd)
+    bundle['activation_tracked'] = True
     bundle['retired'] = [r for r in bundle['retired'] if r['retire_after'] > now]
     if rotate:
         bundle['retired'].append({'jwk': bundle['current'], 'retire_after': now + RETENTION})
@@ -126,12 +153,14 @@ def prepare(root, directory_fd, rotate):
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--directory', type=Path, default=Path(__file__).resolve().parents[1] / '.secrets')
 parser.add_argument('--rotate-oidc', action='store_true')
+parser.add_argument('--legacy-active-jwks', type=argparse.FileType('r'), metavar='PATH',
+                    help='initialize with the running legacy API’s active public JWKS; use - for stdin')
 args = parser.parse_args()
 os.umask(0o077)
 args.directory.mkdir(exist_ok=True, parents=True, mode=0o700)
 directory_fd = os.open(args.directory, os.O_RDONLY | os.O_DIRECTORY)
 try:
-    prepare(args.directory, directory_fd, args.rotate_oidc)
+    prepare(args.directory, directory_fd, args.rotate_oidc, args.legacy_active_jwks)
 finally:
     os.close(directory_fd)
 print('Deployment secrets ready.')

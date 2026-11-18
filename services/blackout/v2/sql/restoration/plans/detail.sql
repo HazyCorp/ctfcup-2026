@@ -43,12 +43,31 @@ BEGIN
     RETURN page;
 END $$;
 
+CREATE OR REPLACE FUNCTION restoration_update_page(plan uuid, q jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+    size integer=page_size(q,200,200);
+    entries refcursor;
+    pos record;
+    page jsonb;
+BEGIN
+    SELECT * INTO pos FROM page_position(q->>'cursor');
+    OPEN entries FOR
+        SELECT to_jsonb(r)||jsonb_build_object('actor_name',u.display_name)
+        FROM restoration_updates r LEFT JOIN users u ON u.id=r.actor_id
+        WHERE r.plan_id=plan AND (pos.after_time IS NULL OR r.created_at<pos.after_time OR
+                                  (r.created_at=pos.after_time AND r.id>pos.after_id))
+        ORDER BY r.created_at DESC,r.id LIMIT size+1;
+    page=archive_page(entries,size);
+    RETURN jsonb_build_object('updates',page->'items') ||
+        CASE WHEN page ? 'next_cursor' THEN jsonb_build_object('updates_next_cursor',page->'next_cursor')
+             ELSE '{}'::jsonb END;
+END $$;
+
 CREATE OR REPLACE FUNCTION restoration_detail(m jsonb, plan_id uuid, tasks jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 #variable_conflict use_variable
 DECLARE
     p jsonb;
     approvals jsonb;
-    updates jsonb;
 
 BEGIN
     p=restoration_entity(m,'plans',plan_id);
@@ -61,11 +80,7 @@ BEGIN
         RETURN p;
     END IF;
 
-    SELECT coalesce(jsonb_agg(to_jsonb(u) ORDER BY u.created_at DESC,u.id),'[]') INTO updates
-            FROM (SELECT r.*,users.display_name AS actor_name FROM restoration_updates r JOIN users ON
-                users.id=r.actor_id
-                  WHERE r.plan_id=$2 ORDER BY r.created_at DESC,r.id LIMIT 200) u;
-    RETURN p||jsonb_build_object('updates',updates);
+    RETURN p||restoration_update_page(plan_id,'{}');
 END $$;
 
 CREATE OR REPLACE FUNCTION restoration_detail(m jsonb, plan_id uuid) RETURNS jsonb LANGUAGE sql AS $$

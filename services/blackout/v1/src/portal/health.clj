@@ -3,6 +3,7 @@
             [portal.domain-support :as domain]
             [portal.messaging.nats :as nats]
             [portal.files.service :as files]
+            [portal.logging :as log]
             [portal.workflows.client :as temporal]
             [portal.workflows.stream :as stream])
   (:import [io.temporal.api.workflowservice.v1 DescribeTaskQueueRequest]
@@ -54,7 +55,12 @@
                :bootstrap (try (boolean (db/execute-one!
                                          ds ["SELECT phase FROM bootstrap_state WHERE phase='infrastructure-ready'"]))
                                (catch Exception _ false))
-               :garage (files/healthy? config)
+               :garage (and (files/healthy? config)
+                            (try (files/ensure-key! ds config)
+                                 (catch Exception e
+                                   (log/log! {:level "ERROR" :event "attachment_key_verification_failed"
+                                              :error_code (or (:code (ex-data e)) :verification-unavailable)})
+                                   false)))
                :nats (nats-ready? config)
                :temporal-worker (and (worker-ready? config)
                                      (or (not (domain/stream-workflows?))

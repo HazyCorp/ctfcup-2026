@@ -10,7 +10,8 @@
            (software.amazon.awssdk.services.s3.model PutObjectRequest
                                                      GetObjectRequest
                                                      DeleteObjectRequest
-                                                     HeadBucketRequest)
+                                                     HeadBucketRequest
+                                                     S3Exception)
            (software.amazon.awssdk.auth.credentials AwsBasicCredentials StaticCredentialsProvider)
            (software.amazon.awssdk.regions Region)
            (software.amazon.awssdk.http.urlconnection UrlConnectionHttpClient)
@@ -26,7 +27,7 @@
            (java.util UUID HexFormat)
            (java.util.concurrent Semaphore)
            (java.util.concurrent.atomic AtomicInteger)
-           (javax.crypto Cipher CipherOutputStream)
+           (javax.crypto Cipher CipherOutputStream AEADBadTagException)
            (javax.crypto.spec SecretKeySpec GCMParameterSpec)))
 
 (def bucket "portal-attachments")
@@ -89,8 +90,10 @@
 (defn- attachment-key
   [cfg]
   (let [hex (config/secret (:secrets-dir cfg) "s3-encryption-key")]
-    (when-not (and hex (= 64 (count hex)))
-      (d/fail! 503 :storage-unavailable "Хранилище файлов недоступно"))
+    (when-not hex
+      (d/fail! 503 :missing-attachment-key "Отсутствует ключ вложений. Восстановите исходный ключ."))
+    (when-not (re-matches #"(?i)[0-9a-f]{64}" hex)
+      (d/fail! 503 :invalid-attachment-key "Неверный формат ключа вложений. Восстановите исходный ключ."))
     (SecretKeySpec. (.parseHex (HexFormat/of) hex) "AES")))
 
 (defonce ^:private ^Semaphore transfers (Semaphore. 2))
@@ -178,6 +181,63 @@
           (throw (IOException. "Attachment digest mismatch")))
         (ByteArrayInputStream. plaintext)))))
 
+(defn- key-fingerprint [^SecretKeySpec key]
+  (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-256") (.getEncoded key))))
+
+(defn- stored-fingerprint [ds]
+  (:fingerprint (db/execute-one! ds ["SELECT fingerprint FROM attachment_key_identity WHERE singleton"])))
+
+(defn- match-fingerprint! [known fingerprint]
+  (when-not (= known fingerprint)
+    (d/fail! 503 :attachment-key-mismatch "Ключ вложений не совпадает с ключом базы. Восстановите исходный ключ.")))
+
+(defn- checked-key [ds cfg]
+  (let [key (attachment-key cfg)]
+    (match-fingerprint! (stored-fingerprint ds) (key-fingerprint key))
+    key))
+
+(defn- authentic-object? [^S3Client s3 key row]
+  (try
+    (with-open [input (.getObject s3 (-> (GetObjectRequest/builder) (.bucket bucket)
+                                         (.key (:object-key row)) .build))]
+      (try (with-open [_ (verified-content key row input)] true)
+           (catch IOException _ (.abort input) false)
+           (catch AEADBadTagException _ (.abort input) false)))
+    (catch S3Exception e
+      (if (= 404 (.statusCode e)) false (throw e)))))
+
+(defn- verify-historical-key! [tx cfg key]
+  ;; Old releases stored no key ID. Try later rows if one object's backup is
+  ;; missing or corrupt. Never return its plaintext or log its metadata.
+  (with-client [s3 cfg]
+    (loop [cursor nil seen? false]
+      (let [rows (db/execute! tx
+                   (cond-> [(str "SELECT id,object_key,size_bytes,sha256 FROM files
+                                  WHERE status IN ('ready','pending')"
+                                 (when cursor " AND id>?") " ORDER BY id LIMIT 32")]
+                     cursor (conj cursor)))]
+        (cond
+          (some #(authentic-object? s3 key %) rows) true
+          (seq rows) (recur (:id (peek rows)) true)
+          seen? (throw (ex-info "Unable to verify the historical attachment key against a stored file"
+                                {:code :unverified-attachment-key}))
+          :else true)))))
+
+(defn ensure-key! [ds cfg]
+  (let [key (attachment-key cfg)
+        fingerprint (key-fingerprint key)]
+    (if-let [known (stored-fingerprint ds)]
+      (match-fingerprint! known fingerprint)
+      (db/with-transaction [tx ds]
+        (db/execute-one! tx ["SELECT pg_advisory_xact_lock(27102703)"])
+        (if-let [known (stored-fingerprint tx)]
+          (match-fingerprint! known fingerprint)
+          (do
+            (db/execute! tx ["LOCK TABLE files IN SHARE MODE"])
+            (verify-historical-key! tx cfg key)
+            (db/execute! tx ["INSERT INTO attachment_key_identity(fingerprint) VALUES (?)" fingerprint])))))
+    true))
+
 (defn- delete-object!
   [s3 key]
   (.deleteObject s3
@@ -258,7 +318,7 @@
       (when (> (long (or (:content-length request) 0)) max-size)
         (d/fail! 413 :file-too-large "Максимальный размер файла — 20 МиБ"))
       (let
-        [{:keys [size sha256]} (encrypt-upload! (attachment-key cfg) (:body request) path)
+        [{:keys [size sha256]} (encrypt-upload! (checked-key ds cfg) (:body request) path)
          row
          (db/with-transaction [tx ds]
            ;; Every new reservation for this organization observes the prior committed total.
@@ -319,17 +379,18 @@
 (defn list!
   [ds request]
   (let [member (d/context! ds request)
-        [owner-type owner-id] (query-owner request)]
+        [owner-type owner-id] (query-owner request)
+        status (get-in request [:query-params "status"])]
     (owner! ds member owner-type owner-id false)
+    (when (and status (not (#{"pending" "ready" "failed"} status)))
+      (d/fail! 400 :invalid-status "Некорректное состояние вложения"))
     {:status 200
-     :body
-     {:items
-      (mapv
-       metadata
-       (db/execute!
-        ds
-        ["SELECT * FROM files WHERE organization_id=? AND owner_type=? AND owner_id=? ORDER BY created_at DESC LIMIT 100"
-         (:organization-id member) owner-type owner-id]))}}))
+     :body (d/archive-page ds (:query-params request) 100
+             (str "SELECT id,organization_id,district_id,owner_type,owner_id,filename,content_type,
+                          size_bytes,sha256,status,created_by,created_at,updated_at
+                     FROM files WHERE organization_id=? AND owner_type=? AND owner_id=?"
+                  (when status " AND status=?"))
+             (cond-> [(:organization-id member) owner-type owner-id] status (conj status)))}))
 
 (defn download!
   [ds cfg request]

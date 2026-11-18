@@ -2,10 +2,13 @@ GRANT USAGE ON SCHEMA public TO portal_api, portal_worker, portal_outbox, portal
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON users, organizations, districts, memberships, membership_roles,
   membership_districts, spring_session, spring_session_attributes, portal_http_sessions, login_attempts,
-  password_reset_codes, owner_recovery_codes, portal_oidc_clients, oauth2_registered_client, oauth2_authorization,
+  password_reset_codes, portal_oidc_clients, oauth2_registered_client, oauth2_authorization,
   oauth2_authorization_consent TO portal_api;
+REVOKE ALL ON owner_recovery_codes FROM portal_api;
+GRANT INSERT ON account_security_events TO portal_api;
 GRANT SELECT, INSERT, UPDATE ON assets, incidents, workorders, switching_programs, planned_outages,
   shifts, topology_versions, files, workflow_commands, asset_reservations TO portal_api;
+GRANT SELECT, INSERT(fingerprint) ON attachment_key_identity TO portal_api;
 GRANT SELECT, INSERT ON shift_snapshot_items, workorder_assets, workflow_stream_entities, telemetry_sources, audit,
   audit_deliveries, outbox TO portal_api;
 REVOKE UPDATE(replayed_at) ON failed_messages FROM portal_api;
@@ -52,7 +55,8 @@ GRANT INSERT, SELECT(id, subject, replay_payload, replay_available_at, deliverie
   UPDATE(replay_available_at, replayed_at, last_failed_at, error_code, deliveries) ON failed_messages TO portal_ingest;
 GRANT SELECT(id, object_key, status, updated_at, object_cleaned_at), UPDATE(status, upload_attempt, object_cleaned_at, updated_at)
   ON files TO portal_ingest;
-GRANT EXECUTE ON FUNCTION portal_prune_expired_state() TO portal_ingest;
+GRANT EXECUTE ON FUNCTION portal_prune_expired_state(),
+  portal_record_ingest_failure(uuid,uuid,bytea,timestamptz,uuid,uuid,text,text,integer) TO portal_ingest;
 
 GRANT SELECT(id, organization_id, district_id, type, designation) ON assets TO portal_simulator;
 GRANT SELECT(organization_id, district_id, source_id, enabled, epoch, last_sequence),

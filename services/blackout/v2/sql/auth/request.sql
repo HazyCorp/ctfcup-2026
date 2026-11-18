@@ -13,7 +13,6 @@ DECLARE
     target uuid;
     return_to text;
     login_email text;
-    owner_code boolean;
     code_digest text;
 
 BEGIN
@@ -90,43 +89,32 @@ BEGIN
         PERFORM password_valid(b->>'new_password');
 
         code_digest=hash(b->>'code');
-        owner_code=coalesce(b->>'code','') ~ '^owner-[0-9a-f]{64}$';
-        IF owner_code THEN
-            SELECT user_id INTO target FROM owner_recovery_codes WHERE code_hash=code_digest;
-        ELSE
-            SELECT user_id INTO target FROM password_reset_codes WHERE code_hash=code_digest AND used_at
-                IS NULL AND expires_at>now();
-        END IF;
+        SELECT user_id,organization_id INTO target,oid FROM password_reset_codes
+          WHERE code_hash=code_digest AND used_at IS NULL AND expires_at>clock_timestamp();
         PERFORM 1 FROM users WHERE id=target AND enabled FOR UPDATE;
         IF NOT FOUND THEN
             PERFORM fail(400,'invalid_code');
         END IF;
-
-        IF owner_code THEN
-            PERFORM 1 FROM owner_recovery_codes WHERE user_id=target AND code_hash=code_digest;
-            IF NOT FOUND THEN
-                PERFORM fail(400,'invalid_code');
-            END IF;
-        ELSE
-            SELECT * INTO reset FROM password_reset_codes WHERE user_id=target AND code_hash=code_digest AND
-                used_at IS NULL AND expires_at>now() FOR UPDATE;
-            IF NOT FOUND THEN
-                PERFORM fail(400,'invalid_code');
-            END IF;
-            IF (SELECT count(*) FROM memberships WHERE user_id=target)<>1 OR NOT EXISTS(SELECT 1 FROM memberships
-                WHERE user_id=target AND organization_id=reset.organization_id) THEN
-                PERFORM fail(409,'shared_account');
-            END IF;
-            issuer=member(reset.issued_by,reset.organization_id);
-            PERFORM admin(issuer);
+        -- Same target-then-organization order as grants. Check the live deadline
+        -- after any lock wait before consuming the code.
+        PERFORM 1 FROM organizations WHERE id=oid FOR NO KEY UPDATE;
+        SELECT * INTO reset FROM password_reset_codes WHERE user_id=target AND organization_id=oid
+            AND code_hash=code_digest AND used_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE;
+        IF NOT FOUND THEN
+            PERFORM fail(400,'invalid_code');
         END IF;
-
+        IF (SELECT count(*) FROM memberships WHERE user_id=target)<>1 OR NOT EXISTS(SELECT 1 FROM memberships
+            WHERE user_id=target AND organization_id=oid) THEN
+            PERFORM fail(409,'shared_account');
+        END IF;
+        issuer=member(reset.issued_by,oid);
+        PERFORM admin(issuer);
         UPDATE users SET password_hash=portal.password_hash(b->>'new_password'),must_change_password=false,
             updated_at=now() WHERE id=target;
         CALL invalidate_user_credentials(target);
-        IF NOT owner_code THEN
-            CALL audit_event(issuer,NULL,'user',target,'password_reset');
-        END IF;
+        CALL audit_event(jsonb_build_object('organization_id',oid),NULL,'user',target,'password_reset',
+            jsonb_build_object('actor_kind','code_holder','method','admin_recovery_code',
+                               'issued_by',reset.issued_by,'issuer_role','org_admin'));
         result=response('{"ok":true}');
 
     ELSE
@@ -142,9 +130,6 @@ BEGIN
 
             result=response('{"ok":true}')||jsonb_build_object('cookie',
                 'BLACKOUT_SESSION=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
-
-        ELSIF path='/api/auth/recovery-code' AND method='POST' THEN
-            CALL replace_owner_recovery_code(uid,b->>'current_password',result);
 
         ELSIF path='/api/auth/password' AND method='POST' THEN
             PERFORM password_valid(b->>'new_password');
@@ -162,6 +147,13 @@ BEGIN
             UPDATE users SET password_hash=portal.password_hash(b->>'new_password'),
                 must_change_password=false,updated_at=now() WHERE id=uid;
             CALL invalidate_user_credentials(uid);
+            FOR oid IN SELECT organization_id FROM memberships WHERE user_id=uid AND enabled LOOP
+                CALL audit_event(jsonb_build_object('user_id',uid,'organization_id',oid),NULL,'user',uid,
+                    'password_changed','{"actor_kind":"authenticated_user","method":"current_password"}'::jsonb);
+            END LOOP;
+            IF NOT FOUND THEN
+                INSERT INTO account_security_events(id,user_id,action) VALUES(portal.uuid7(),uid,'password_changed');
+            END IF;
 
             result=response('{"ok":true}');
             CALL complete_signin(uid,return_to,false,result);
@@ -178,10 +170,14 @@ BEGIN
             result=response('{"ok":true}');
 
         ELSIF path ~ '^/api/members/[0-9a-f-]+/reset$' AND method='POST' THEN
-            m=member(uid,(req#>>'{headers,x-organization-id}')::uuid);
+            oid=(req#>>'{headers,x-organization-id}')::uuid;
+            m=member(uid,oid);
             PERFORM admin(m);
             target=split_part(path,'/',4)::uuid;
             PERFORM 1 FROM users WHERE id=target FOR UPDATE;
+            PERFORM 1 FROM organizations WHERE id=oid FOR NO KEY UPDATE;
+            m=member(uid,oid);
+            PERFORM admin(m);
 
             IF NOT EXISTS(SELECT 1 FROM memberships WHERE user_id=target AND
                 organization_id=(m->>'organization_id')::uuid) THEN
@@ -195,9 +191,10 @@ BEGIN
             UPDATE password_reset_codes SET used_at=now() WHERE user_id=target AND used_at IS NULL;
             code=token();
             INSERT INTO password_reset_codes(organization_id,user_id,issued_by,code_hash,expires_at)
-                VALUES((m->>'organization_id')::uuid,target,uid,hash(code),now()+interval '15 minutes');
+                VALUES((m->>'organization_id')::uuid,target,uid,hash(code),clock_timestamp()+interval '15 minutes');
 
-            CALL audit_event(m,NULL,'user',target,'reset_requested');
+            CALL audit_event(m,NULL,'user',target,'reset_requested',
+                '{"actor_kind":"authenticated_user","method":"admin_recovery_code","issuer_role":"org_admin"}'::jsonb);
             result=response(jsonb_build_object('code',code,'expires_in',900),201);
 
         ELSE

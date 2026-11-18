@@ -76,6 +76,8 @@ def _read_payload(client, place, identifier, missing):
         rows = client.items("/api/shifts", missing=missing)
         for row in rows:
             if row.get("id") == identifier:
+                if row.get("summary_truncated"):
+                    return client.get("/api/shifts/" + identifier, missing=missing)["summary"]
                 return row["summary"]
         if len(rows) == 500:
             return client.get("/api/shifts/" + identifier, missing=missing)["summary"]
