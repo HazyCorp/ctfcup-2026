@@ -4,12 +4,12 @@
             [next.jdbc :as jdbc]
             [portal.auth :as auth]
             [portal.auth.security :as security]
+            [portal.auth.recovery :as recovery]
             [portal.db :as db]
             [portal.auth.keys :as keys]
             [portal.organizations.service :as organizations])
   (:import
-    [java.util UUID Base64]
-    [java.security SecureRandom MessageDigest]
+    [java.util UUID]
     [java.net URI]
     [java.time Duration]
     [com.nimbusds.jose.jwk JWKSet RSAKey]
@@ -24,17 +24,6 @@
     [org.springframework.security.oauth2.jwt JwtValidators]))
 
 (def allowed-scopes #{"openid" "profile" "assets:read" "telemetry:write"})
-
-(defn random-code
-  []
-  (let [bytes (byte-array 32)]
-    (.nextBytes (SecureRandom.) bytes)
-    (.encodeToString (.withoutPadding (Base64/getUrlEncoder)) bytes)))
-
-(defn digest
-  [s]
-  (.formatHex (java.util.HexFormat/of)
-              (.digest (MessageDigest/getInstance "SHA-256") (.getBytes ^String s "UTF-8"))))
 
 (defn admin!
   [ds request]
@@ -92,6 +81,8 @@
   [value]
   (try (let [uri (URI. value)]
          (and (.isAbsolute uri)
+              (some? (.getHost uri))
+              (or (= -1 (.getPort uri)) (<= 1 (.getPort uri) 65535))
               (nil? (.getFragment uri))
               (nil? (.getUserInfo uri))
               (not (str/includes? value ","))
@@ -99,6 +90,11 @@
                   (and (= "http" (.getScheme uri))
                        (contains? #{"localhost" "127.0.0.1" "[::1]"} (.getHost uri))))))
        (catch Exception _ false)))
+
+(defn- lock-client-admin! [tx member request]
+  (db/execute-one! tx ["SELECT id FROM organizations WHERE id=? FOR NO KEY UPDATE"
+                       (:organization-id member)])
+  (admin! tx request))
 
 (defn create-client!
   [ds request]
@@ -115,7 +111,8 @@
                           (every? #{"openid" "profile"} scopes)
                           (vector? redirect_uris)
                           (<= 1 (count redirect_uris) 10)
-                          (every? valid-redirect? redirect_uris))
+                          (every? valid-redirect? redirect_uris)
+                          (<= (count (str/join "," redirect_uris)) 1000))
                      (and (empty? redirect_uris)
                           (every? #{"assets:read" "telemetry:write"} scopes))))
       (auth/failure
@@ -123,7 +120,7 @@
        :invalid_client
        "Проверьте тип клиента, scopes и точные redirect URI (HTTPS или HTTP localhost)."))
     (let [id (UUID/randomUUID)
-          secret (when (= type "machine") (random-code))
+          secret (when (= type "machine") (recovery/random-code))
           client-id (str "portal-" id)
           builder (-> (RegisteredClient/withId (str id))
                       (.clientId client-id)
@@ -149,6 +146,7 @@
       (doseq [scope scopes] (.scope builder scope))
       (doseq [uri redirect_uris] (.redirectUri builder uri))
       (jdbc/with-transaction [tx ds]
+        (lock-client-admin! tx member request)
         (let [repo (security/client-repository (SingleConnectionDataSource. tx true))]
           (.save repo (.build builder))
           (db/execute!
@@ -169,6 +167,7 @@
   (let [member (admin! ds request)
         id (organizations/uuid (get-in request [:path-params :id]))]
     (jdbc/with-transaction [tx ds]
+      (lock-client-admin! tx member request)
       (let
         [row
          (db/execute-one!
@@ -196,7 +195,7 @@
   [ds request]
   (let [member (admin! ds request)
         target (organizations/uuid (get-in request [:path-params :id]))
-        code (random-code)]
+        code (recovery/random-code)]
     (jdbc/with-transaction [tx ds]
       (db/execute-one! tx ["SELECT id FROM users WHERE id=? FOR UPDATE" target])
       (let [memberships (db/execute!
@@ -215,9 +214,37 @@
         (db/execute!
          tx
          ["INSERT INTO password_reset_codes(id,organization_id,user_id,code_hash,expires_at,issued_by) VALUES (?,?,?,?,now()+interval '15 minutes',?)"
-          (UUID/randomUUID) (:organization-id member) target (digest code) (:user-id member)])
+          (UUID/randomUUID) (:organization-id member) target (recovery/digest code) (:user-id member)])
         (auth/audit-user! tx (:user-id member) target "reset_requested")))
     {:code code :expires-in 900}))
+
+(defn create-owner-code! [ds request]
+  (let [user-id (:id (auth/require-user! request))
+        password (get-in request [:body-params :current_password])]
+    (jdbc/with-transaction [tx ds]
+      (let [user (db/execute-one! tx
+                   ["SELECT password_hash FROM users WHERE id=? AND enabled AND NOT must_change_password FOR UPDATE"
+                    user-id])]
+        (when-not (and user (string? password) (<= (alength (.getBytes ^String password "UTF-8")) 72)
+                       (.matches auth/encoder password (:password-hash user)))
+          (auth/failure 403 :invalid_password "Текущий пароль неверен."))
+        {:code (recovery/replace-owner-code! tx user-id)}))))
+
+(defn- admin-reset! [tx user-id code-hash]
+  (let [reset (db/execute-one! tx
+                ["SELECT organization_id,issued_by FROM password_reset_codes
+                  WHERE user_id=? AND code_hash=? AND used_at IS NULL AND expires_at>now()
+                    AND issued_by IS NOT NULL FOR UPDATE" user-id code-hash])]
+    (when-not reset (auth/failure 400 :invalid_code "Код недействителен или истёк."))
+    (let [memberships (db/execute! tx ["SELECT organization_id FROM memberships WHERE user_id=?" user-id])]
+      (when-not (and (= 1 (count memberships))
+                     (= (:organization-id reset) (:organization-id (first memberships))))
+        (auth/failure 409 :shared_account "Членства изменились; код восстановления недействителен.")))
+    (let [issuer (organizations/require-role!
+                   (organizations/require-membership! tx (:issued-by reset) (:organization-id reset))
+                   #{"org_admin"})]
+      (when-not (:all-districts issuer)
+        (auth/failure 403 :forbidden "Права выдавшего код администратора изменились.")))))
 
 (defn reset-password!
   [ds request]
@@ -225,55 +252,28 @@
     (auth/valid-password! new_password)
     (when-not (and (string? code) (<= 32 (count code) 100))
       (auth/failure 400 :invalid_code "Код недействителен или истёк."))
-    (let
-      [code-hash (digest code)
-       candidate
-       (db/execute-one!
-        ds
-        ["SELECT user_id FROM password_reset_codes WHERE code_hash=? AND used_at IS NULL AND expires_at>now()"
-         code-hash])]
-      (when-not candidate (auth/failure 400 :invalid_code "Код недействителен или истёк."))
-      (let [hash (auth/hash-password new_password)]
+    (let [owner? (recovery/owner-code? code)
+          code-hash (recovery/digest code)
+          candidate (db/execute-one!
+                     ds [(if owner?
+                           "SELECT user_id FROM owner_recovery_codes WHERE code_hash=?"
+                           "SELECT user_id FROM password_reset_codes WHERE code_hash=? AND used_at IS NULL AND expires_at>now()")
+                         code-hash])
+          user-id (:user-id candidate)]
+      (when-not user-id (auth/failure 400 :invalid_code "Код недействителен или истёк."))
+      (let [password-hash (auth/hash-password new_password)]
         (jdbc/with-transaction [tx ds]
-          (let
-            [_ (db/execute-one! tx
-                                ["SELECT id FROM users WHERE id=? FOR UPDATE" (:user-id candidate)])
-             reset
-             (db/execute-one!
-              tx
-              ["SELECT * FROM password_reset_codes WHERE code_hash=? AND used_at IS NULL AND expires_at>now() AND issued_by IS NOT NULL FOR UPDATE"
-               code-hash])]
-            (when-not reset (auth/failure 400 :invalid_code "Код недействителен или истёк."))
-            (let [memberships (db/execute!
-                               tx
-                               ["SELECT organization_id FROM memberships WHERE user_id=?"
-                                (:user-id reset)])]
-              (when-not (and (= 1 (count memberships))
-                             (= (:organization-id reset) (:organization-id (first memberships))))
-                (auth/failure 409
-                              :shared_account
-                              "Членства изменились; код восстановления недействителен.")))
-            (let [issuer (organizations/require-role! (organizations/require-membership!
-                                                       tx
-                                                       (:issued-by reset)
-                                                       (:organization-id reset))
-                                                      #{"org_admin"})]
-              (when-not (:all-districts issuer)
-                (auth/failure 403 :forbidden "Права выдавшего код администратора изменились.")))
-            (db/execute!
-             tx
-             ["UPDATE users SET password_hash=?,must_change_password=false,updated_at=now(),
-               credential_version=credential_version+1 WHERE id=?"
-              hash (:user-id reset)])
-            (db/execute! tx
-                         ["UPDATE password_reset_codes SET used_at=now() WHERE id=?" (:id reset)])
-            (db/execute! tx
-                         ["DELETE FROM spring_session WHERE principal_name=?"
-                          (str (:user-id reset))])
-            (db/execute! tx
-                         ["DELETE FROM oauth2_authorization WHERE principal_name=?"
-                          (str (:user-id reset))])
-            (auth/audit-user! tx (:user-id reset) (:user-id reset) "password_reset")))))
+          (when-not (db/execute-one! tx ["SELECT id FROM users WHERE id=? AND enabled FOR UPDATE" user-id])
+            (auth/failure 400 :invalid_code "Код недействителен или истёк."))
+          (if owner?
+            (when-not (db/execute-one! tx ["SELECT user_id FROM owner_recovery_codes WHERE user_id=? AND code_hash=?"
+                                           user-id code-hash])
+              (auth/failure 400 :invalid_code "Код недействителен или истёк."))
+            (admin-reset! tx user-id code-hash))
+          (db/execute! tx ["UPDATE users SET password_hash=?,must_change_password=false,updated_at=now(),
+                            credential_version=credential_version+1 WHERE id=?" password-hash user-id])
+          (recovery/invalidate-credentials! tx user-id)
+          (auth/audit-user! tx user-id user-id "password_reset"))))
     {:ok true}))
 
 (defn decoder
@@ -333,6 +333,8 @@
        :post #(hash-map :status 201 :body (create-client! ds %))}]
      ["/api/oidc/clients/:id" {:delete #(hash-map :status 200 :body (delete-client! ds %))}]
      ["/api/members/:id/reset" {:post #(hash-map :status 201 :body (create-reset! ds %))}]
+     ["/api/auth/recovery-code"
+      {:post #(hash-map :status 201 :headers {"Cache-Control" "no-store"} :body (create-owner-code! ds %))}]
      ["/api/auth/reset" {:post #(hash-map :status 200 :body (reset-password! ds %))}]
      ["/api/integration/assets"
       {:get #(hash-map :status 200 :body (integration-assets ds decoder %))}]]))

@@ -13,6 +13,8 @@
     [com.fasterxml.jackson.datatype.jsr310.ser InstantSerializer]
     [com.fasterxml.jackson.datatype.jsr310.deser InstantDeserializer]
     [java.time Instant]
+    [java.net URLEncoder]
+    [java.nio.charset StandardCharsets]
     [org.springframework.security.jackson2 SecurityJackson2Modules]
     [org.springframework.security.oauth2.server.authorization.jackson2
      OAuth2AuthorizationServerJackson2Module]
@@ -35,11 +37,15 @@
     [org.springframework.security.config.annotation.authentication.builders
      AuthenticationManagerBuilder]
     [org.springframework.security.config.annotation.web.builders HttpSecurity]
+    [org.springframework.security.oauth2.server.authorization.authentication
+     OAuth2AuthorizationCodeRequestAuthenticationProvider OAuth2AuthorizationCodeRequestAuthenticationValidator
+     OAuth2AuthorizationCodeRequestAuthenticationException OAuth2AuthorizationCodeRequestAuthenticationToken]
     [org.springframework.security.oauth2.server.authorization.config.annotation.web.configurers
      OAuth2AuthorizationServerConfigurer]
     [org.springframework.security.oauth2.server.authorization.config.annotation.web.configuration
      OAuth2AuthorizationServerConfiguration]
-    [org.springframework.security.oauth2.server.authorization JdbcOAuth2AuthorizationService
+    [org.springframework.security.oauth2.server.authorization OAuth2Authorization OAuth2AuthorizationCode
+     JdbcOAuth2AuthorizationService
      JdbcOAuth2AuthorizationConsentService]
     [org.springframework.security.oauth2.server.authorization.client JdbcRegisteredClientRepository
      RegisteredClient]
@@ -51,12 +57,13 @@
     [org.springframework.security.oauth2.jwt NimbusJwtEncoder]
     [org.springframework.security.oauth2.core AuthorizationGrantType ClientAuthenticationMethod]
     [org.springframework.security.web FilterChainProxy]
-    [org.springframework.security.web.authentication LoginUrlAuthenticationEntryPoint]
+    [org.springframework.security.web AuthenticationEntryPoint]
+    [org.springframework.security.web.savedrequest DefaultSavedRequest HttpSessionRequestCache]
     [org.springframework.security.web.context HttpSessionSecurityContextRepository
      SecurityContextHolderFilter]
     [org.springframework.security.core.context SecurityContextHolder]
     [org.springframework.web.filter OncePerRequestFilter]
-    [org.springframework.security.oauth2.core OAuth2AuthenticationException]
+    [org.springframework.security.oauth2.core OAuth2AuthenticationException OAuth2Error]
     [org.springframework.security.web.csrf HttpSessionCsrfTokenRepository
      CsrfTokenRequestAttributeHandler]
     [org.springframework.security.web.util.matcher RequestMatcher]
@@ -107,6 +114,50 @@
      (doto (JdbcRegisteredClientRepository$RegisteredClientParametersMapper.)
        (.setObjectMapper @shared-mapper)))))
 
+(def ^:dynamic *authorizing-session* nil)
+
+(defn- check-grant-write!
+  [^JdbcTemplate jdbc ^JdbcOAuth2AuthorizationService store ^OAuth2Authorization grant]
+  (let [client-id (.getRegisteredClientId grant)
+        user-grant? (and (= AuthorizationGrantType/AUTHORIZATION_CODE (.getAuthorizationGrantType grant))
+                         (some? (.getAttribute grant "java.security.Principal")))
+        principal (.getPrincipalName grant)
+        uid (when user-grant? (java.util.UUID/fromString principal))
+        exists? (fn [sql & args] (seq (.queryForList jdbc sql (object-array args))))
+        reject! #(throw (OAuth2AuthenticationException. "invalid_grant"))]
+    ;; Password changes lock users before removing grants. Holding the same row
+    ;; through save makes an exchange either finish before revocation or see it.
+    (when (and user-grant? (not (exists? "SELECT id FROM users WHERE id=? AND enabled
+                                          AND NOT must_change_password FOR SHARE" uid)))
+      (reject!))
+    ;; Client removal locks its management row before deleting authorizations.
+    (when (and (not= client-id "portal-test")
+               (not (exists? "SELECT id FROM portal_oidc_clients WHERE registered_client_id=?
+                              AND enabled FOR SHARE" client-id)))
+      (reject!))
+    (when user-grant?
+      (when (and (not= client-id "portal-test")
+                 (not (exists? "SELECT 1 FROM memberships m JOIN portal_oidc_clients p USING (organization_id)
+                                WHERE p.registered_client_id=? AND m.user_id=? AND m.enabled" client-id uid)))
+        (reject!))
+      (if *authorizing-session*
+        (when-not (and (= principal (:principal *authorizing-session*))
+                       (exists? "SELECT s.session_id FROM spring_session s JOIN users u ON u.id=?
+                                 WHERE s.session_id=? AND s.principal_name=? AND u.credential_version=?
+                                 AND s.expiry_time>(extract(epoch FROM clock_timestamp())*1000)::bigint
+                                 FOR SHARE OF s"
+                                uid (:id *authorizing-session*) principal (:version *authorizing-session*)))
+          (reject!))
+        (do
+          ;; A previously loaded code must still exist; JDBC.save would insert
+          ;; it again if revocation deleted the row after the provider's read.
+          (when-not (exists? "SELECT id FROM oauth2_authorization WHERE id=? FOR UPDATE" (.getId grant))
+            (reject!))
+          (when (some-> (.getAccessToken grant) .isActive)
+            (let [current (.findById store (.getId grant))]
+              (when-not (some-> current (.getToken OAuth2AuthorizationCode) .isActive)
+                (reject!)))))))))
+
 (defn- build-repositories
   [ds]
   (let [jdbc (JdbcTemplate. ds)
@@ -129,7 +180,10 @@
        (save [_ authorization]
          (.execute transaction
                    (reify TransactionCallback
-                     (doInTransaction [_ _] (.save authorizations authorization) nil))))
+                     (doInTransaction [_ _]
+                       (check-grant-write! jdbc authorizations authorization)
+                       (.save authorizations authorization)
+                       nil))))
        (remove [_ authorization]
          (.remove authorizations authorization))
        (findById [_ id]
@@ -183,6 +237,42 @@
                                      (.reuseRefreshTokens false)
                                      (.build)))
                  (.build))))))
+
+(def continuation-attribute "portal.oauth-continuation")
+
+(defn pending-authorization [session]
+  (when session
+    (or (.getAttribute session continuation-attribute)
+        (let [saved (.getAttribute session "SPRING_SECURITY_SAVED_REQUEST")]
+          (when (and (instance? DefaultSavedRequest saved)
+                     (= "/oauth2/authorize" (.getRequestURI ^DefaultSavedRequest saved)))
+            ;; Reconstruct only the local authorization path. The proxy's scheme
+            ;; and host need not equal the public issuer. POST parameters survive login.
+            (let [encode #(URLEncoder/encode ^String % StandardCharsets/UTF_8)
+                  query (str/join "&" (for [[k values] (.getParameterMap ^DefaultSavedRequest saved)
+                                            value values]
+                                        (str (encode k) "=" (encode value))))]
+              (when (seq query) (str "/oauth2/authorize?" query))))))))
+
+(defn- validate-interaction! [context]
+  (let [req (.getAuthentication context)
+        params (.getAdditionalParameters req)
+        prompts (set (str/split (or (.get params "prompt") "") #" +"))
+        error (cond
+                (and (prompts "none") (> (count prompts) 1)) "invalid_request"
+                (and (prompts "none") (:must-change-password *authorizing-session*)) "login_required"
+                (or (prompts "login") (.containsKey params "max_age")) "login_required"
+                (prompts "select_account") "account_selection_required"
+                (prompts "consent") "consent_required")]
+    (when (and (.contains (.getScopes req) "openid") error)
+      ;; This runs *after* the standard redirect/scope validator. Hand the error
+      ;; back to SAS so the RP receives its original state and no authorization code.
+      (let [redirect (or (.getRedirectUri req) (first (.getRedirectUris (.getRegisteredClient context))))
+            validated (OAuth2AuthorizationCodeRequestAuthenticationToken.
+                       (.getAuthorizationUri req) (.getClientId req) (.getPrincipal req)
+                       redirect (.getState req) (.getScopes req) params)]
+        (.setAuthenticated validated true)
+        (throw (OAuth2AuthorizationCodeRequestAuthenticationException. (OAuth2Error. error) validated))))))
 
 (defn- http-security
   [context]
@@ -263,6 +353,11 @@
     (.refresh context)
     (let [sas (OAuth2AuthorizationServerConfigurer/authorizationServer)
           matcher (.getEndpointsMatcher sas)
+          request-cache (doto (HttpSessionRequestCache.)
+                          (.setRequestMatcher
+                           (reify RequestMatcher
+                             (matches [_ req]
+                               (= "/oauth2/authorize" (.getRequestURI req))))))
           oauth-http (http-security context)
           portal-http (http-security context)
           fast-http (http-security context)]
@@ -280,6 +375,17 @@
       (.servletApi fast-http (Customizer/withDefaults))
       (.securityMatcher oauth-http matcher)
       (.with oauth-http sas (customize #(.oidc % (Customizer/withDefaults))))
+      (.authorizationEndpoint sas
+        (customize
+         #(.authenticationProviders %
+             (reify java.util.function.Consumer
+               (accept [_ providers]
+                 (doseq [provider providers
+                         :when (instance? OAuth2AuthorizationCodeRequestAuthenticationProvider provider)]
+                   (.setAuthenticationValidator provider
+                     (.andThen (OAuth2AuthorizationCodeRequestAuthenticationValidator.)
+                               (reify java.util.function.Consumer
+                                 (accept [_ context] (validate-interaction! context)))))))))))
       (.clientAuthentication
        sas
        (customize
@@ -334,36 +440,46 @@
                      organization (when client
                                     (.getSetting (.getClientSettings client)
                                                  "portal.organization_id"))
-                     allowed?
-                     (try (let [id (java.util.UUID/fromString principal)
-                                user
-                                (db/execute-one!
-                                 ds
-                                 ["SELECT id,must_change_password FROM users WHERE id=? AND enabled"
-                                  id])]
-                            (and user
-                                 (not (:must-change-password user))
-                                 (or (nil? organization)
-                                     (organizations/require-membership! ds id organization))))
-                          (catch Exception _ false))]
-                 (if allowed?
-                   (.doFilter chain request response)
-                   (do
-                     (.setStatus response 403)
-                     (.setContentType response "application/json; charset=utf-8")
-                     (.write
-                      (.getWriter response)
-                      "{\"error\":{\"code\":\"access_denied\",\"message\":\"Нет доступа к клиенту либо требуется смена пароля.\"}}"))))
+                     uid (java.util.UUID/fromString principal)
+                     user (db/execute-one! ds
+                            ["SELECT id,must_change_password FROM users WHERE id=? AND enabled" uid])
+                     session (.getSession request false)]
+                 (cond
+                   (and user (:must-change-password user)
+                        (not (contains? (set (str/split (or (.getParameter request "prompt") "") #" +")) "none")))
+                   (do (.saveRequest request-cache request response)
+                       (.setStatus response 302)
+                       (.setHeader response "Location" "/login"))
+
+                   (and user session
+                        (or (nil? organization)
+                            (try (organizations/require-membership! ds uid organization)
+                                 (catch clojure.lang.ExceptionInfo _ false))))
+                   (binding [*authorizing-session*
+                             {:principal principal :id (.getId session)
+                              :version (or (.getAttribute session sessions/credential-version-attribute) 0)
+                              :must-change-password (:must-change-password user)}]
+                     (.doFilter chain request response))
+
+                   :else
+                   (do (.setStatus response 403)
+                       (.setContentType response "application/json; charset=utf-8")
+                       (.write (.getWriter response)
+                               "{\"error\":{\"code\":\"access_denied\",\"message\":\"Нет доступа к клиенту.\"}}"))))
                (.doFilter chain request response)))))
        SecurityContextHolderFilter)
       (.csrf oauth-http
              (customize #(.ignoringRequestMatchers % (into-array RequestMatcher [matcher]))))
       (.exceptionHandling
        oauth-http
-       (customize #(.authenticationEntryPoint % (LoginUrlAuthenticationEntryPoint. "/login"))))
+       (customize #(.authenticationEntryPoint %
+                    (reify AuthenticationEntryPoint
+                      (commence [_ _ response _]
+                        (.setStatus response 302)
+                        (.setHeader response "Location" "/login"))))))
       (.authorizeHttpRequests oauth-http (customize #(.authenticated (.anyRequest %))))
       (.oauth2ResourceServer oauth-http (customize #(.jwt % (Customizer/withDefaults))))
-      (.requestCache oauth-http (Customizer/withDefaults))
+      (.requestCache oauth-http (customize #(.requestCache % request-cache)))
       (.anonymous oauth-http (Customizer/withDefaults))
       (.servletApi oauth-http (Customizer/withDefaults))
       (.securityContext portal-http (customize #(.securityContextRepository % security-repo)))

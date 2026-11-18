@@ -2,7 +2,7 @@ GRANT USAGE ON SCHEMA public TO portal_api, portal_worker, portal_outbox, portal
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON users, organizations, districts, memberships, membership_roles,
   membership_districts, spring_session, spring_session_attributes, portal_http_sessions, login_attempts,
-  password_reset_codes, portal_oidc_clients, oauth2_registered_client, oauth2_authorization,
+  password_reset_codes, owner_recovery_codes, portal_oidc_clients, oauth2_registered_client, oauth2_authorization,
   oauth2_authorization_consent TO portal_api;
 GRANT SELECT, INSERT, UPDATE ON assets, incidents, workorders, switching_programs, planned_outages,
   shifts, topology_versions, files, workflow_commands, asset_reservations TO portal_api;

@@ -25,7 +25,10 @@
     [router (ring/router
              (into (vec (auth/routes ds config))
                    (concat
-                    [["/health/live" {:get (fn [_] {:status 200 :body {:status "alive"}})}]
+                    [["/oidc/callback"
+                      {:get (fn [_] {:status 303 :headers {"Location" "/" "Cache-Control" "no-store"
+                                                           "Referrer-Policy" "no-referrer"}})}]
+                     ["/health/live" {:get (fn [_] {:status 200 :body {:status "alive"}})}]
                      ["/health/ready" {:get (fn [_] (health/check ds config))}]
                      ["/api/diagnostics"
                       {:get (fn [request] (auth/require-user! request) (health/check ds config))}]]

@@ -16,3 +16,17 @@ BEGIN
     CASE WHEN (SELECT value FROM settings WHERE key='public_base_url') LIKE 'https://%' THEN '; Secure' ELSE
         '' END);
 END $$;
+
+CREATE OR REPLACE PROCEDURE complete_signin(uid uuid, continuation text, change_required boolean,
+    INOUT result jsonb) LANGUAGE plpgsql AS $$
+BEGIN
+    CALL new_session(uid,result);
+    IF continuation LIKE '/oauth2/authorize?%' AND continuation !~ '[[:cntrl:]]' THEN
+        IF change_required THEN
+            UPDATE sessions SET return_to=continuation WHERE
+                token_hash=hash(split_part(split_part(result->>'cookie','=',2),';',1));
+        ELSE
+            result=jsonb_set(result,'{body,redirect_url}',to_jsonb(continuation));
+        END IF;
+    END IF;
+END $$;

@@ -99,7 +99,7 @@
   (.setStatus servlet-response (or status 200))
   (doseq [[k v] headers] (.setHeader servlet-response k (str v)))
   (.setHeader servlet-response "X-Content-Type-Options" "nosniff")
-  (.setHeader servlet-response "Referrer-Policy" "same-origin")
+  (.setHeader servlet-response "Referrer-Policy" (get headers "Referrer-Policy" "same-origin"))
   (.setHeader servlet-response "X-Frame-Options" "SAMEORIGIN")
   (cond (or (map? body) (vector? body))
         (do (.setContentType servlet-response "application/json; charset=utf-8")

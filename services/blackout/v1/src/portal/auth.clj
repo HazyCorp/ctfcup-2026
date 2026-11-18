@@ -5,7 +5,8 @@
             [portal.organizations.service :as organizations]
             [portal.auth.security :as security]
             [portal.auth.sessions :as sessions]
-            [portal.auth.passwords :as passwords])
+            [portal.auth.passwords :as passwords]
+            [portal.auth.recovery :as recovery])
   (:import [java.util UUID]
            [org.springframework.security.core.context SecurityContextHolder]
            [org.springframework.security.authentication UsernamePasswordAuthenticationToken]
@@ -58,6 +59,7 @@
   (let [servlet-request (:servlet-request request)
         servlet-response (:servlet-response request)
         old (.getSession servlet-request false)
+        continuation (security/pending-authorization old)
         _ (when old (.invalidate old))
         principal (User. (str (:id user)) "" [(SimpleGrantedAuthority. "ROLE_USER")])
         authentication
@@ -70,7 +72,12 @@
     (.saveContext (HttpSessionSecurityContextRepository.)
                   context
                   servlet-request
-                  servlet-response)))
+                  servlet-response)
+    (when continuation
+      (if (:must-change-password user)
+        (do (.setAttribute (.getSession servlet-request) security/continuation-attribute continuation)
+            nil)
+        continuation))))
 
 (defn me
   [ds request]
@@ -98,8 +105,10 @@
                                            :password-hash (hash-password password)
                                            :name name
                                            :organization-name organization_name})]
-      (establish-session! request (:user result))
-      (me ds (assoc request :identity (public-user (:user result)))))))
+      (let [user (:user result)
+            continuation (establish-session! request user)]
+        (cond-> (me ds (assoc request :identity (public-user user)))
+          continuation (assoc :redirect-url continuation))))))
 
 (defn- reserve-login-attempt!
   [ds email client-addr]
@@ -117,7 +126,7 @@
                                  VALUES (?,?::inet,false) RETURNING id" email client-addr])))))
 
 (defn login!
-  [ds config request]
+  [ds _config request]
   (let [{:keys [email password]} (:body-params request)
         normalized (when (string? email) (str/lower-case (str/trim email)))]
     (when-not (and (seq normalized) (<= (count normalized) 254) (string? password)
@@ -133,13 +142,9 @@
         (db/execute! ds ["UPDATE users SET password_hash=? WHERE id=? AND password_hash=?"
                          (hash-password password) (:id user) stored]))
       (db/execute! ds ["UPDATE login_attempts SET success=true WHERE id=?" attempt])
-      (let [saved (some-> (.getSession (:servlet-request request) false)
-                          (.getAttribute "SPRING_SECURITY_SAVED_REQUEST"))
-            redirect (when saved (.getRedirectUrl saved))]
-        (establish-session! request user)
+      (let [continuation (establish-session! request user)]
         (cond-> (me ds (assoc request :identity (public-user user)))
-          (and redirect (str/starts-with? redirect (str (:public-base-url config) "/")))
-          (assoc :redirect-url redirect))))))
+          continuation (assoc :redirect-url continuation))))))
 
 (defn logout!
   [request]
@@ -186,14 +191,11 @@
                               ["UPDATE users SET password_hash=?, must_change_password=false, updated_at=now(),
                                 credential_version=credential_version+1 WHERE id=? RETURNING id,credential_version"
                                new-hash (:id user)])]
-                (db/execute! tx ["UPDATE password_reset_codes SET used_at=now() WHERE user_id=? AND used_at IS NULL"
-                                 (:id user)])
-                (db/execute! tx ["DELETE FROM spring_session WHERE principal_name = ?" (str (:id user))])
-                (db/execute! tx ["DELETE FROM oauth2_authorization WHERE principal_name = ?" (str (:id user))])
+                (recovery/invalidate-credentials! tx (:id user))
                 (audit-user! tx (:id user) (:id user) "password_changed")
                 updated)))]
-      (establish-session! request current-user))
-    {:ok true}))
+      (let [continuation (establish-session! request current-user)]
+        (cond-> {:ok true} continuation (assoc :redirect-url continuation))))))
 
 (defn sessions
   [ds request]
@@ -201,7 +203,7 @@
     {:items
      (db/execute!
       ds
-      ["SELECT primary_id AS id, creation_time, last_access_time, expiry_time FROM spring_session WHERE principal_name = ? ORDER BY last_access_time DESC"
+      ["SELECT primary_id AS id, creation_time, last_access_time, expiry_time FROM spring_session WHERE principal_name = ? AND expiry_time > (extract(epoch FROM now())*1000)::bigint ORDER BY last_access_time DESC"
        (str (:id user))])}))
 
 (defn revoke-session!

@@ -37,5 +37,6 @@ BEGIN
     END IF;
 
     RETURN jsonb_build_object('organization_id',c.organization_id,'client_id',c.id,'user_id',t.user_id,
-        'scopes',t.scopes);
+        'scopes',(SELECT coalesce(jsonb_agg(value),'[]'::jsonb)
+            FROM jsonb_array_elements_text(t.scopes) WHERE c.scopes ? value));
 END $$;
