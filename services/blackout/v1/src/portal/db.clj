@@ -51,7 +51,11 @@
   ;; rebuilding regex-based name conversions for every column of every query.
   {:builder-fn (rs/builder-adapter rs/as-unqualified-modified-maps
                  (fn [_ ^ResultSet result ^Integer column]
-                   (normalize-value (.getObject result column))))
+                   (let [value (.getObject result column)]
+                     (if (and (instance? PGobject value)
+                              (= "parameters" (.getColumnLabel (.getMetaData result) column)))
+                       (json/parse-parameters-json (.getValue ^PGobject value))
+                       (normalize-value value)))))
    :label-fn (memoize (fn [label]
                         (let [label (csk/->kebab-case label)]
                           (if (= "sha-256" label) "sha256" label))))})

@@ -12,7 +12,7 @@ BEGIN
     IF EXISTS(SELECT 1 FROM runtime WHERE id=true
         AND maintained_at<now()-interval '1 minute') THEN
         CALL maintenance();
-        UPDATE runtime SET maintained_at=now() WHERE id=true;
+        UPDATE runtime SET maintained_at=clock_timestamp() WHERE id=true;
     END IF;
 
 END $$;

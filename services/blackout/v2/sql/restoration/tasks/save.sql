@@ -23,6 +23,8 @@ DECLARE
     tags text[];
     safety text[];
     deps text[];
+    requirement_id uuid;
+    kept_requirements uuid[]='{}';
 
 BEGIN
     p=restoration_editable(m,plan_id,b);
@@ -98,8 +100,6 @@ BEGIN
         PERFORM fail(400,'invalid_requirements');
     END IF;
 
-    DELETE FROM restoration_requirements r WHERE r.task_id=rid;
-
     FOR item IN SELECT * FROM jsonb_array_elements(b->'requirements') LOOP
         n=restoration_entity(m,'materials',(item->>'material_id')::uuid);
         w=restoration_entity(m,'warehouses',(item->>'warehouse_id')::uuid);
@@ -115,8 +115,16 @@ BEGIN
 
         INSERT INTO restoration_requirements(task_id,warehouse_id,material_id,quantity,unit_cost,resource_labels)
         VALUES(rid,(w->>'id')::uuid,(n->>'id')::uuid,restoration_number(item,'quantity',0.001,100000000,3),
-            (n->>'unit_cost')::numeric,restoration_stock_labels((w->>'id')::uuid,(n->>'id')::uuid));
+            (n->>'unit_cost')::numeric,restoration_stock_labels((w->>'id')::uuid,(n->>'id')::uuid))
+        ON CONFLICT ON CONSTRAINT restoration_requirements_task_id_warehouse_id_material_id_key
+            DO UPDATE SET quantity=EXCLUDED.quantity
+        RETURNING id INTO requirement_id;
+        IF requirement_id=ANY(kept_requirements) THEN
+            RAISE unique_violation USING MESSAGE = 'Duplicate material requirement';
+        END IF;
+        kept_requirements=array_append(kept_requirements,requirement_id);
     END LOOP;
+    DELETE FROM restoration_requirements r WHERE r.task_id=rid AND r.id<>ALL(kept_requirements);
 
     CALL restoration_touch(plan_id);
     CALL restoration_note(m,plan_id,rid,CASE WHEN old IS NULL THEN 'task_created' ELSE 'task_edited' END,

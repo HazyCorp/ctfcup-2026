@@ -14,6 +14,9 @@ typedef struct {
     int kind;
     blackout_wal wal;
     uint64_t observation;
+    ngx_uint_t failures;
+    ngx_msec_t first_failure_at;
+    ngx_msec_t last_report_at;
 } jobs_task;
 
 static ngx_event_t jobs_timers[POOL_COUNT];
@@ -75,6 +78,31 @@ static void jobs_work(void *data, ngx_log_t *log)
     PQclear(result);
 }
 
+static void jobs_log_result(jobs_task *t, ngx_log_t *log)
+{
+    static const char *names[] = {"tick", "WAL probe", "maintenance"};
+    ngx_msec_t now = ngx_current_msec;
+    ngx_uint_t level;
+
+    if (!t->ok && ++t->failures == 1) {
+        t->first_failure_at = t->last_report_at = now;
+        ngx_log_error(NGX_LOG_ERR, log, 0, "blackout %s failed", names[t->kind]);
+        return;
+    }
+
+    if (t->failures == 0 || now - t->last_report_at < 60000)
+        return;
+
+    level = t->ok ? NGX_LOG_WARN : NGX_LOG_ERR;
+    ngx_log_error(level, log, 0,
+                  "blackout %s: %ui failed attempts, first error %M ms ago, latest attempt %s",
+                  names[t->kind], t->failures, now - t->first_failure_at,
+                  t->ok ? "succeeded" : "failed");
+    t->last_report_at = now;
+    if (t->ok)
+        t->failures = 0;
+}
+
 static void jobs_done(ngx_event_t *event)
 {
     jobs_task *t = event->data;
@@ -90,8 +118,7 @@ static void jobs_done(ngx_event_t *event)
     if (t->kind == WAL)
         blackout_wal_publish(&t->wal, t->ok, t->observation);
 
-    if (!t->ok)
-        ngx_log_error(NGX_LOG_ERR, event->log, 0, "blackout background task %d failed", t->kind);
+    jobs_log_result(t, event->log);
 
     if ((!ngx_exiting && !ngx_quit && !ngx_terminate) || (t->kind == WAL && blackout_wal_pending()))
         ngx_add_timer(&jobs_timers[t->kind],

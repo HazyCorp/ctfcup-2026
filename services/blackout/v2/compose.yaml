@@ -1,13 +1,19 @@
 name: blackout-v2
 
+x-logging: &bounded-logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
 services:
   postgres:
+    logging: *bounded-logging
     build: ./postgres
     image: blackout-postgres:v2
     environment:
       POSTGRES_DB: blackout
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
     command:
       [
         postgres,
@@ -63,8 +69,6 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - postgres-socket:/run/blackout-pg
-      - ./sql:/opt/blackout/sql:ro
-      - ./scripts/init-db.sh:/docker-entrypoint-initdb.d/10-blackout.sh:ro
     tmpfs:
       - /run/blackout-admin:rw,noexec,nosuid,nodev,size=1m
     secrets:
@@ -79,11 +83,7 @@ services:
     networks: [portal]
     restart: unless-stopped
     healthcheck:
-      test:
-        [
-          CMD-SHELL,
-          'pg_isready -U postgres -d blackout && psql -U postgres -d blackout -Atc "SELECT 1 FROM portal.bootstrap_state WHERE phase=''v2-ready''" | grep -qx 1',
-        ]
+      test: [CMD, psql, -Xw, -h, 127.0.0.1, -U, postgres, -d, postgres, -Atqc, SELECT 1]
       interval: 3s
       timeout: 3s
       retries: 30
@@ -92,6 +92,7 @@ services:
     shm_size: 256m
 
   migrate:
+    logging: *bounded-logging
     image: postgres:17-alpine@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7
     entrypoint: [sh, /opt/blackout/migrate-db.sh]
     environment:
@@ -110,6 +111,7 @@ services:
     memswap_limit: 128m
 
   api:
+    logging: *bounded-logging
     build: .
     image: blackout-nginx:v2
     ports: ["${PORTAL_BIND:-127.0.0.1}:${PORTAL_PORT:-8080}:8080"]

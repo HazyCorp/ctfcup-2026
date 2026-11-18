@@ -32,9 +32,10 @@ export function Assets({ can }: { can: (role: string) => boolean }) {
         designation: f.get('designation'),
         type: f.get('type'),
         restrictions: f.get('restrictions'),
-        parameters:
-          !editing || String(f.get('voltage_kv')) !== String(editing.parameters?.voltage_kv ?? '')
-            ? { ...editing?.parameters, voltage_kv: Number(f.get('voltage_kv')) }
+        parameters: editing ? undefined : { voltage_kv: Number(f.get('voltage_kv')) },
+        voltage_kv:
+          editing && String(f.get('voltage_kv')) !== String(editing.parameters?.voltage_kv ?? '')
+            ? Number(f.get('voltage_kv'))
             : undefined,
         ...(editing ? { version: editing.version } : {}),
       };

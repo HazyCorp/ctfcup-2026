@@ -62,7 +62,7 @@
     (d/fail! 400 :district-required "Выберите хотя бы один район")))
 
 (defn- write-grant!
-  [tx member user-id body]
+  [tx member user-id body action]
   (db/write! tx
                ["DELETE FROM membership_roles WHERE user_id=? AND organization_id=?" user-id
                 (:organization-id member)])
@@ -78,10 +78,12 @@
      tx
      ["INSERT INTO membership_districts(user_id,organization_id,district_id) VALUES (?,?,?)" user-id
       (:organization-id member) (d/uuid id)]))
-  (db/write!
-   tx
-   ["UPDATE memberships SET all_districts=?,enabled=? WHERE user_id=? AND organization_id=?"
-    (:all-districts body) (not (false? (:enabled body))) user-id (:organization-id member)]))
+  (let [row (db/execute-one! tx
+              ["UPDATE memberships SET all_districts=?,enabled=? WHERE user_id=? AND organization_id=?
+                RETURNING jsonb_build_object('roles',roles,'district_ids',district_ids,
+                                             'all_districts',all_districts,'enabled',enabled) AS details"
+               (:all-districts body) (not (false? (:enabled body))) user-id (:organization-id member)])]
+    (d/audit-event! tx member nil "membership" user-id action (:details row))))
 
 (defn- lock-grant-authority!
   [tx member]
@@ -108,12 +110,7 @@
       (db/write! tx
                    ["INSERT INTO memberships(user_id,organization_id,all_districts) VALUES (?,?,?)"
                     (:id user) (:organization-id member) (:all-districts body)])
-      (write-grant! tx member (:id user) body)
-      (d/audit-event! tx
-                      member
-                      nil
-                      "membership" (:id user)
-                      "created" {:roles (:roles body) :district_ids (:district-ids body)})
+      (write-grant! tx member (:id user) body "created")
       (first (filter #(= (:id user) (:id %)) (list! tx member))))))
 
 (defn update!
@@ -139,7 +136,7 @@
               ["SELECT district_id FROM membership_districts WHERE user_id=? AND organization_id=?"
                id (:organization-id member)])]
             (org/require-district! tx member (:district-id district))))
-        (write-grant! tx member id body)
+        (write-grant! tx member id body "updated")
         ;; A scoped caller cannot modify a full administrator. An all-district caller
         ;; is itself proof the organization had a full administrator before this change.
         (when-not
@@ -152,11 +149,4 @@
           (d/fail! 409
                    :last-administrator
                    "В организации должен оставаться активный администратор"))
-        (d/audit-event! tx
-                        member
-                        nil
-                        "membership" id
-                        "updated" {:roles (:roles body)
-                                   :enabled (:enabled body)
-                                   :district_ids (:district-ids body)})
         (first (filter #(= id (:id %)) (list! tx member)))))))

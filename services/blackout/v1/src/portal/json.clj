@@ -27,3 +27,12 @@
        (parse/parse-strict parser key-fn nil nil)))))
 
 (def parse-string-strict parse-string)
+
+(def ^:private parameter-factory
+  ;; A PostgreSQL numeric can contain 131072 integer and 16383 fractional digits.
+  (factory/make-json-factory {:max-input-number-length 147460 :max-input-name-length 65536}))
+
+(defn parse-parameters-json [value]
+  (binding [factory/*json-factory* parameter-factory
+            parse/*use-bigdecimals?* true]
+    (parse-string value)))

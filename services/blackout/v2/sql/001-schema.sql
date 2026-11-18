@@ -517,4 +517,4 @@ CREATE TABLE runtime (
     maintained_at timestamptz NOT NULL,
     simulated_at timestamptz NOT NULL
 );
-INSERT INTO runtime VALUES (true,now(),now(),now());
+INSERT INTO runtime VALUES (true,now(),'-infinity',now());

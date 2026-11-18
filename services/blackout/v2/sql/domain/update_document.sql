@@ -19,6 +19,12 @@ BEGIN
     did=(r->>'district_id')::uuid;
 
     IF kind='asset' THEN
+        IF b ? 'voltage_kv' THEN
+            IF b ? 'parameters' OR jsonb_typeof(b->'voltage_kv') <> 'number' THEN
+                PERFORM fail(400,'invalid_input','Передайте либо parameters, либо числовое voltage_kv');
+            END IF;
+            b=jsonb_set(b,'{parameters}',jsonb_set(r->'parameters','{voltage_kv}',b->'voltage_kv'));
+        END IF;
         b=jsonb_build_object('designation',r->'designation','type',r->'type','restrictions',r->'restrictions') || b;
     END IF;
     b=validated_document(m,kind,did,b);

@@ -42,6 +42,16 @@ export function Diagnostics() {
                 </dd>
               </div>
             ))}
+            {status.data.maintenance && (
+              <div>
+                <dt>Последнее успешное обслуживание</dt>
+                <dd>
+                  <Badge value={status.data.maintenance.status} />{' '}
+                  {status.data.maintenance.age_seconds != null &&
+                    `${status.data.maintenance.age_seconds} с назад`}
+                </dd>
+              </div>
+            )}
           </dl>
         </section>
       )}
