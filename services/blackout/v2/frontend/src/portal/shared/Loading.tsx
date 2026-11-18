@@ -8,3 +8,13 @@ export function Loading({ q }: { q: any }) {
     </>
   );
 }
+
+export function OlderRecords({ query }: {
+  query: { hasNextPage: boolean; isFetching: boolean; fetchNextPage: () => Promise<unknown> };
+}) {
+  return query.hasNextPage && (
+    <button disabled={query.isFetching} onClick={() => void query.fetchNextPage()}>
+      Загрузить более ранние записи
+    </button>
+  );
+}

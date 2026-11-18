@@ -5,6 +5,7 @@ DECLARE
     command_id uuid;
     digest text;
     previous restoration_commands;
+    reply_bytes integer;
     oid uuid=(m->>'organization_id')::uuid;
     uid uuid=(m->>'user_id')::uuid;
     compact boolean=coalesce(req#>>'{query,view}'='compact',false);
@@ -50,6 +51,10 @@ BEGIN
             'Идентификатор уже использован для другой команды');
         END IF;
 
+        IF previous.response IS NULL THEN
+            PERFORM fail(410,'command_reply_expired','Команда уже выполнена. Обновите документ, чтобы увидеть результат.');
+        END IF;
+
         IF previous.response#>>'{body,district_id}' IS NOT NULL THEN
             PERFORM district(m,(previous.response#>>'{body,district_id}')::uuid);
 
@@ -65,6 +70,22 @@ BEGIN
     END IF;
 
     CALL restoration_route(m,req,result);
-    INSERT INTO restoration_commands(organization_id,actor_id,command_id,request_hash,response)
-      VALUES(oid,uid,command_id,digest,result);
+    reply_bytes=octet_length(result::text);
+    IF reply_bytes>4194304 THEN
+        -- Raising here rolls back the domain mutation together with its receipt.
+        PERFORM fail(413,'response_too_large','Ответ слишком велик. Запросите компактный результат.');
+    END IF;
+    INSERT INTO restoration_commands(organization_id,actor_id,command_id,request_hash,response,response_bytes,created_at)
+      VALUES(oid,uid,command_id,digest,result,reply_bytes,clock_timestamp());
+
+    -- Only response bodies age out. The key and digest keep duplicate commands
+    -- from repeating effects for the lifetime of the record.
+    WITH retained AS (
+        SELECT c.actor_id,c.command_id,row_number() OVER w AS n,sum(c.response_bytes) OVER w AS bytes
+        FROM restoration_commands c WHERE c.organization_id=oid AND c.response IS NOT NULL
+        WINDOW w AS (ORDER BY c.created_at DESC,c.actor_id,c.command_id ROWS UNBOUNDED PRECEDING)
+    )
+    UPDATE restoration_commands c SET response=NULL,response_bytes=NULL FROM retained r
+    WHERE c.organization_id=oid AND (c.actor_id,c.command_id)=(r.actor_id,r.command_id)
+        AND (r.n>128 OR r.bytes>33554432);
 END $$;

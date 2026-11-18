@@ -19,7 +19,28 @@ BEGIN
     IF req->>'path'='/api/files' THEN
         kind=q->>'owner_type';
         eid=(q->>'owner_id')::uuid;
-        r=file_owner(m,kind,eid,req->>'method'='POST');
+        r=file_owner(m,kind,eid,(req->>'method') IN ('POST','CHECK_UPLOAD'));
+
+        IF (req->>'method') IN ('POST','CHECK_UPLOAD') THEN
+            name=coalesce(req#>>'{headers,x-file-name}','attachment');
+            IF octet_length(name)>2400 OR name ~ '%(?![0-9A-Fa-f]{2})' THEN
+                PERFORM fail(400,'invalid_filename');
+            END IF;
+            name=url_decode(name);
+
+            IF length(name) NOT BETWEEN 1 AND 200 OR name ~ '[[:cntrl:]/\\]' THEN
+                PERFORM fail(400,'invalid_filename');
+            END IF;
+
+            upload_id=(req#>>'{headers,x-upload-id}')::uuid;
+        END IF;
+
+        -- The gateway checks the session, CSRF and write access before reading
+        -- the buffered upload. The final POST repeats these checks atomically.
+        IF req->>'method'='CHECK_UPLOAD' THEN
+            result=jsonb_build_object('status',204);
+            RETURN;
+        END IF;
 
         IF req->>'method'='GET' THEN
             SELECT response(jsonb_build_object('items',coalesce(jsonb_agg(row),'[]'))) INTO result FROM
@@ -33,13 +54,7 @@ BEGIN
                 PERFORM fail(413,'file_too_large');
             END IF;
 
-            name=url_decode(coalesce(req#>>'{headers,x-file-name}','attachment'));
-
-            IF length(name) NOT BETWEEN 1 AND 200 OR name ~ '[[:cntrl:]/\\]' THEN
-                PERFORM fail(400,'invalid_filename');
-            END IF;
-
-            upload_id=coalesce((req#>>'{headers,x-upload-id}')::uuid,portal.uuid7());
+            upload_id=coalesce(upload_id,portal.uuid7());
             file_hash=encode(digest(data,'sha256'),'hex');
             PERFORM pg_advisory_xact_lock(hashtextextended(oid::text||uid::text||upload_id::text,2));
             SELECT * INTO f FROM files WHERE organization_id=oid AND created_by=uid

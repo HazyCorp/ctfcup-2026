@@ -101,7 +101,7 @@
 (defn action!
   [ds member id body]
   (let [id (d/uuid id)
-        command-id (d/uuid (:command-id body))
+        request-id (d/uuid (:command-id body))
         hash (d/request-hash body)
         version (:version body)
         version (when (and (integer? version) (<= Integer/MIN_VALUE version Integer/MAX_VALUE))
@@ -113,11 +113,15 @@
                                         (catch clojure.lang.ExceptionInfo _ nil)))
                body)]
     (db/with-transaction [tx ds]
-      (with-assets tx
-        (db/domain-one! tx
-          ["SELECT * FROM portal_submit_workorder(?,?,?,?,?,?,?,?,?,?)"
-           (:user-id member) (:organization-id member) id command-id version
-           (db/jsonb body) hash (ids/uuid7) (ids/uuid7) (log/traceparent)])))))
+      (let [previous (d/scoped-command tx member request-id)
+            command-id (or (:id previous) (ids/uuid7))
+            row (db/domain-one! tx
+                  ["SELECT * FROM portal_submit_workorder(?,?,?,?,?,?,?,?,?,?)"
+                   (:user-id member) (:organization-id member) id command-id version
+                   (db/jsonb body) hash (ids/uuid7) (ids/uuid7) (log/traceparent)])]
+        (when-not previous
+          (db/write! tx ["UPDATE workflow_commands SET request_id=? WHERE id=?" request-id command-id]))
+        (with-assets tx row)))))
 
 (defn apply-workflow-projection!
   "Activity entry point. Uses the payload status when the persisted command is

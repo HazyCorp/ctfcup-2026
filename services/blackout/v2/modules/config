@@ -2,7 +2,7 @@ ngx_addon_name=ngx_http_blackout_module
 ngx_module_type=HTTP
 ngx_module_name="ngx_http_blackout_module ngx_http_blackout_jobs_module"
 
-ngx_module_srcs="$ngx_addon_dir/ngx_http_blackout_module.c $ngx_addon_dir/ngx_http_blackout_jobs_module.c $ngx_addon_dir/blackout_db.c $ngx_addon_dir/blackout_errors.c $ngx_addon_dir/blackout_durability.c"
+ngx_module_srcs="$ngx_addon_dir/ngx_http_blackout_module.c $ngx_addon_dir/ngx_http_blackout_jobs_module.c $ngx_addon_dir/blackout_args.c $ngx_addon_dir/blackout_db.c $ngx_addon_dir/blackout_errors.c $ngx_addon_dir/blackout_durability.c"
 ngx_module_incs="/usr/include/postgresql /usr/include/cjson"
 ngx_module_libs="-lpq -lcjson -lcrypto"
 

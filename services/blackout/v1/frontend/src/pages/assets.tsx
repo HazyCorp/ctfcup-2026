@@ -1,10 +1,10 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { useApi } from '../api';
 import { District } from '../components/forms';
-import { heading, Loading } from '../components/page';
+import { heading, Loading, OlderRecords } from '../components/page';
 import { Table } from '../components/table';
 import { assetTypes } from '../constants';
-import { useRows, useSave } from '../hooks/queries';
+import { useHistoryRows, useRows, useSave } from '../hooks/queries';
 import { type Row } from '../types';
 import { ErrorMessage, Modal } from '../ui';
 import { AssetDetail } from './asset-detail';
@@ -12,7 +12,7 @@ import { AssetDetail } from './asset-detail';
 export function Assets({ can }: { can: (role: string) => boolean }) {
   const { api, request } = useApi();
   const [search, setSearch] = useState('');
-  const q = useRows('assets?q=' + encodeURIComponent(search));
+  const q = useHistoryRows('assets', search);
   const districts = useRows('districts');
   const [editing, setEditing] = useState<Row | null>();
   const [selected, setSelected] = useState<Row>();
@@ -27,7 +27,10 @@ export function Assets({ can }: { can: (role: string) => boolean }) {
       designation: f.get('designation'),
       type: f.get('type'),
       restrictions: f.get('restrictions'),
-      parameters: { ...(editing?.parameters || {}), voltage_kv: Number(f.get('voltage_kv')) },
+      parameters:
+        !editing || String(f.get('voltage_kv')) !== String(editing.parameters?.voltage_kv ?? '')
+          ? { ...editing?.parameters, voltage_kv: Number(f.get('voltage_kv')) }
+          : undefined,
       ...(editing ? { version: editing.version } : {}),
     };
 
@@ -62,13 +65,27 @@ export function Assets({ can }: { can: (role: string) => boolean }) {
           disabled={save.pending}
           onClick={() =>
             save.run(async () => {
-              const response = await request('/api/assets/export?q=' + encodeURIComponent(search));
-
-              if (!response.ok) throw new Error('Не удалось выгрузить оборудование.');
-
-              const url = URL.createObjectURL(await response.blob());
+              const query = new URLSearchParams({ q: search });
+              const parts: Blob[] = [];
+              for (;;) {
+                const response = await request('/api/assets/export?' + query);
+                if (!response.ok) throw new Error('Не удалось выгрузить оборудование.');
+                const part = await response.blob();
+                if (parts.length) {
+                  // The header is ASCII and may be prefixed with a UTF-8 BOM.
+                  const prefix = new Uint8Array(await part.slice(0, 128).arrayBuffer());
+                  const newline = prefix.indexOf(10);
+                  if (newline < 0) throw new Error('Некорректный заголовок CSV.');
+                  parts.push(part.slice(newline + 1));
+                } else {
+                  parts.push(part);
+                }
+                const next = response.headers.get('X-Next-Cursor');
+                if (!next) break;
+                query.set('cursor', next);
+              }
+              const url = URL.createObjectURL(new Blob(parts, { type: 'text/csv;charset=utf-8' }));
               const link = document.createElement('a');
-
               link.href = url;
               link.download = 'equipment.csv';
               link.click();
@@ -82,9 +99,7 @@ export function Assets({ can }: { can: (role: string) => boolean }) {
       <ErrorMessage error={save.error} />
       <Loading q={q} />
       <Table
-        rows={(q.data?.items || []).filter((a) =>
-          a.designation.toLowerCase().includes(search.toLowerCase()),
-        )}
+        rows={q.data?.items || []}
         columns={[
           ['designation', 'Обозначение'],
           ['type', 'Тип', (r) => assetTypes[r.type] || r.type],
@@ -97,6 +112,7 @@ export function Assets({ can }: { can: (role: string) => boolean }) {
         ]}
         onSelect={setSelected}
       />
+      <OlderRecords query={q} />
       {selected && (
         <AssetDetail
           id={selected.id}
@@ -137,7 +153,7 @@ export function Assets({ can }: { can: (role: string) => boolean }) {
                   type="number"
                   step="any"
                   min="0"
-                  defaultValue={editing?.parameters?.voltage_kv || 10}
+                  defaultValue={editing ? (editing.parameters?.voltage_kv ?? '') : 10}
                 />
               </label>
               <label className="wide">

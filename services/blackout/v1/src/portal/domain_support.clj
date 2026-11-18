@@ -132,18 +132,22 @@
                              " ORDER BY created_at DESC,id LIMIT ?") (:organization-id member)]
                        (concat params extra-params [(or limit 500)])))))
 
+(defn page-size [query default-size max-size]
+  (let [size (if-let [n (get query "limit")] (when (string? n) (parse-long n)) default-size)]
+    (when-not (and size (<= 1 size max-size))
+      (fail! 400 :invalid-limit (str "Размер страницы должен быть от 1 до " max-size)))
+    size))
+
 (defn entity-page
-  [ds member table query & [filter-sql]]
-  (let [size (if-let [n (get query "limit")] (when (string? n) (parse-long n)) 500)
-        _ (when-not (and size (<= 1 size 500))
-            (fail! 400 :invalid-limit "Размер страницы должен быть от 1 до 500"))
+  [ds member table query & [filter-sql {:keys [columns filter-params max-size] :or {max-size 500}}]]
+  (let [size (page-size query max-size max-size)
         cursor (get query "cursor")
         [at id] (when (string? cursor) (str/split cursor #"\|" 2))
         _ (when (and cursor (not id)) (fail! 400 :invalid-cursor "Некорректный курсор страницы"))
         stamp (when cursor (timestamp at))
         rows (list-entities ds member table
                (str filter-sql (when cursor " AND (created_at<? OR (created_at=? AND id>?))"))
-               (when cursor [stamp stamp (uuid id)]) nil (inc size))
+               (concat filter-params (when cursor [stamp stamp (uuid id)])) columns (inc size))
         items (vec (take size rows))
         last-row (peek items)]
     (cond-> {:items items}
@@ -233,12 +237,22 @@
               (.digest (MessageDigest/getInstance "SHA-256")
                        (.getBytes (pr-str (into (sorted-map) body)) "UTF-8"))))
 
+(defn scoped-command
+  [tx member request-id]
+  (let [org (:organization-id member)
+        user (:user-id member)]
+    ;; Serialize retries even when two documents receive the same client key.
+    (db/execute-one! tx ["SELECT pg_advisory_xact_lock(hashtextextended(?,811))"
+                         (str org "/" user "/" request-id)])
+    (db/execute-one! tx
+      ["SELECT id,entity_type,entity_id,request_hash FROM workflow_commands
+        WHERE organization_id=? AND actor_id=? AND coalesce(request_id,id)=?"
+       org user request-id])))
+
 (defn existing-command!
-  [tx member entity-type entity-id command-id request-hash]
-  (when-let [row (db/execute-one! tx ["SELECT * FROM workflow_commands WHERE id=?" command-id])]
-    (when-not (and (= (:organization-id member) (:organization-id row))
-                   (= (:user-id member) (:actor-id row))
-                   (= entity-type (:entity-type row))
+  [tx member entity-type entity-id request-id request-hash]
+  (when-let [row (scoped-command tx member request-id)]
+    (when-not (and (= entity-type (:entity-type row))
                    (= entity-id (:entity-id row))
                    (= request-hash (:request-hash row)))
       (fail! 409 :command-conflict "Идентификатор команды уже использован"))

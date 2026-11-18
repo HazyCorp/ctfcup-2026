@@ -6,13 +6,15 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON users, organizations, districts, members
   oauth2_authorization_consent TO portal_api;
 GRANT SELECT, INSERT, UPDATE ON assets, incidents, workorders, switching_programs, planned_outages,
   shifts, topology_versions, files, workflow_commands, asset_reservations TO portal_api;
-GRANT SELECT, INSERT ON workorder_assets, workflow_stream_entities, telemetry_sources, audit,
+GRANT SELECT, INSERT ON shift_snapshot_items, workorder_assets, workflow_stream_entities, telemetry_sources, audit,
   audit_deliveries, outbox TO portal_api;
 REVOKE UPDATE(replayed_at) ON failed_messages FROM portal_api;
 GRANT SELECT, UPDATE(replayed_by, replay_payload, replay_available_at) ON failed_messages TO portal_api;
 GRANT SELECT ON workflow_history, workflow_stream_workers, simulator_incident_packets, telemetry_current,
   schema_migrations, bootstrap_state TO portal_api;
-GRANT EXECUTE ON FUNCTION portal_domain_fail(integer,text,text),
+GRANT EXECUTE ON FUNCTION capture_shift_snapshot(uuid,uuid,uuid),
+  shift_snapshot_page(uuid,uuid,uuid,uuid,text,bigint,integer),
+  portal_domain_fail(integer,text,text),
   portal_submit_workorder(uuid,uuid,uuid,uuid,integer,jsonb,text,uuid,uuid,text),
   portal_audit_event(uuid,uuid,uuid,uuid,text,uuid,text,jsonb,text) TO portal_api;
 

@@ -56,7 +56,7 @@ BEGIN
             INTO continuation FROM jsonb_each_text(q);
         result=jsonb_build_object('status',302,'location','/','body','{}'::jsonb);
         IF sid IS NULL THEN
-            CALL new_session(NULL,result);
+            CALL new_anonymous_session(req->>'peer',result);
             SELECT id INTO sid FROM sessions WHERE
                 token_hash=hash(split_part(split_part(result->>'cookie','=',2),';',1));
         END IF;

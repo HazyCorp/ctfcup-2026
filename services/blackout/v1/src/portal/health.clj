@@ -10,7 +10,10 @@
            [io.temporal.api.enums.v1 TaskQueueType]
            [java.time Instant]))
 
-(defonce cache (atom {:at 0 :dependencies {}}))
+(def refresh-ms 5000)
+(def max-age-ns (* 30 1000 1000 1000))
+(def unavailable (zipmap [:postgres :telemetry-history :bootstrap :garage :nats :temporal-worker]
+                         (repeat false)))
 
 (defn nats-ready?
   [config]
@@ -37,32 +40,35 @@
          (catch Exception _ false)
          (finally (.shutdown service)))))
 
-(defn check
+(defn refresh!
+  "Only the runtime initialization/monitor thread performs network probes."
   [ds config]
-  (let [now (System/currentTimeMillis)]
-    (locking cache
-     ;; One caller refreshes dependencies; concurrent CHECKs reuse its result.
-     (when (> (- now (:at @cache)) 5000)
+  (let [cache (:readiness config)
+        {:keys [at closed?]} @cache]
+    (when (and (not closed?) (or (nil? at) (>= (- (System/nanoTime) at) (* 1000000 refresh-ms))))
       (let [dependencies
-            {:postgres (db/healthy? ds)
-             :telemetry-history (boolean (and (:telemetry-datasource config)
-                                              (db/healthy? (:telemetry-datasource config))))
-             :bootstrap
-             (try (boolean
-                   (db/execute-one!
-                    ds
-                    ["SELECT phase FROM bootstrap_state WHERE phase='infrastructure-ready'"]))
-                  (catch Exception _ false))
-             :garage (files/healthy? config)
-             :nats (nats-ready? config)
-             :temporal-worker (and (worker-ready? config)
-                                   (or (not (domain/stream-workflows?))
-                                       (try (stream/partitions-ready? ds)
-                                            (catch Exception _ false))))}]
-        (reset! cache {:at (System/currentTimeMillis) :dependencies dependencies}))))
-    (let [dependencies (:dependencies @cache)
-          ready? (every? true? (vals dependencies))]
-      {:status (if ready? 200 503)
-       :body {:status (if ready? "ready" "degraded")
-              :dependencies
-              (into {} (map (fn [[k ok]] [k (if ok "ready" "unavailable")])) dependencies)}})))
+            (try
+              {:postgres (db/healthy? ds)
+               :telemetry-history (boolean (and (:telemetry-datasource config)
+                                                (db/healthy? (:telemetry-datasource config))))
+               :bootstrap (try (boolean (db/execute-one!
+                                         ds ["SELECT phase FROM bootstrap_state WHERE phase='infrastructure-ready'"]))
+                               (catch Exception _ false))
+               :garage (files/healthy? config)
+               :nats (nats-ready? config)
+               :temporal-worker (and (worker-ready? config)
+                                     (or (not (domain/stream-workflows?))
+                                         (try (stream/partitions-ready? ds)
+                                              (catch Exception _ false))))}
+              (catch Exception _ unavailable))]
+        (swap! cache assoc :at (System/nanoTime) :dependencies dependencies)))))
+
+(defn check
+  [_ds config]
+  (let [{:keys [dependencies at]} @(:readiness config)
+        dependencies (if (and at (< (- (System/nanoTime) at) max-age-ns)) dependencies unavailable)
+        ready? (every? true? (vals dependencies))]
+    {:status (if ready? 200 503)
+     :body {:status (if ready? "ready" "degraded")
+            :dependencies
+            (into {} (map (fn [[k ok]] [k (if ok "ready" "unavailable")])) dependencies)}}))

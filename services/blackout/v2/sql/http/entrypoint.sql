@@ -9,6 +9,7 @@ LANGUAGE C SECURITY DEFINER SET search_path=portal,public,pg_temp;
 -- in 100-bootstrap.sql after creating it. Never grant helper routines publicly.
 DO $$ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='blackout_api') THEN
+        ALTER ROLE blackout_api SET session_preload_libraries = 'blackout_crypto';
         GRANT EXECUTE ON PROCEDURE http(jsonb) TO blackout_api;
     END IF;
 END $$;

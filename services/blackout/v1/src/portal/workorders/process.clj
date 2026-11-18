@@ -8,16 +8,17 @@
 
 (defn enqueue!
   [tx member row table entity-type workflow-type body validate-action!]
-  (let [cid (d/uuid (:command-id body))
+  (let [request-id (d/uuid (:command-id body))
         hash (d/request-hash body)]
-    (if (d/existing-command! tx member entity-type (:id row) cid hash)
+    (if (d/existing-command! tx member entity-type (:id row) request-id hash)
       row
       (do
         (d/require-version! row (:version body))
         (when (:pending-command row)
           (d/fail! 409 :command-pending "Предыдущая команда ещё выполняется"))
         (validate-action! row body)
-        (let [start? (= "start" (:action body))
+        (let [cid (ids/uuid7)
+              start? (= "start" (:action body))
               workflow-id (or (:workflow-id row)
                               (d/workflow-id entity-type member (:id row)))
               payload {:workflow_type workflow-type
@@ -32,8 +33,8 @@
                        :observed_state (:observed-state body)}]
           (db/domain-one!
            tx
-           ["INSERT INTO workflow_commands(id,organization_id,entity_type,entity_id,action,actor_id,request_hash,payload) VALUES (?,?,?,?,?,?,?,?)"
-            cid (:organization-id member) entity-type (:id row) (:action body) (:user-id member)
+           ["INSERT INTO workflow_commands(id,request_id,organization_id,entity_type,entity_id,action,actor_id,request_hash,payload) VALUES (?,?,?,?,?,?,?,?,?)"
+            cid request-id (:organization-id member) entity-type (:id row) (:action body) (:user-id member)
             hash (db/jsonb payload)])
           (let
             [updated

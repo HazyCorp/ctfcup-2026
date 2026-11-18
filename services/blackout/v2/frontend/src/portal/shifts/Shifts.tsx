@@ -1,16 +1,17 @@
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useApi } from '../../api';
 import { Badge, date, ErrorMessage, Modal } from '../../ui';
-import { useRows, useSave } from '../shared/queries';
+import { useHistoryRows, useRows, useSave } from '../shared/queries';
 import { type Row } from '../shared/types';
 import { heading } from '../shared/heading';
-import { Loading } from '../shared/Loading';
+import { Loading, OlderRecords } from '../shared/Loading';
 import { Table } from '../shared/Table';
 import { District } from '../shared/fields';
 
 export function Shifts({ can, userId }: { can: (r: string) => boolean; userId: string }) {
   const { post } = useApi();
-  const q = useRows('shifts'),
+  const q = useHistoryRows('shifts'),
     audit = useRows('audit'),
     districts = useRows('districts');
 
@@ -34,13 +35,14 @@ export function Shifts({ can, userId }: { can: (r: string) => boolean; userId: s
       <Table
         rows={q.data?.items || []}
         columns={[
-          ['summary', 'Смена'],
+          ['summary', 'Смена', (r) => r.summary + (r.summary_truncated ? '…' : '')],
           ['created_at', 'Создана', (r) => date(r.created_at)],
           ['status', 'Состояние', (r) => <Badge value={r.status} />],
         ]}
         onSelect={setSelected}
       />
 
+      <OlderRecords query={q} />
       <div className="section-heading">
         <h2>Оперативный журнал</h2>
       </div>
@@ -105,54 +107,93 @@ export function Shifts({ can, userId }: { can: (r: string) => boolean; userId: s
       )}
 
       {selected && (
-        <Modal title="Передача смены" close={() => setSelected(undefined)}>
-          <p>{selected.summary}</p>
-          <Badge value={selected.status} />
-          <h3 style={{ marginTop: 24 }}>Снимок открытых вопросов</h3>
-          {Object.entries(selected.snapshot || {}).map(([k, v]) => (
-            <section key={k}>
-              <h3>
-                {{ incidents: 'Аварии', workorders: 'Наряды', switching: 'Переключения' }[k] || k}
-              </h3>
+        <ShiftDetail
+          key={selected.id}
+          id={selected.id}
+          userId={userId}
+          canAccept={can('senior_dispatcher')}
+          close={() => setSelected(undefined)}
+        />
+      )}
+    </>
+  );
+}
 
-              {Array.isArray(v) ? (
-                v.length ? (
+function ShiftDetail({
+  id,
+  userId,
+  canAccept,
+  close,
+}: {
+  id: string;
+  userId: string;
+  canAccept: boolean;
+  close: () => void;
+}) {
+  const { api, post, organizationId } = useApi();
+  const save = useSave();
+  const [cursors, setCursors] = useState(['']);
+  const cursor = cursors[cursors.length - 1];
+  const query = useQuery({
+    queryKey: [organizationId, 'shifts', id, cursor],
+    queryFn: () =>
+      api<Row>(
+        `/api/shifts/${id}?${new URLSearchParams({ limit: '50', ...(cursor && { cursor }) })}`,
+      ),
+  });
+  const shift = query.data;
+  return (
+    <Modal title="Передача смены" close={close}>
+      <Loading q={query} />
+      {shift && (
+        <>
+          <p>{shift.summary}</p>
+          <Badge value={shift.status} />
+          <h3>Снимок открытых вопросов</h3>
+          {Object.entries(shift.snapshot as Record<string, Row[]>).map(
+            ([kind, items]) =>
+              items.length > 0 && (
+                <section key={kind}>
+                  <h3>
+                    {{ incidents: 'Аварии', workorders: 'Наряды', switching: 'Переключения' }[
+                      kind
+                    ] || kind}
+                  </h3>
                   <ul>
-                    {v.map((x: Row, i: number) => (
-                      <li key={x.id || i}>
-                        {x.title || x.id} <Badge value={x.status} />
+                    {items.map((item) => (
+                      <li key={item.id}>
+                        {item.title} <Badge value={item.status} />
                       </li>
                     ))}
                   </ul>
-                ) : (
-                  <p className="muted">Открытых вопросов нет.</p>
-                )
-              ) : (
-                <p>{String(v)}</p>
-              )}
-            </section>
-          ))}
-
-          {can('senior_dispatcher') &&
-            selected.outgoing_user_id !== userId &&
-            selected.status !== 'accepted' && (
-              <button
-                className="primary"
-                disabled={save.pending}
-                onClick={() =>
-                  save.run(
-                    () => post(`/api/shifts/${selected.id}/accept`, { version: selected.version }),
-                    () => setSelected(undefined),
-                  )
-                }
-              >
-                Принять смену
-              </button>
-            )}
-
-          <ErrorMessage error={save.error} />
-        </Modal>
+                </section>
+              ),
+          )}
+          {Object.values(shift.snapshot as Record<string, Row[]>).every(
+            (items) => !items.length,
+          ) && <p className="muted">Открытых вопросов нет.</p>}
+          {shift.next_cursor && (
+            <button onClick={() => setCursors([...cursors, shift.next_cursor])}>
+              Следующие документы
+            </button>
+          )}
+          {canAccept && shift.outgoing_user_id !== userId && shift.status !== 'accepted' && (
+            <button
+              className="primary"
+              disabled={save.pending}
+              onClick={() =>
+                save.run(() => post(`/api/shifts/${id}/accept`, { version: shift.version }), close)
+              }
+            >
+              Принять смену
+            </button>
+          )}
+        </>
       )}
-    </>
+      {cursor && (
+        <button onClick={() => setCursors(cursors.slice(0, -1))}>Предыдущие документы</button>
+      )}
+      <ErrorMessage error={save.error} />
+    </Modal>
   );
 }

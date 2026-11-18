@@ -8,38 +8,54 @@
            (java.net URI)
            (java.net.http HttpClient HttpRequest HttpResponse$BodyHandlers)
            (java.time Duration Instant)
-           (java.util.concurrent.atomic LongAdder DoubleAdder)))
+           (java.util.concurrent.locks StampedLock)
+           (java.util.concurrent.atomic LongAdder DoubleAdder AtomicLongArray)))
 
 (def histogram-bounds [0.01 0.05 0.1 0.25 0.5 1.0 2.5 5.0])
 
 (defn request-counters []
-  {:count (LongAdder.) :errors (LongAdder.) :seconds (DoubleAdder.)
+  {:lock (StampedLock.) :count (LongAdder.) :errors (LongAdder.) :seconds (DoubleAdder.)
+   :statuses (AtomicLongArray. 600) :delivery-errors (LongAdder.)
    :buckets (mapv (fn [_] (LongAdder.)) histogram-bounds)})
 
 (defonce requests (request-counters))
 
 (defn track!
   ([status duration-ms] (track! requests status duration-ms))
-  ([counters status duration-ms]
-   (let [seconds (/ (double duration-ms) 1000.0)]
-     (.increment ^LongAdder (:count counters))
-     (when (>= status 500) (.increment ^LongAdder (:errors counters)))
-     (.add ^DoubleAdder (:seconds counters) seconds)
-     ;; Record one non-cumulative bin. Export builds the cumulative histogram;
-     ;; HTTP threads do not rebuild and CAS a shared map on every request.
-     (loop [i 0]
-       (when (< i (count histogram-bounds))
-         (if (<= seconds (double (nth histogram-bounds i)))
-           (.increment ^LongAdder (nth (:buckets counters) i))
-           (recur (inc i))))))
+  ([counters status duration-ms] (track! counters status duration-ms false))
+  ([counters status duration-ms delivery-error?]
+   (let [seconds (/ (double duration-ms) 1000.0)
+         ^StampedLock lock (:lock counters)
+         stamp (.readLock lock)]
+     ;; Completions run concurrently. Only a metrics snapshot needs exclusive access.
+     (try
+       (.increment ^LongAdder (:count counters))
+       (when (<= 0 status 599) (.incrementAndGet ^AtomicLongArray (:statuses counters) status))
+       (when delivery-error? (.increment ^LongAdder (:delivery-errors counters)))
+       (when (or delivery-error? (>= status 500)) (.increment ^LongAdder (:errors counters)))
+       (.add ^DoubleAdder (:seconds counters) seconds)
+       (loop [i 0]
+         (when (< i (count histogram-bounds))
+           (if (<= seconds (double (nth histogram-bounds i)))
+             (.increment ^LongAdder (nth (:buckets counters) i))
+             (recur (inc i)))))
+       (finally (.unlockRead lock stamp))))
    nil))
 
 (defn request-snapshot [counters]
-  {:count (.sum ^LongAdder (:count counters))
-   :errors (.sum ^LongAdder (:errors counters))
-   :seconds (.sum ^DoubleAdder (:seconds counters))
-   :buckets (zipmap histogram-bounds
-                   (reductions + (map #(.sum ^LongAdder %) (:buckets counters))))})
+  (let [^StampedLock lock (:lock counters)
+        stamp (.writeLock lock)]
+    (try
+      {:count (.sum ^LongAdder (:count counters))
+       :errors (.sum ^LongAdder (:errors counters))
+       :delivery-errors (.sum ^LongAdder (:delivery-errors counters))
+       :statuses (into {} (for [status (range 600)
+                                :let [n (.get ^AtomicLongArray (:statuses counters) status)]
+                                :when (pos? n)] [status n]))
+       :seconds (.sum ^DoubleAdder (:seconds counters))
+       :buckets (zipmap histogram-bounds
+                        (reductions + (map #(.sum ^LongAdder %) (:buckets counters))))}
+      (finally (.unlockWrite lock stamp)))))
 
 (defn- metric [name value] (str name " " (or value 0) "\n"))
 
@@ -103,10 +119,13 @@
                (try (db/execute-one! history-ds
                                      ["SELECT pg_database_size(current_database()) AS bytes"])
                     (catch Exception _ nil)))
-     {:keys [count errors seconds buckets]} (request-snapshot requests)]
+     {:keys [count errors seconds buckets statuses delivery-errors]} (request-snapshot requests)]
     (str (metric "portal_up" 1)
          (metric "portal_http_requests_total" count)
          (metric "portal_http_errors_total" errors)
+         (metric "portal_http_delivery_errors_total" delivery-errors)
+         (apply str (for [[status n] (sort-by key statuses)]
+                      (metric (str "portal_http_responses_total{status=\"" status "\"}") n)))
          (metric "portal_http_duration_seconds_sum" seconds)
          (metric "portal_http_duration_seconds_count" count)
          (apply str

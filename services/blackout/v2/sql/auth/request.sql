@@ -21,7 +21,7 @@ BEGIN
         IF sid IS NULL THEN
             result=response('{}');
 
-            CALL new_session(NULL,result);
+            CALL new_anonymous_session(req->>'peer',result);
             SELECT s.id INTO sid FROM sessions s WHERE
                 token_hash=hash(split_part(split_part(result->>'cookie','=',2),';',1));
         END IF;

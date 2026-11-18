@@ -112,6 +112,10 @@ BEGIN
             IF action='analysis' THEN
                 r=restoration_analysis(m,eid);
 
+            ELSIF action='approvals' THEN
+                PERFORM restoration_entity(m,'plans',eid);
+                r=restoration_approval_page(eid,nullif(q->>'cursor','')::uuid);
+
             ELSIF action='report' THEN
                 r=restoration_report(m,eid);
 

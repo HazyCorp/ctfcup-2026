@@ -1,7 +1,6 @@
 (ns portal.files.service
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [next.jdbc :as jdbc]
             [portal.config :as config]
             [portal.db :as db]
             [portal.domain :as domain]
@@ -22,10 +21,12 @@
            (java.nio.file Files)
            (java.time Duration)
            (java.net URI URLDecoder URLEncoder)
-           (java.io InputStream)
+           (java.io InputStream ByteArrayInputStream IOException)
            (java.security MessageDigest SecureRandom)
            (java.util UUID HexFormat)
-           (javax.crypto Cipher)
+           (java.util.concurrent Semaphore)
+           (java.util.concurrent.atomic AtomicInteger)
+           (javax.crypto Cipher CipherOutputStream)
            (javax.crypto.spec SecretKeySpec GCMParameterSpec)))
 
 (def bucket "portal-attachments")
@@ -92,27 +93,22 @@
       (d/fail! 503 :storage-unavailable "Хранилище файлов недоступно"))
     (SecretKeySpec. (.parseHex (HexFormat/of) hex) "AES")))
 
-(defn- encrypt!
-  [^SecretKeySpec key ^bytes plaintext]
-  (let [iv (byte-array 12)
-        cipher (Cipher/getInstance "AES/GCM/NoPadding")]
-    (.nextBytes (SecureRandom.) iv)
-    (.init cipher Cipher/ENCRYPT_MODE key (GCMParameterSpec. 128 iv))
-    (let [ct (.doFinal cipher plaintext)
-          out (byte-array (+ 12 (alength ct)))]
-      (System/arraycopy iv 0 out 0 12)
-      (System/arraycopy ct 0 out 12 (alength ct))
-      out)))
+(defonce ^:private ^Semaphore transfers (Semaphore. 2))
 
-(defn- decrypt!
-  [^SecretKeySpec key ^bytes data]
-  (let [iv (java.util.Arrays/copyOfRange data 0 12)
-        ct (java.util.Arrays/copyOfRange data 12 (alength data))
-        cipher (Cipher/getInstance "AES/GCM/NoPadding")]
-    (.init cipher Cipher/DECRYPT_MODE key (GCMParameterSpec. 128 iv))
-    (.doFinal cipher ct)))
+(defn- with-transfer
+  "Hold one of two shared slots through processing and HTTP completion, in either order."
+  [request operation]
+  (when-not (.tryAcquire transfers)
+    (d/fail! 503 :storage-busy "Хранилище занято. Повторите запрос."))
+  (let [remaining (AtomicInteger. 2)
+        finish #(when (zero? (.decrementAndGet remaining)) (.release transfers))]
+    (try
+      (try ((:on-complete request) finish)
+           (catch Throwable t (finish) (throw t)))
+      (operation)
+      (finally (finish)))))
 
-(defn- metadata [row] (dissoc row :object-key :upload-attempt :object-cleaned-at))
+(defn- metadata [row] (dissoc row :object-key :upload-attempt :object-cleaned-at :request-id))
 
 (defn- owner!
   [ds member owner-type owner-id write?]
@@ -140,20 +136,47 @@
       (d/fail! 400 :invalid-filename "Некорректное имя файла"))
     name))
 
-(defn- copy-bounded!
-  [^InputStream input path]
-  (let [digest (MessageDigest/getInstance "SHA-256")
+(defn- encrypt-upload!
+  [^SecretKeySpec key ^InputStream input path]
+  (let [iv (byte-array 12)
+        cipher (Cipher/getInstance "AES/GCM/NoPadding")
+        digest (MessageDigest/getInstance "SHA-256")
         buffer (byte-array 65536)]
+    (.nextBytes (SecureRandom.) iv)
+    (.init cipher Cipher/ENCRYPT_MODE key (GCMParameterSpec. 128 iv))
     (with-open [output (io/output-stream (.toFile path))]
-      (loop [total 0]
-        (let [n (.read input buffer)]
-          (if (= -1 n)
-            {:size total :sha256 (.formatHex (HexFormat/of) (.digest digest))}
-            (do (when (> (+ total n) max-size)
-                  (d/fail! 413 :file-too-large "Максимальный размер файла — 20 МиБ"))
-                (.update digest buffer 0 n)
-                (.write output buffer 0 n)
-                (recur (+ total n)))))))))
+      (.write output iv)
+      (with-open [encrypted (CipherOutputStream. output cipher)]
+        (loop [total 0]
+          (let [n (.read input buffer)]
+            (if (= -1 n)
+              {:size total :sha256 (.formatHex (HexFormat/of) (.digest digest))}
+              (do (when (> (+ total n) max-size)
+                    (d/fail! 413 :file-too-large "Максимальный размер файла — 20 МиБ"))
+                  (.update digest buffer 0 n)
+                  (.write encrypted buffer 0 n)
+                  (recur (+ total n))))))))))
+
+(defn- verified-content
+  [^SecretKeySpec key row ^InputStream input]
+  ;; Bound the allocation by the authorized database row, even if S3 metadata is wrong.
+  (let [size (:size-bytes row)]
+    (when-not (and (integer? size) (<= 0 size max-size)
+                   (string? (:sha256 row)) (re-matches #"[0-9a-f]{64}" (:sha256 row)))
+      (throw (IOException. "Invalid attachment metadata")))
+    (let [wire (byte-array (+ size 28))
+          cipher (Cipher/getInstance "AES/GCM/NoPadding")]
+      (when-not (and (= (alength wire) (.readNBytes input wire 0 (alength wire)))
+                     (= -1 (.read input)))
+        (throw (IOException. "Attachment length mismatch")))
+      (.init cipher Cipher/DECRYPT_MODE key (GCMParameterSpec. 128 wire 0 12))
+      (let [plaintext (.doFinal cipher wire 12 (- (alength wire) 12))]
+        (when-not (and (= size (alength plaintext))
+                       (MessageDigest/isEqual
+                         (.parseHex (HexFormat/of) ^String (:sha256 row))
+                         (.digest (MessageDigest/getInstance "SHA-256") plaintext)))
+          (throw (IOException. "Attachment digest mismatch")))
+        (ByteArrayInputStream. plaintext)))))
 
 (defn- delete-object!
   [s3 key]
@@ -195,7 +218,7 @@
       (d/fail! 413 :org-quota-exceeded "Превышен лимит хранилища организации."))))
 
 (defn- commit-upload!
-  [ds cfg request row attempt ciphertext]
+  [ds cfg request row attempt path]
   (db/with-transaction [tx ds]
     ;; The collector takes this same file lock before deleting the object. A writer
     ;; resuming after collection must verify its reservation before touching S3.
@@ -210,7 +233,7 @@
                       (.key (:object-key row))
                       (.contentType "application/octet-stream")
                       .build)
-                  (RequestBody/fromBytes ciphertext)))
+                  (RequestBody/fromFile ^java.nio.file.Path path)))
     (let [member (d/context! tx request)]
       (owner! tx member (:owner-type row) (:owner-id row) true)
       (let [ready (db/execute-one! tx
@@ -221,18 +244,12 @@
                          :size_bytes (:size-bytes row)})
         ready))))
 
-(defn upload!
-  [ds cfg request]
-  (let [member (d/context! ds request)
-        [owner-type owner-id] (query-owner request)
-        entity (owner! ds member owner-type owner-id true)
-        filename (filename! request)
-        content-type (or (:content-type request) "application/octet-stream")
-        id (if-let [id (get-in request [:headers "x-upload-id"])]
-             (d/uuid id)
-             (UUID/randomUUID))
+(defn- store-upload!
+  [ds cfg request member owner-type owner-id entity]
+  (let [filename (filename! request)
+        content-type (or (:upload-content-type request) (:content-type request) "application/octet-stream")
+        request-id (some-> (get-in request [:headers "x-upload-id"]) d/uuid)
         organization-id (:organization-id member)
-        key (str organization-id "/" id)
         attempt (UUID/randomUUID)
         path (Files/createTempFile "portal-upload-"
                                    ".bin"
@@ -241,17 +258,19 @@
       (when (> (long (or (:content-length request) 0)) max-size)
         (d/fail! 413 :file-too-large "Максимальный размер файла — 20 МиБ"))
       (let
-        [{:keys [size sha256]} (copy-bounded! (:body request) path)
+        [{:keys [size sha256]} (encrypt-upload! (attachment-key cfg) (:body request) path)
          row
          (db/with-transaction [tx ds]
            ;; Every new reservation for this organization observes the prior committed total.
            (db/execute! tx ["SELECT id FROM organizations WHERE id=? FOR NO KEY UPDATE" organization-id])
-           (let [existing (db/execute-one! tx ["SELECT * FROM files WHERE id=? FOR UPDATE" id])]
+           (let [existing (db/execute-one! tx
+                            ["SELECT * FROM files WHERE organization_id=? AND created_by=?
+                                AND coalesce(request_id,id)=? FOR UPDATE"
+                             organization-id (:user-id member) request-id])]
              (when (and existing
-                        (not (and (= organization-id (:organization-id existing))
-                                  (= (:user-id member) (:created-by existing))
-                                  (= owner-id (:owner-id existing))
+                        (not (and (= owner-id (:owner-id existing))
                                   (= owner-type (:owner-type existing))
+                                  (= size (:size-bytes existing))
                                   (= sha256 (:sha256 existing))
                                   (= filename (:filename existing)))))
                (d/fail! 409 :upload-conflict "Идентификатор загрузки уже использован"))
@@ -262,27 +281,26 @@
                  (check-upload-quota! tx organization-id size (nil? existing))
                  (if existing
                    (db/execute-one! tx ["UPDATE files SET status='pending',updated_at=now(),object_cleaned_at=NULL,upload_attempt=?
-                                         WHERE id=? RETURNING *" attempt id])
-                   (or (db/execute-one!
-                        tx
-                        ["INSERT INTO files(id,organization_id,district_id,owner_type,owner_id,filename,
-                                            content_type,size_bytes,sha256,status,object_key,created_by,upload_attempt)
-                          VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,?) ON CONFLICT (id) DO NOTHING RETURNING *"
-                         id organization-id (:district-id entity) owner-type owner-id filename content-type
-                         size sha256 key (:user-id member) attempt])
-                       (d/fail! 409 :upload-conflict "Идентификатор загрузки уже использован")))))))]
+                                         WHERE id=? RETURNING *" attempt (:id existing)])
+                   (let [id (UUID/randomUUID)]
+                     (db/execute-one!
+                      tx
+                      ["INSERT INTO files(id,request_id,organization_id,district_id,owner_type,owner_id,filename,
+                                          content_type,size_bytes,sha256,status,object_key,created_by,upload_attempt)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,'pending',?,?,?) RETURNING *"
+                       id request-id organization-id (:district-id entity) owner-type owner-id filename content-type
+                       size sha256 (str organization-id "/" id) (:user-id member) attempt])))))))]
         (if (= "ready" (:status row))
           {:status 200 :body (metadata row)}
           (try
-            (let [ciphertext (encrypt! (attachment-key cfg) (Files/readAllBytes path))
-                  ready (commit-upload! ds cfg request row attempt ciphertext)]
+            (let [ready (commit-upload! ds cfg request row attempt path)]
               {:status 201 :body (metadata ready)})
             (catch Exception e
               ;; The collector deletes the object under a row lock. A retry can reuse the
               ;; same object key without racing an earlier writer's asynchronous delete.
               (try
                 (db/execute! ds ["UPDATE files SET status='failed',updated_at=now(),upload_attempt=NULL
-                                  WHERE id=? AND status='pending' AND upload_attempt=?" id attempt])
+                                  WHERE id=? AND status='pending' AND upload_attempt=?" (:id row) attempt])
                 (catch Exception _ nil))
               (if (instance? clojure.lang.ExceptionInfo e)
                 (throw e)
@@ -290,6 +308,13 @@
                          :storage-unavailable
                          "Не удалось сохранить файл. Повторите загрузку."))))))
       (finally (Files/deleteIfExists path)))))
+
+(defn upload!
+  [ds cfg request]
+  (let [member (d/context! ds request)
+        [owner-type owner-id] (query-owner request)
+        entity (owner! ds member owner-type owner-id true)]
+    (with-transfer request #(store-upload! ds cfg request member owner-type owner-id entity))))
 
 (defn list!
   [ds request]
@@ -315,23 +340,29 @@
               (d/uuid (get-in request [:path-params :id])) (:organization-id member)])]
     (when-not row (d/fail! 404 :not-found "Файл не найден"))
     (owner! ds member (:owner-type row) (:owner-id row) false)
-    (try (with-client [s3 cfg]
-           (let [ciphertext (.asByteArray (.getObjectAsBytes s3
-                                                             (-> (GetObjectRequest/builder)
-                                                                 (.bucket bucket)
-                                                                 (.key (:object-key row))
-                                                                 .build)))
-                 plaintext (decrypt! (attachment-key cfg) ciphertext)]
-             {:status 200
-              :headers {"Content-Type" "application/octet-stream"
-                        "Content-Length" (str (alength plaintext))
-                        "Cache-Control" "private, no-store"
-                        "X-Content-SHA256" (:sha256 row)
-                        "Content-Disposition"
-                        (str "attachment; filename=attachment; filename*=UTF-8''"
-                             (str/replace (URLEncoder/encode (:filename row) "UTF-8") "+" "%20"))}
-              :body (io/input-stream plaintext)}))
-         (catch Exception _ (d/fail! 503 :storage-unavailable "Хранилище файлов недоступно")))))
+    (with-transfer
+      request
+      (fn []
+        (try
+          (with-client [s3 cfg]
+            (with-open [input (.getObject s3 (-> (GetObjectRequest/builder)
+                                                 (.bucket bucket)
+                                                 (.key (:object-key row))
+                                                 .build))]
+              (let [body (try (verified-content (attachment-key cfg) row input)
+                              (catch Exception e
+                                (.abort input)
+                                (throw e)))]
+                {:status 200
+                 :headers {"Content-Type" "application/octet-stream"
+                           "Content-Length" (str (:size-bytes row))
+                           "Cache-Control" "private, no-store"
+                           "X-Content-SHA256" (:sha256 row)
+                           "Content-Disposition"
+                           (str "attachment; filename=attachment; filename*=UTF-8''"
+                                (str/replace (URLEncoder/encode (:filename row) "UTF-8") "+" "%20"))}
+                 :body body})))
+          (catch Exception _ (d/fail! 503 :storage-unavailable "Хранилище файлов недоступно")))))))
 
 (defn cleanup!
   [ds cfg]
