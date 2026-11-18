@@ -67,7 +67,7 @@ static char *canonical_organization(Jsonb *headers)
     return id;
 }
 
-static Jsonb *lookup_session(Jsonb *headers, Jsonb **member)
+static Jsonb *lookup_session(Jsonb *headers, Jsonb **member, bool touch)
 {
     char *token = session_token(bo_text(headers, "cookie"));
     char *organization = canonical_organization(headers);
@@ -91,7 +91,7 @@ static Jsonb *lookup_session(Jsonb *headers, Jsonb **member)
                        2, types, values, nulls);
     session = bo_object(context, "session");
     *member = bo_object(context, "member");
-    if (bo_bool(session, "touch")) {
+    if (touch && bo_bool(session, "touch")) {
         values[0] = CStringGetTextDatum(bo_text(session, "id"));
         bo_query("UPDATE portal.sessions SET last_access_at=now() WHERE id=$1::uuid "
                  "AND last_access_at<now()-interval '1 minute'",
@@ -123,7 +123,8 @@ static void session_guard(Jsonb *headers, Jsonb *session, const char *path, cons
     }
     if (bo_bool(session, "must_change_password") && !str_eq(path, "/api/me") &&
         !str_eq(path, "/api/auth/csrf") && !str_eq(path, "/api/auth/password") &&
-        !str_eq(path, "/api/auth/logout") && !str_eq(path, "/api/sessions"))
+        !str_eq(path, "/api/auth/logout") && !str_eq(path, "/api/sessions") &&
+        !str_eq(path, "/oauth2/authorize"))
         bo_fail(403, "password_change_required", NULL);
 }
 
@@ -188,7 +189,9 @@ Datum blackout_route(PG_FUNCTION_ARGS)
         PG_RETURN_JSONB_P(HANDLER(metrics));
     }
 
-    session = lookup_session(headers, &member);
+    /* Issuance and credential changes lock the account before the session row. */
+    session = lookup_session(headers, &member, !prefix(path, "/oauth2/") &&
+                             !prefix(path, "/api/auth/") && !prefix(path, "/api/oidc/clients"));
     session_guard(headers, session, path, method);
     uid = bo_text(session, "user_id");
     if (prefix(path, "/oauth2/") || prefix(path, "/.well-known/") || str_eq(path, "/userinfo"))

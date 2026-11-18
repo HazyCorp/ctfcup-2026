@@ -13,6 +13,8 @@ DECLARE
     target uuid;
     return_to text;
     login_email text;
+    owner_code boolean;
+    code_digest text;
 
 BEGIN
     IF path='/api/auth/csrf' AND method='GET' THEN
@@ -45,10 +47,9 @@ BEGIN
         CALL audit_event(jsonb_build_object('user_id',u.id,'organization_id',oid),NULL,'organization',oid,
             'created');
 
-        DELETE FROM sessions WHERE id=sid;
+        DELETE FROM sessions WHERE id=sid RETURNING sessions.return_to INTO return_to;
         result=response(me(u.id),201);
-
-        CALL new_session(u.id,result);
+        CALL complete_signin(u.id,return_to,u.must_change_password,result);
 
     ELSIF path='/api/auth/login' AND method='POST' THEN
         login_email=lower(trim(b->>'email'));
@@ -80,50 +81,52 @@ BEGIN
             UPDATE users SET password_hash=portal.password_hash(b->>'password') WHERE id=u.id;
         END IF;
 
-        SELECT s.return_to INTO return_to FROM sessions s WHERE id=sid;
-        DELETE FROM sessions WHERE id=sid;
+        DELETE FROM sessions WHERE id=sid RETURNING sessions.return_to INTO return_to;
         DELETE FROM login_attempts WHERE email=login_email;
-
-        result=response(me(u.id)||CASE WHEN return_to LIKE '/oauth2/authorize?%' THEN
-            jsonb_build_object('redirect_url',(SELECT value FROM settings WHERE
-            key='public_base_url')||return_to) ELSE '{}'::jsonb END);
-
-        CALL new_session(u.id,result);
+        result=response(me(u.id));
+        CALL complete_signin(u.id,return_to,u.must_change_password,result);
 
     ELSIF path='/api/auth/reset' AND method='POST' THEN
         PERFORM password_valid(b->>'new_password');
 
-        SELECT user_id INTO target FROM password_reset_codes WHERE code_hash=hash(b->>'code') AND used_at
-            IS NULL AND expires_at>now();
-
-        IF target IS NULL THEN
-            PERFORM fail(400,'invalid_code');
+        code_digest=hash(b->>'code');
+        owner_code=coalesce(b->>'code','') ~ '^owner-[0-9a-f]{64}$';
+        IF owner_code THEN
+            SELECT user_id INTO target FROM owner_recovery_codes WHERE code_hash=code_digest;
+        ELSE
+            SELECT user_id INTO target FROM password_reset_codes WHERE code_hash=code_digest AND used_at
+                IS NULL AND expires_at>now();
         END IF;
-
-        PERFORM 1 FROM users WHERE id=target FOR UPDATE;
-        SELECT * INTO reset FROM password_reset_codes WHERE code_hash=hash(b->>'code') AND used_at IS NULL AND
-            expires_at>now() FOR UPDATE;
-
+        PERFORM 1 FROM users WHERE id=target AND enabled FOR UPDATE;
         IF NOT FOUND THEN
             PERFORM fail(400,'invalid_code');
         END IF;
 
-        IF (SELECT count(*) FROM memberships WHERE user_id=target)<>1 OR NOT EXISTS(SELECT 1 FROM memberships
-            WHERE user_id=target AND organization_id=reset.organization_id) THEN
-            PERFORM fail(409,'shared_account');
+        IF owner_code THEN
+            PERFORM 1 FROM owner_recovery_codes WHERE user_id=target AND code_hash=code_digest;
+            IF NOT FOUND THEN
+                PERFORM fail(400,'invalid_code');
+            END IF;
+        ELSE
+            SELECT * INTO reset FROM password_reset_codes WHERE user_id=target AND code_hash=code_digest AND
+                used_at IS NULL AND expires_at>now() FOR UPDATE;
+            IF NOT FOUND THEN
+                PERFORM fail(400,'invalid_code');
+            END IF;
+            IF (SELECT count(*) FROM memberships WHERE user_id=target)<>1 OR NOT EXISTS(SELECT 1 FROM memberships
+                WHERE user_id=target AND organization_id=reset.organization_id) THEN
+                PERFORM fail(409,'shared_account');
+            END IF;
+            issuer=member(reset.issued_by,reset.organization_id);
+            PERFORM admin(issuer);
         END IF;
-
-        issuer=member(reset.issued_by,reset.organization_id);
-        PERFORM admin(issuer);
 
         UPDATE users SET password_hash=portal.password_hash(b->>'new_password'),must_change_password=false,
             updated_at=now() WHERE id=target;
-        UPDATE password_reset_codes SET used_at=now() WHERE user_id=target AND used_at IS NULL;
-        DELETE FROM sessions WHERE user_id=target;
-        DELETE FROM oauth_tokens WHERE user_id=target;
-        DELETE FROM oauth_codes WHERE user_id=target;
-
-        CALL audit_event(issuer,NULL,'user',target,'password_reset');
+        CALL invalidate_user_credentials(target);
+        IF NOT owner_code THEN
+            CALL audit_event(issuer,NULL,'user',target,'password_reset');
+        END IF;
         result=response('{"ok":true}');
 
     ELSE
@@ -140,6 +143,9 @@ BEGIN
             result=response('{"ok":true}')||jsonb_build_object('cookie',
                 'BLACKOUT_SESSION=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
 
+        ELSIF path='/api/auth/recovery-code' AND method='POST' THEN
+            CALL replace_owner_recovery_code(uid,b->>'current_password',result);
+
         ELSIF path='/api/auth/password' AND method='POST' THEN
             PERFORM password_valid(b->>'new_password');
 
@@ -149,15 +155,16 @@ BEGIN
                 PERFORM fail(403,'invalid_password');
             END IF;
 
+            SELECT s.return_to INTO return_to FROM sessions s WHERE s.id=sid AND s.user_id=uid AND s.expires_at>now() FOR UPDATE;
+            IF NOT FOUND THEN
+                PERFORM fail(401,'unauthorized');
+            END IF;
             UPDATE users SET password_hash=portal.password_hash(b->>'new_password'),
                 must_change_password=false,updated_at=now() WHERE id=uid;
-            UPDATE password_reset_codes SET used_at=now() WHERE user_id=uid AND used_at IS NULL;
-            DELETE FROM sessions WHERE user_id=uid;
-            DELETE FROM oauth_tokens WHERE user_id=uid;
-            DELETE FROM oauth_codes WHERE user_id=uid;
+            CALL invalidate_user_credentials(uid);
 
             result=response('{"ok":true}');
-            CALL new_session(uid,result);
+            CALL complete_signin(uid,return_to,false,result);
 
         ELSIF path='/api/sessions' AND method='GET' THEN
             SELECT response(jsonb_build_object('items',coalesce(jsonb_agg(jsonb_build_object('id',id,

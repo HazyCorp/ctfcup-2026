@@ -1,3 +1,4 @@
+import { OwnerRecovery } from './OwnerRecovery';
 import { notifySessionChange } from '../session';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
@@ -19,10 +20,14 @@ export function Profile({ user }: { user: any }) {
     setPending(true);
 
     try {
-      await post('/api/auth/password', Object.fromEntries(new FormData(form)));
+      const result = await post('/api/auth/password', Object.fromEntries(new FormData(form)));
       form.reset();
       setDone('Пароль изменён.');
       notifySessionChange();
+      if (result.redirect_url && new URL(result.redirect_url, location.origin).origin === location.origin) {
+        location.assign(result.redirect_url);
+        return;
+      }
       await refreshIdentity();
     } catch (err) {
       setError(err);
@@ -65,6 +70,7 @@ export function Profile({ user }: { user: any }) {
           {pending ? 'Сохранение…' : 'Изменить пароль'}
         </button>
       </form>
+      {!user.must_change_password && !pending && <OwnerRecovery />}
     </section>
   );
 }

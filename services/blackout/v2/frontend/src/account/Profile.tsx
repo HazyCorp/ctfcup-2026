@@ -1,7 +1,9 @@
+import { OwnerRecovery } from './OwnerRecovery';
 import { notifySessionChange } from '../session';
 import { useState, type FormEvent } from 'react';
 import { useApi } from '../api';
 import { ErrorMessage } from '../ui';
+import { resumeAuthorization } from '../auth/resumeAuthorization';
 
 export function Profile({ user }: { user: any }) {
   const { post, refreshIdentity } = useApi();
@@ -20,11 +22,11 @@ export function Profile({ user }: { user: any }) {
     setPending(true);
 
     try {
-      await post('/api/auth/password', Object.fromEntries(new FormData(form)));
+      const result = await post('/api/auth/password', Object.fromEntries(new FormData(form)));
       form.reset();
       setDone('Пароль изменён.');
       notifySessionChange();
-      await refreshIdentity();
+      if (!resumeAuthorization(result.redirect_url)) await refreshIdentity();
     } catch (err) {
       setError(err);
     } finally {
@@ -70,6 +72,7 @@ export function Profile({ user }: { user: any }) {
           {pending ? 'Сохранение…' : 'Изменить пароль'}
         </button>
       </form>
+      {!user.must_change_password && !pending && <OwnerRecovery />}
     </section>
   );
 }

@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { useApi } from '../api';
 import { ErrorMessage } from '../ui';
 import { ResetPassword } from './ResetPassword';
+import { resumeAuthorization } from './resumeAuthorization';
 import { Brand } from '../app/Brand';
 
 export function Login() {
@@ -24,14 +25,7 @@ export function Login() {
       const result = await post(`/api/auth/${register ? 'register' : 'login'}`, values);
 
       sessionChanged();
-      if (
-        result.redirect_url &&
-        new URL(result.redirect_url, location.origin).origin === location.origin
-      ) {
-        location.assign(result.redirect_url);
-
-        return;
-      }
+      resumeAuthorization(result.redirect_url);
     } catch (err) {
       setError(err);
     } finally {
@@ -70,7 +64,7 @@ export function Login() {
           <h2>{register ? 'Новая организация' : 'Вход в диспетчерскую'}</h2>
           <p className="muted">
             {register
-              ? 'Создайте учётную запись владельца и рабочее пространство организации.'
+              ? 'Создайте учётную запись и рабочее пространство организации. После регистрации откройте профиль и сохраните запасной код восстановления.'
               : 'Используйте учётную запись вашей организации.'}
           </p>
 

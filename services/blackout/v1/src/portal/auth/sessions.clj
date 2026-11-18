@@ -3,7 +3,7 @@
   (:import [org.springframework.jdbc.core JdbcTemplate]
            [org.springframework.jdbc.datasource DataSourceTransactionManager]
            [org.springframework.transaction.support TransactionTemplate TransactionCallback]
-           [java.time Duration]
+           [java.time Duration Instant]
            [org.springframework.beans.factory DisposableBean]
            [org.springframework.session Session SessionRepository FindByIndexNameSessionRepository]))
 
@@ -15,6 +15,11 @@
 
 (defn with-request-sessions [f]
   (binding [*request-sessions* (atom {})] (f)))
+
+(defn- past-lifetime? [^Session session]
+  (let [interval (.getMaxInactiveInterval session)]
+    (and (not (.isNegative interval))
+         (not (.isBefore (Instant/now) (.plus (.getCreationTime session) interval))))))
 
 (deftype ActivitySession [^Session delegate projection-dirty]
   Session
@@ -34,7 +39,7 @@
   (getLastAccessedTime [_] (.getLastAccessedTime delegate))
   (getMaxInactiveInterval [_] (.getMaxInactiveInterval delegate))
   (setMaxInactiveInterval [_ interval] (.setMaxInactiveInterval delegate interval))
-  (isExpired [_] (.isExpired delegate))
+  (isExpired [_] (or (.isExpired delegate) (past-lifetime? delegate)))
   (setLastAccessedTime [_ instant]
     ;; Leave the JDBC session clean on ordinary requests, avoiding even a no-op
     ;; UPDATE transaction. Attributes, rotation and timeout changes remain dirty.
@@ -47,7 +52,7 @@
 
 (defn activity-repository
   [repository ds]
-  (let [wrap #(when % (ActivitySession. % (atom false)))
+  (let [wrap #(when (and % (not (past-lifetime? %))) (ActivitySession. % (atom false)))
         jdbc (JdbcTemplate. ds)
         transaction (TransactionTemplate. (DataSourceTransactionManager. ds))]
     (reify
@@ -93,7 +98,7 @@
         (.deleteById ^SessionRepository repository id)
         (when *request-sessions* (swap! *request-sessions* assoc id nil)))
       (findByIndexNameAndIndexValue [_ index value]
-        (into {} (map (fn [[id session]] [id (wrap session)]))
+        (into {} (keep (fn [[id session]] (when-let [live (wrap session)] [id live])))
               (.findByIndexNameAndIndexValue ^FindByIndexNameSessionRepository repository index value)))
       DisposableBean
       (destroy [_] (.destroy ^DisposableBean repository)))))

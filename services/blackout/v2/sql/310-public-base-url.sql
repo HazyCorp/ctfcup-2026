@@ -18,8 +18,14 @@ SELECT coalesce(scheme || '://' || hostname || CASE
 
 SELECT length(:'origin') > 0 AS valid_origin \gset
 \if :valid_origin
+SELECT EXISTS (SELECT FROM settings WHERE key='public_base_url' AND value IS DISTINCT FROM :'origin') AS changed_issuer \gset
 INSERT INTO settings(key, value) VALUES ('public_base_url', :'origin')
 ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value WHERE settings.value<>EXCLUDED.value;
+\if :changed_issuer
+DELETE FROM oauth_codes;
+DELETE FROM oauth_tokens;
+UPDATE sessions SET return_to=NULL WHERE return_to IS NOT NULL;
+\endif
 \else
 DO $$ BEGIN RAISE EXCEPTION 'PUBLIC_BASE_URL must be an HTTP or HTTPS origin'; END $$;
 \endif

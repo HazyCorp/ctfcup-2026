@@ -72,15 +72,24 @@ function Account({ current }: { current: CurrentUser }) {
     () => query.invalidateQueries({ queryKey: ['me'] }, { cancelRefetch: false }),
     [query],
   );
-  const [org, setOrg] = useState(
-    () => localStorage.getItem('blackout:organization:' + current.user.id) || '',
-  );
+  const preferenceKey = 'blackout:organization:' + current.user.id;
+  const [org, setOrg] = useState(() => {
+    try {
+      return window.localStorage.getItem(preferenceKey) ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [revision, setRevision] = useState(0);
   const membership = current.organizations.find((o) => o.id === org) ?? current.organizations[0];
 
   function selectOrganization(id: string) {
     setOrg(id);
-    localStorage.setItem('blackout:organization:' + current.user.id, id);
+    try {
+      window.localStorage.setItem(preferenceKey, id);
+    } catch {
+      // The in-memory selection remains available when storage is disabled.
+    }
   }
 
   return (

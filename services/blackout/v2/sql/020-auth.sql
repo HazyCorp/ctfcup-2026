@@ -3,4 +3,5 @@ SET search_path = portal, public;
 \ir auth/profile.sql
 \ir auth/sessions.sql
 \ir auth/memberships.sql
+\ir auth/recovery.sql
 \ir auth/request.sql

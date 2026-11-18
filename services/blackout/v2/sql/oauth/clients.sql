@@ -12,6 +12,10 @@ DECLARE
     cid uuid=portal.uuid7();
 
 BEGIN
+    IF req->>'method' IN ('POST','DELETE') THEN
+        PERFORM 1 FROM organizations WHERE id=(m->>'organization_id')::uuid FOR NO KEY UPDATE;
+        m=member((m->>'user_id')::uuid,(m->>'organization_id')::uuid);
+    END IF;
     PERFORM admin(m);
 
     IF req->>'method'='GET' AND req->>'path'='/api/oidc/clients' THEN
@@ -28,7 +32,7 @@ BEGIN
         END IF;
 
         FOR s IN SELECT value FROM jsonb_array_elements_text(scopes) LOOP
-            IF (b->>'type'='public' AND s NOT IN ('openid','profile')) OR (b->>'type'='machine' AND s NOT IN
+            IF (b->>'type'='public' AND s NOT IN ('openid','profile','email')) OR (b->>'type'='machine' AND s NOT IN
                 ('assets:read','telemetry:write')) THEN
                 PERFORM fail(400,'invalid_scope');
             END IF;
@@ -83,4 +87,36 @@ BEGIN
     ELSE
         PERFORM fail(405,'method_not_allowed');
     END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION oauth_request_client(req jsonb) RETURNS oidc_clients LANGUAGE plpgsql AS $$
+DECLARE
+    auth text=req#>>'{headers,authorization}';
+    requested_id text=req#>>'{body,client_id}';
+    credentials text;
+    password text;
+    separator integer;
+    c oidc_clients;
+BEGIN
+    IF auth IS NOT NULL THEN
+        IF auth NOT LIKE 'Basic %' OR requested_id IS NOT NULL THEN
+            PERFORM fail(401,'invalid_client');
+        END IF;
+        BEGIN
+            credentials=convert_from(decode(substr(auth,7),'base64'),'UTF8');
+            separator=position(':' IN credentials);
+            IF separator>0 THEN
+                requested_id=url_decode(left(credentials,separator-1));
+                password=url_decode(substr(credentials,separator+1));
+            END IF;
+        EXCEPTION WHEN data_exception THEN
+            PERFORM fail(401,'invalid_client');
+        END;
+    END IF;
+    SELECT * INTO c FROM oidc_clients WHERE client_id=requested_id AND enabled FOR SHARE;
+    IF NOT FOUND OR (c.type='public' AND auth IS NOT NULL) OR
+        (c.type='machine' AND (password IS NULL OR portal.client_secret_matches(password,c.secret_hash) IS NOT TRUE)) THEN
+        PERFORM fail(401,'invalid_client');
+    END IF;
+    RETURN c;
 END $$;

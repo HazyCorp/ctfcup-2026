@@ -4,7 +4,14 @@ import { ApiContext, ApiError, createApi } from './api';
 import type { User, Organization } from './types';
 
 const sessionEvent = 'blackout:session';
-const sessionChannel = new BroadcastChannel(sessionEvent);
+const sessionChannel = (() => {
+  try {
+    return new BroadcastChannel(sessionEvent);
+  } catch {
+    return null;
+  }
+})();
+let lastNotification: string | null = null;
 let revision = 0;
 
 function forgetSession() {
@@ -12,13 +19,35 @@ function forgetSession() {
   window.dispatchEvent(new Event(sessionEvent));
 }
 
-sessionChannel.addEventListener('message', forgetSession);
+function receiveSessionChange(message: unknown) {
+  if (typeof message !== 'string') return;
+  // Older tabs broadcast "changed" without an event ID.
+  if (message !== 'changed' && message === lastNotification) return;
+  lastNotification = message;
+  forgetSession();
+}
+
+sessionChannel?.addEventListener('message', (event) => receiveSessionChange(event.data));
+window.addEventListener('storage', (event) => {
+  if (event.key === sessionEvent) receiveSessionChange(event.newValue);
+});
 window.addEventListener('pageshow', (event) => {
   if (event.persisted) forgetSession();
 });
 
 export function notifySessionChange() {
-  sessionChannel.postMessage('changed');
+  // The marker carries no user or session data.
+  const message = Math.random().toString(36).slice(2);
+  try {
+    sessionChannel?.postMessage(message);
+  } catch {
+    // A suspended or restricted channel can still synchronize through storage.
+  }
+  try {
+    window.localStorage.setItem(sessionEvent, message);
+  } catch {
+    // Storage is optional; focus and periodic identity checks also revalidate the session.
+  }
 }
 
 export function sessionChanged() {

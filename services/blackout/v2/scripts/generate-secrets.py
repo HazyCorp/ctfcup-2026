@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess
@@ -39,13 +40,23 @@ def signing_key():
 
 
 def public_key(pem, previous):
-    modulus = subprocess.check_output(
-        ['openssl', 'rsa', '-noout', '-modulus'], input=pem.encode(), stderr=subprocess.DEVNULL,
-    ).decode().strip().split('=', 1)[1]
-    raw = bytes.fromhex(modulus)
+    public_pem = subprocess.check_output(
+        ['openssl', 'pkey', '-pubout'], input=pem.encode(), stderr=subprocess.DEVNULL,
+    )
+    details = subprocess.check_output(
+        ['openssl', 'rsa', '-pubin', '-noout', '-modulus', '-text'],
+        input=public_pem, stderr=subprocess.DEVNULL,
+    ).decode('ascii')
+    modulus = re.search(r'^Modulus=([A-Fa-f0-9]+)$', details, re.MULTILINE)
+    exponent = re.search(r'^Exponent:\s*(\d+)', details, re.MULTILINE)
+    if not modulus or not exponent:
+        raise ValueError('Expected RSA public parameters')
+    raw = bytes.fromhex(modulus[1])
     n = base64.urlsafe_b64encode(raw).decode().rstrip('=')
+    e_value = int(exponent[1])
+    e = base64.urlsafe_b64encode(e_value.to_bytes((e_value.bit_length() + 7) // 8, 'big')).decode().rstrip('=')
     kid = previous['kid'] if previous and previous['n'] == n else hashlib.sha256(raw).hexdigest()[:24]
-    return {'kty': 'RSA', 'use': 'sig', 'alg': 'RS256', 'kid': kid, 'n': n, 'e': 'AQAB'}
+    return {'kty': 'RSA', 'use': 'sig', 'alg': 'RS256', 'kid': kid, 'n': n, 'e': e}
 
 
 def legacy_bundle(root, now):
@@ -89,8 +100,12 @@ def prepare(root, directory_fd, rotate):
     now = int(time.time())
     previous = bundle_file.read_bytes() if bundle_file.exists() else None
     bundle = json.loads(previous) if previous is not None else legacy_bundle(root, now)
-    if public_key(bundle['private_key'], bundle['current']) != bundle['current']:
-        raise ValueError('Inconsistent signing key bundle')
+    actual = public_key(bundle['private_key'], bundle['current'])
+    if actual != bundle['current']:
+        # Older releases hard-coded the usual exponent for imported keys.
+        if {**actual, 'e': 'AQAB'} != bundle['current']:
+            raise ValueError('Inconsistent signing key bundle')
+        bundle['current'] = actual
     bundle['retired'] = [r for r in bundle['retired'] if r['retire_after'] > now]
     if rotate:
         bundle['retired'].append({'jwk': bundle['current'], 'retire_after': now + RETENTION})
