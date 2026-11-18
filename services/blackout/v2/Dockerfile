@@ -25,7 +25,7 @@ RUN curl -fsSLO https://nginx.org/download/nginx-1.28.0.tar.gz \
  && make -j4 && make install
 
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
-RUN apk add --no-cache libpq cjson openssl pcre2 zlib jemalloc \
+RUN apk add --no-cache libpq cjson openssl pcre2 zlib jemalloc jq \
  && addgroup -S blackout && adduser -S -G blackout blackout
 COPY --from=native /usr/local/nginx /usr/local/nginx
 COPY --from=native /build/nginx-1.28.0/objs/ngx_http_blackout_module.so /usr/local/nginx/modules/

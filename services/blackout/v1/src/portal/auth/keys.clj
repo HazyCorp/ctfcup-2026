@@ -12,11 +12,13 @@
 
 (def retention-seconds 172800)
 
-(defn current [config] (RSAKey/parse (slurp (io/file (:secrets-dir config) "oidc-jwk.json"))))
+(defn- key-dir [config] (or (:oidc-secrets-dir config) (:secrets-dir config)))
+
+(defn current [config] (RSAKey/parse (slurp (io/file (key-dir config) "oidc-jwk.json"))))
 
 (defn- retained
   [config]
-  (let [directory (io/file (:secrets-dir config) "oidc-public")
+  (let [directory (io/file (key-dir config) "oidc-public")
         now (.getEpochSecond (Instant/now))]
     (if (.isDirectory directory)
       (for [file (.listFiles directory)
@@ -63,10 +65,9 @@
          (finally (Files/deleteIfExists temporary)))))
 
 (defn rotate!
-  "Explicit operator action. The retired private key is archived for 48 hours, then
-   deleted; the public keyring keeps old JWTs verifiable."
+  "Explicit operator action. Only the retired public key remains available for 48 hours."
   [config]
-  (let [directory (:secrets-dir config)
+  (let [directory (key-dir config)
         lock-path (.toPath (io/file directory ".oidc-rotation.lock"))]
     (with-open [channel (FileChannel/open lock-path
                                           (into-array java.nio.file.OpenOption
@@ -85,8 +86,7 @@
                     (.keyID (str (UUID/randomUUID)))
                     (.generate))
             retire-after (+ (.getEpochSecond (Instant/now)) retention-seconds)]
-        ;; Persist the new public key before publishing. A crash in between keeps the
-        ;; old key active; we retire it after seven days.
+        ;; Publish the retiring public key before replacing the active key.
         (atomic-write! public-directory
                        (str (.getKeyID old) ".json")
                        (json/generate-string

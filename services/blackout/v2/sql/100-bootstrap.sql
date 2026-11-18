@@ -2,13 +2,10 @@ SET search_path=portal,public;
 
 \getenv api_password API_PASSWORD
 \getenv jobs_password JOBS_PASSWORD
-\getenv file_key FILE_KEY
 \getenv metrics_token METRICS_TOKEN
-\getenv public_base_url PUBLIC_BASE_URL
 \getenv demo_password DEMO_PASSWORD
 
-INSERT INTO settings VALUES('file_key',:'file_key'),('metrics_token',:'metrics_token'),('public_base_url',
-    rtrim(:'public_base_url','/'));
+INSERT INTO settings VALUES('metrics_token',:'metrics_token');
 
 CREATE ROLE blackout_api LOGIN PASSWORD :'api_password';
 CREATE ROLE blackout_jobs LOGIN PASSWORD :'jobs_password';

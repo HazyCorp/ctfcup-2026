@@ -6,7 +6,7 @@
             [portal.domain-support :as d]
             [portal.organizations.service :as org]
             [portal.config :as config])
-  (:import (java.time LocalDate ZoneOffset Instant Duration)
+  (:import (java.time Instant Duration)
            (java.sql Timestamp)
            (java.security MessageDigest)
            (java.util UUID)))
@@ -24,23 +24,6 @@
                   :database-pool-size (or (:telemetry-database-pool-size cfg) 4)}))
 
 (defn migrate-history! [history-ds] (db/migrate! history-ds "history-migrations/index.edn"))
-
-(defn ensure-telemetry-partitions!
-  [history-ds]
-  (jdbc/with-transaction [tx history-ds]
-    (db/execute! tx ["SELECT pg_advisory_xact_lock(734967203)"])
-    (doseq [offset (range 0 8)]
-      (let [date (.plusDays (LocalDate/now ZoneOffset/UTC) offset)
-            table (str "telemetry_history_"
-                       (.format date java.time.format.DateTimeFormatter/BASIC_ISO_DATE))]
-        (db/execute! tx
-                     [(str "CREATE TABLE IF NOT EXISTS "
-                           table
-                           " PARTITION OF telemetry_history FOR VALUES FROM ('"
-                           date
-                           "T00:00:00Z') TO ('"
-                           (.plusDays date 1)
-                           "T00:00:00Z')")])))))
 
 (defn- instant
   [value]

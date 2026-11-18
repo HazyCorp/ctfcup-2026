@@ -114,7 +114,7 @@
 (defn seed-demo!
   [ds options]
   (let [{:keys [user-id organization-id district-id email password-hash name organization-name
-                district-name]}
+                district-name password-hash-fn]}
         (merge demo-ids
                {:email "admin@demo.local"
                 :name "Администратор"
@@ -138,7 +138,7 @@
             tx
             ["INSERT INTO users(id,email,display_name,password_hash,must_change_password,email_verified)
                        VALUES (?,?,?,?,true,true) RETURNING id,email,display_name,must_change_password"
-             user-id (str/lower-case email) name password-hash])
+             user-id (str/lower-case email) name (or password-hash (password-hash-fn))])
            district (db/execute-one!
                      tx
                      ["INSERT INTO districts(id,organization_id,name) VALUES (?,?,?) RETURNING *"

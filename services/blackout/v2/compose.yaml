@@ -65,12 +65,14 @@ services:
       - postgres-socket:/run/blackout-pg
       - ./sql:/opt/blackout/sql:ro
       - ./scripts/init-db.sh:/docker-entrypoint-initdb.d/10-blackout.sh:ro
+    tmpfs:
+      - /run/blackout-admin:rw,noexec,nosuid,nodev,size=1m
     secrets:
       [
         postgres-password,
         api-password,
         jobs-password,
-        file-key,
+        attachment-wrap-key,
         metrics-token,
         demo-password,
       ]
@@ -95,6 +97,7 @@ services:
     environment:
       POSTGRES_DB: blackout
       PGHOST: postgres
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
     volumes:
       - ./sql:/opt/blackout/sql:ro
       - ./scripts/migrate-db.sh:/opt/blackout/migrate-db.sh:ro
@@ -112,10 +115,12 @@ services:
     ports: ["${PORTAL_BIND:-127.0.0.1}:${PORTAL_PORT:-8080}:8080"]
     volumes:
       - postgres-socket:/run/blackout-pg:ro
+    tmpfs:
+      - /run/blackout:rw,noexec,nosuid,nodev,size=4m
     depends_on:
       postgres: { condition: service_healthy, restart: true }
       migrate: { condition: service_completed_successfully }
-    secrets: [api-password, jobs-password, oidc-key, oidc-jwks]
+    secrets: [api-password, jobs-password, oidc-bundle]
     networks: [portal]
     restart: unless-stopped
     healthcheck:
@@ -137,8 +142,7 @@ secrets:
   postgres-password: { file: .secrets/postgres-password }
   api-password: { file: .secrets/api-password }
   jobs-password: { file: .secrets/jobs-password }
-  file-key: { file: .secrets/file-key }
+  attachment-wrap-key: { file: .secrets/attachment-wrap-key }
   metrics-token: { file: .secrets/metrics-token }
   demo-password: { file: .secrets/demo-password }
-  oidc-key: { file: .secrets/oidc-key }
-  oidc-jwks: { file: .secrets/oidc-jwks }
+  oidc-bundle: { file: .secrets/oidc-bundle }

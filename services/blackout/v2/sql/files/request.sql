@@ -68,11 +68,11 @@ BEGIN
                 left(coalesce(req#>>'{headers,content-type}','application/octet-stream'),200),
                 octet_length(data),file_hash,'ready',token(),(m->>'user_id')::uuid) RETURNING * INTO f;
 
-            SELECT value INTO key FROM settings WHERE settings.key='file_key';
+            key=portal.attachment_data_key(2);
             -- The file key is a random 256-bit secret; salted S2K needs no
             -- password stretching. Existing iterated-S2K ciphertext still decrypts.
-            INSERT INTO file_contents VALUES(f.id,pgp_sym_encrypt_bytea(data,key,
-                'cipher-algo=aes256,compress-algo=0,s2k-mode=1'));
+            INSERT INTO file_contents(file_id,ciphertext,key_version) VALUES(f.id,pgp_sym_encrypt_bytea(data,key,
+                'cipher-algo=aes256,compress-algo=0,s2k-mode=1'),2);
 
             CALL audit_event(m,f.district_id,'file',f.id,'created',jsonb_build_object('owner_id',eid,
                 'size_bytes',f.size_bytes));
@@ -96,8 +96,8 @@ BEGIN
         END IF;
 
         PERFORM file_owner(m,f.owner_type,f.owner_id,false);
-        SELECT value INTO key FROM settings WHERE settings.key='file_key';
-        SELECT pgp_sym_decrypt_bytea(ciphertext,key) INTO data FROM file_contents WHERE file_id=f.id;
+        SELECT pgp_sym_decrypt_bytea(ciphertext,portal.attachment_data_key(key_version)) INTO data
+            FROM file_contents WHERE file_id=f.id;
 
         IF data IS NULL OR encode(digest(data,'sha256'),'hex')<>f.sha256 THEN
             PERFORM fail(503,'storage_unavailable');

@@ -148,7 +148,7 @@
     (if (= "pending" (:status row)) {:status "running"} (throw (ex-info "Invalid start" {})))
     "confirm_step" (if (= "running" (:status row))
                      (let [step (inc (:current-step row))]
-                       {:status (if (= step (count (:steps row))) "completed" "running")
+                       {:status (if (= step (:step-count row)) "completed" "running")
                         :current-step step})
                      (throw (ex-info "Invalid step" {})))
     "cancel"
@@ -159,10 +159,10 @@
   [ds payload]
   (process/project! ds
                     payload
-                    {:table "switching_programs"
+                    {:table "portal_switching_projection"
                      :entity-type "switching"
                      :initial-status "running"
                      :transition transition
                      :switching? true}))
 
-(defn remind! [ds payload] (process/remind! ds payload "switching_programs" "switching"))
+(defn remind! [ds payload] (process/remind! ds payload "portal_switching_projection" "switching"))

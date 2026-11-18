@@ -7,13 +7,13 @@
         cheshire/cheshire {:mvn/version "6.0.0"}
         com.github.seancorfield/next.jdbc {:mvn/version "1.4.72"}
         com.zaxxer/HikariCP {:mvn/version "6.3.0"}
-        org.postgresql/postgresql {:mvn/version "42.7.7"}
-        org.eclipse.jetty/jetty-server {:mvn/version "12.0.25"}
-        org.eclipse.jetty.ee10/jetty-ee10-servlet {:mvn/version "12.0.25"}
+        org.postgresql/postgresql {:mvn/version "42.7.14"}
+        org.eclipse.jetty/jetty-server {:mvn/version "12.0.39"}
+        org.eclipse.jetty.ee10/jetty-ee10-servlet {:mvn/version "12.0.39"}
         org.springframework.security/spring-security-oauth2-authorization-server {:mvn/version
-                                                                                  "1.5.3"}
-        org.springframework/spring-jdbc {:mvn/version "6.2.12"}
-        org.springframework/spring-webmvc {:mvn/version "6.2.12"}
+                                                                                  "1.5.8"}
+        org.springframework/spring-jdbc {:mvn/version "6.2.19"}
+        org.springframework/spring-webmvc {:mvn/version "6.2.19"}
         org.springframework.session/spring-session-jdbc {:mvn/version "3.5.3"}
         io.nats/jnats {:mvn/version "2.22.0"}
         software.amazon.awssdk/s3 {:mvn/version "2.31.77"}

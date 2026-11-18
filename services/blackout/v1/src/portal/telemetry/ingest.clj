@@ -12,7 +12,7 @@
             [portal.telemetry.store :as store]
             [portal.telemetry.packet :as packet])
   (:import (java.util UUID Base64)
-           (java.time Instant Duration LocalDate ZoneOffset)
+           (java.time Instant Duration)
            (java.sql Timestamp)))
 
 (defn- parse-event
@@ -190,20 +190,8 @@
 
 (defn retention!
   [ds history-ds cfg]
-  (store/ensure-telemetry-partitions! history-ds)
-  ;; Retention drops date partitions and any empty parent table; partition names are
-  ;; verified against the app prefix first.
-  (let [{:keys [raw-days minute-days hour-days dedup-days]} (config/telemetry-retention cfg)
-        cutoff (.minusDays (LocalDate/now ZoneOffset/UTC) raw-days)]
-    (doseq
-      [{:keys [relname]}
-       (db/execute!
-        history-ds
-        ["SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid JOIN pg_class p ON p.oid=i.inhparent WHERE p.relname='telemetry_history'"])
-       :when (re-matches #"telemetry_history_[0-9]{8}" relname)]
-      (let [date (LocalDate/parse (subs relname 18)
-                                  java.time.format.DateTimeFormatter/BASIC_ISO_DATE)]
-        (when (.isBefore date cutoff) (db/execute! history-ds [(str "DROP TABLE " relname)]))))
+  (let [{:keys [raw-days minute-days hour-days dedup-days]} (config/telemetry-retention cfg)]
+    (db/execute! history-ds ["SELECT portal_maintain_history_partitions(?::integer)" raw-days])
     (db/execute!
      history-ds
      ["DELETE FROM telemetry_history_default WHERE received_at<now()-(?::int * interval '1 day')"
@@ -221,14 +209,7 @@
 (defn maintenance!
   [ds history-ds cfg]
   (retention! ds history-ds cfg)
-  (db/execute! ds ["DELETE FROM login_attempts WHERE attempted_at<now()-interval '1 day'"])
-  (db/execute! ds ["DELETE FROM password_reset_codes WHERE expires_at<now()-interval '1 day'"])
-  (db/execute!
-   ds
-   ["DELETE FROM spring_session WHERE expiry_time < (extract(epoch FROM now())*1000)::bigint"])
-  (db/execute! ds ["DELETE FROM failed_messages WHERE created_at<now()-interval '30 days'"])
-  ;; JetStream keeps measurements for seven days and the DLQ for another thirty.
-  (db/execute! ds ["DELETE FROM simulator_incident_packets WHERE created_at<now()-interval '38 days'"])
+  (db/execute! ds ["SELECT portal_prune_expired_state()"])
   (try (files/cleanup! ds cfg)
        (catch Exception _
          (log/log!

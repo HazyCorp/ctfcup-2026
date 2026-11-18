@@ -4,12 +4,10 @@
             [clojure.string :as str])
   (:import
     (java.security SecureRandom)
-    (java.util Base64 HexFormat)
+    (java.util HexFormat)
     (java.net URI)
     (java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse$BodyHandlers)
-    (java.time Duration)
-    (java.nio.file Files)
-    (java.nio.file.attribute PosixFilePermissions)))
+    (java.time Duration)))
 
 (defn- random-hex
   [size]
@@ -31,10 +29,11 @@
     (doseq [n ["temporal-password" "garage-admin-token" "garage-rpc-secret" "grafana-password"
                "nats-bootstrap-password"]]
       (ensure-file! infra n #(random-hex 32)))
-    (doseq [n ["nats-outbox-password" "nats-ingest-password" "nats-simulator-password"
+    (doseq [n ["nats-outbox-password" "nats-ingest-password" "nats-simulator-password" "nats-health-password"
                "metrics-token"]]
       (ensure-file! app n #(random-hex 32)))
-    (ensure-file! infra "metrics-token" #(read! app "metrics-token"))
+    (ensure-file! app "s3-cleanup-access-key" #(str "GK" (random-hex 12)))
+    (ensure-file! app "s3-cleanup-secret-key" #(random-hex 32))
     (ensure-file! app "s3-access-key" #(str "GK" (random-hex 12)))
     (ensure-file! app "s3-secret-key" #(random-hex 32))
     (ensure-file! app "s3-encryption-key" #(random-hex 32))
@@ -53,7 +52,7 @@
        "\"\n"))
     (ensure-file!
      infra
-     "nats-v2.conf"
+     "nats-v3.conf"
      #(str
        "server_name: portal\nport: 4222\nhttp_port: 8222\nmax_payload: 1048576\n"
        "jetstream { store_dir: /data/jetstream, max_memory_store: 64MB, max_file_store: 1GB }\n"
@@ -61,6 +60,9 @@
        "{user: bootstrap, password: \""
        (read! infra "nats-bootstrap-password")
        "\", permissions: {publish: [\"$JS.API.>\"], subscribe: [\"_INBOX.>\"]}},\n"
+       "{user: health, password: \""
+       (read! app "nats-health-password")
+       "\", permissions: {publish: [\"$JS.API.STREAM.NAMES\"], subscribe: [\"_INBOX.>\"]}},\n"
        "{user: outbox, password: \""
        (read! app "nats-outbox-password")
        "\", permissions: {publish: [\"events.>\",\"failed.>\",\"telemetry.>\"], subscribe: [\"_INBOX.>\"]}},\n"
@@ -69,12 +71,7 @@
        "\", permissions: {publish: [\"telemetry.>\"], subscribe: [\"_INBOX.>\"]}},\n"
        "{user: ingest, password: \""
        (read! app "nats-ingest-password")
-       "\", permissions: {publish: [\"$JS.API.CONSUMER.INFO.TELEMETRY.telemetry-ingest\",\"$JS.API.CONSUMER.MSG.NEXT.TELEMETRY.telemetry-ingest\",\"$JS.API.STREAM.NAMES\",\"$JS.ACK.TELEMETRY.>\",\"failed.>\"], subscribe: [\"_INBOX.>\"]}}\n]}\n"))
-    ;; Each infrastructure container has its own UID, so this volume is mounted read-only in
-    ;; the API and worker.
-    (doseq [f (file-seq (io/file infra))
-            :when (.isFile f)]
-      (Files/setPosixFilePermissions (.toPath f) (PosixFilePermissions/fromString "r--r--r--")))))
+       "\", permissions: {publish: [\"$JS.API.CONSUMER.INFO.TELEMETRY.telemetry-ingest\",\"$JS.API.CONSUMER.MSG.NEXT.TELEMETRY.telemetry-ingest\",\"$JS.API.STREAM.NAMES\",\"$JS.ACK.TELEMETRY.>\",\"failed.>\"], subscribe: [\"_INBOX.>\"]}}\n]}\n"))))
 
 (defn- admin-call
   [config method operation body]
@@ -111,25 +108,22 @@
                     {:roles
                      [{:id (:id node) :zone "local" :capacity 10737418240 :tags ["portal"]}]})
         (admin-call config "POST" "ApplyClusterLayout" {:version (inc (:version layout))}))))
-  (let [stored-key (read! (:secrets-dir config) "s3-access-key")
-        access-key (if (= 34 (count stored-key)) (subs stored-key 0 26) stored-key)
-        secret-key (read! (:secrets-dir config) "s3-secret-key")
-        keys (admin-call config "GET" "ListKeys" nil)
-        _ (when-not (some #(= access-key (:id %)) keys)
-            (admin-call
-             config
-             "POST"
-             "ImportKey"
-             {:accessKeyId access-key :secretAccessKey secret-key :name "portal-attachments"}))
-        buckets (admin-call config "GET" "ListBuckets" nil)
+  (let [buckets (admin-call config "GET" "ListBuckets" nil)
         bucket (or (some #(when (some #{"portal-attachments"} (:globalAliases %)) %) buckets)
-                   (admin-call config "POST" "CreateBucket" {:globalAlias "portal-attachments"}))]
-    (admin-call config
-                "POST"
-                "AllowBucketKey"
-                {:bucketId (:id bucket)
-                 :accessKeyId access-key
-                 :permissions {:read true :write true :owner false}})
+                   (admin-call config "POST" "CreateBucket" {:globalAlias "portal-attachments"}))
+        keys (set (map :id (admin-call config "GET" "ListKeys" nil)))]
+    (doseq [[prefix name read?] [["s3" "portal-attachments" true]
+                                 ["s3-cleanup" "portal-attachment-cleanup" false]]]
+      (let [stored-key (read! (:secrets-dir config) (str prefix "-access-key"))
+            access-key (if (= 34 (count stored-key)) (subs stored-key 0 26) stored-key)]
+        (when-not (contains? keys access-key)
+          (admin-call config "POST" "ImportKey"
+                      {:accessKeyId access-key
+                       :secretAccessKey (read! (:secrets-dir config) (str prefix "-secret-key"))
+                       :name name}))
+        (admin-call config "POST" "AllowBucketKey"
+                    {:bucketId (:id bucket) :accessKeyId access-key
+                     :permissions {:read read? :write true :owner false}})))
     (admin-call config
                 "POST"
                 (str "UpdateBucket?id=" (:id bucket))

@@ -30,6 +30,8 @@
   (let [dir (env "SECRETS_DIR" "/run/portal-secrets")
         base (str/replace (env "PUBLIC_BASE_URL" "http://localhost:8080") #"/$" "")]
     {:secrets-dir dir
+     :oidc-secrets-dir (env "OIDC_SECRETS_DIR" dir)
+     :demo-secrets-dir (env "DEMO_SECRETS_DIR" (io/file dir "operator"))
      :public-base-url base
      :port (Integer/parseInt (env "PORT" "8080"))
      :database-url (env "DATABASE_URL" "jdbc:postgresql://postgres:5432/portal")
