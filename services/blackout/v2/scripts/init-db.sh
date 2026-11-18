@@ -1,11 +1,13 @@
 #!/bin/sh
 set -eu
 
-export API_PASSWORD="$(cat /run/secrets/api-password)"
-export JOBS_PASSWORD="$(cat /run/secrets/jobs-password)"
-export FILE_KEY="$(cat /run/secrets/file-key)"
-export METRICS_TOKEN="$(cat /run/secrets/metrics-token)"
-export DEMO_PASSWORD="$(cat /run/secrets/demo-password)"
+# The root entrypoint has validated and staged these files for the postgres UID.
+API_PASSWORD=$(cat /run/blackout-admin/api-password)
+JOBS_PASSWORD=$(cat /run/blackout-admin/jobs-password)
+METRICS_TOKEN=$(cat /run/blackout-admin/metrics-token)
+DEMO_PASSWORD=$(cat /run/blackout-admin/demo-password)
+: "${API_PASSWORD:?}" "${JOBS_PASSWORD:?}" "${METRICS_TOKEN:?}" "${DEMO_PASSWORD:?}"
+export API_PASSWORD JOBS_PASSWORD METRICS_TOKEN DEMO_PASSWORD
 
 set -- psql -v ON_ERROR_STOP=1 --single-transaction --username "${POSTGRES_USER:-postgres}" --dbname "$POSTGRES_DB"
 

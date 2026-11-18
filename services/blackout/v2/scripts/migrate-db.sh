@@ -3,7 +3,9 @@ set -eu
 
 # The postgres role is used only by this one-shot deployment container. Neither
 # nginx module has table, schema or migration permissions.
-export PGPASSWORD="$(cat /run/secrets/postgres-password)"
+PGPASSWORD=$(cat /run/secrets/postgres-password)
+: "${PGPASSWORD:?}"
+export PGPASSWORD
 export PGHOST="${PGHOST:-postgres}"
 export PGUSER=postgres
 export PGDATABASE="${POSTGRES_DB:-blackout}"
@@ -34,7 +36,8 @@ SQL
 
 # Procedures are repeatable. DDL is applied once, transactionally with the new
 # procedure definitions; any failure rolls the entire deployment back.
-for migration in /opt/blackout/sql/1[2-9]0-*.sql /opt/blackout/sql/2[0-9]0-*.sql; do
+for migration in /opt/blackout/sql/1[2-9][0-9]-*.sql /opt/blackout/sql/[2-9][0-9][0-9]-*.sql; do
+    [ -f "$migration" ] || continue
     printf '\\i %s\n' "$migration" >> "$migration_script"
 done
 

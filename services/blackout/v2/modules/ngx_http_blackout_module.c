@@ -5,7 +5,13 @@
 typedef struct {
     ngx_str_t dsn;
     ngx_thread_pool_t *pool;
+    ngx_array_t *public_keys;
 } blackout_conf;
+
+typedef struct {
+    time_t expires;
+    ngx_str_t json;
+} blackout_jwk;
 
 typedef struct {
     ngx_http_request_t *request;
@@ -23,6 +29,7 @@ typedef struct {
 
 static ngx_int_t blackout_handler(ngx_http_request_t *r);
 static void blackout_body(ngx_http_request_t *r);
+static ngx_int_t blackout_jwks(ngx_http_request_t *r);
 
 static void *blackout_create(ngx_conf_t *cf)
 {
@@ -60,12 +67,42 @@ static char *blackout_enable(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
     return NGX_CONF_OK;
 }
 
+static char *blackout_add_jwk(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
+{
+    blackout_conf *c = conf;
+    ngx_http_core_loc_conf_t *core = ngx_http_conf_get_module_loc_conf(cf, ngx_http_core_module);
+    ngx_str_t *args = cf->args->elts;
+    blackout_jwk *key;
+    (void)cmd;
+
+    if (c->public_keys == NULL) {
+        c->public_keys = ngx_array_create(cf->pool, 2, sizeof(blackout_jwk));
+        if (c->public_keys == NULL)
+            return NGX_CONF_ERROR;
+    }
+
+    key = ngx_array_push(c->public_keys);
+    if (key == NULL)
+        return NGX_CONF_ERROR;
+    key->expires = ngx_atotm(args[1].data, args[1].len);
+    if (key->expires == (time_t) NGX_ERROR ||
+        (key->expires == 0) != (c->public_keys->nelts == 1))
+        return "requires the current key first, followed by keys with expiry times";
+    key->json.data = ngx_pnalloc(cf->pool, ngx_base64_decoded_length(args[2].len));
+    if (key->json.data == NULL || ngx_decode_base64(&key->json, &args[2]) != NGX_OK)
+        return NGX_CONF_ERROR;
+    core->handler = blackout_jwks;
+    return NGX_CONF_OK;
+}
+
 static ngx_command_t blackout_commands[] = {
     {ngx_string("blackout"), NGX_HTTP_LOC_CONF | NGX_CONF_NOARGS | NGX_CONF_TAKE1, blackout_enable,
      NGX_HTTP_LOC_CONF_OFFSET, 0, NULL},
     {ngx_string("blackout_database"),
      NGX_HTTP_MAIN_CONF | NGX_HTTP_SRV_CONF | NGX_HTTP_LOC_CONF | NGX_CONF_TAKE1,
      ngx_conf_set_str_slot, NGX_HTTP_LOC_CONF_OFFSET, offsetof(blackout_conf, dsn), NULL},
+    {ngx_string("blackout_jwk"), NGX_HTTP_LOC_CONF | NGX_CONF_TAKE2, blackout_add_jwk,
+     NGX_HTTP_LOC_CONF_OFFSET, 0, NULL},
     ngx_null_command};
 static ngx_http_module_t blackout_context = {
     NULL, NULL, NULL, NULL, NULL, NULL, blackout_create, blackout_merge};
@@ -81,6 +118,38 @@ ngx_module_t ngx_http_blackout_module = {NGX_MODULE_V1,
                                          NULL,
                                          NULL,
                                          NGX_MODULE_V1_PADDING};
+
+static ngx_int_t blackout_jwks(ngx_http_request_t *r)
+{
+    static const char prefix[] = "{\"keys\":[";
+    ngx_str_t type = ngx_string("application/json");
+    ngx_http_complex_value_t response = {0};
+    blackout_conf *c = ngx_http_get_module_loc_conf(r, ngx_http_blackout_module);
+    blackout_jwk *keys = c->public_keys->elts;
+    time_t now = ngx_time();
+    size_t capacity = sizeof(prefix) - 1 + 2;
+    u_char *dst;
+    ngx_uint_t i;
+
+    if (!(r->method & (NGX_HTTP_GET | NGX_HTTP_HEAD)))
+        return NGX_HTTP_NOT_ALLOWED;
+    for (i = 0; i < c->public_keys->nelts; i++)
+        capacity += keys[i].json.len + 1;
+    response.value.data = ngx_pnalloc(r->pool, capacity);
+    if (response.value.data == NULL)
+        return NGX_HTTP_INTERNAL_SERVER_ERROR;
+    dst = ngx_cpymem(response.value.data, prefix, sizeof(prefix) - 1);
+    for (i = 0; i < c->public_keys->nelts; i++) {
+        if (keys[i].expires && keys[i].expires <= now)
+            continue;
+        if (i != 0)
+            *dst++ = ',';
+        dst = ngx_cpymem(dst, keys[i].json.data, keys[i].json.len);
+    }
+    dst = ngx_cpymem(dst, "]}", 2);
+    response.value.len = dst - response.value.data;
+    return ngx_http_send_response(r, NGX_HTTP_OK, &type, &response);
+}
 
 static int add_string(cJSON *object, const char *key, const u_char *data, size_t len)
 {

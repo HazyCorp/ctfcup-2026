@@ -14,7 +14,7 @@
 
 (defn nats-ready?
   [config]
-  (try (with-open [connection (nats/connect config "ingest")]
+  (try (with-open [connection (nats/connect config "health")]
          (let [streams (set (.getStreamNames (.jetStreamManagement connection)))]
            (every? streams ["TELEMETRY" "DOMAIN_EVENTS" "FAILED_MESSAGES"])))
        (catch Exception _ false)))

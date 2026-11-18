@@ -2,6 +2,7 @@
   (:require [portal.json :as json]
             [clojure.string :as str])
   (:import (java.time Instant)
+           (org.slf4j Logger LoggerFactory)
            (io.opentelemetry.api.trace Span SpanContext TraceFlags TraceState)
            (io.opentelemetry.context Context)))
 
@@ -24,19 +25,21 @@
       (with-open [scope (.makeCurrent (.with (Context/current) (Span/wrap context)))] (f)))
     (f)))
 
+(def ^:private ^Logger event-logger (LoggerFactory/getLogger "portal.events"))
+
 (defn log!
   [fields]
-  (let [span (.getSpanContext (Span/current))]
-    (println (json/generate-string (merge {:timestamp (str (Instant/now))
-                                           :level "INFO"
-                                           :service (or (System/getenv "OTEL_SERVICE_NAME")
-                                                        "portal")
-                                           :event "application"
-                                           :trace_id (when (.isValid span) (.getTraceId span))
-                                           :request_id nil
-                                           :event_id nil
-                                           :actor_id nil
-                                           :object_id nil
-                                           :duration_ms nil
-                                           :error_code nil}
-                                          fields)))))
+  (let [span (.getSpanContext (Span/current))
+        record (merge {:timestamp (str (Instant/now))
+                       :level "INFO"
+                       :service (or (System/getenv "OTEL_SERVICE_NAME") "portal")
+                       :event "application"
+                       :trace_id (when (.isValid span) (.getTraceId span))
+                       :request_id nil
+                       :event_id nil
+                       :actor_id nil
+                       :object_id nil
+                       :duration_ms nil
+                       :error_code nil}
+                      fields)]
+    (.info event-logger (json/generate-string record))))

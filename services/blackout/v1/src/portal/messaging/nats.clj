@@ -15,7 +15,7 @@
 (defn connect
   [config role]
   (let [dir (if (= role "bootstrap")
-              (or (System/getenv "INFRA_SECRETS_DIR") "/run/infra-secrets")
+              (or (:infra-secrets-dir config) (System/getenv "INFRA_SECRETS_DIR") "/run/infra-secrets")
               (:secrets-dir config))
         password (str/trim (slurp (io/file dir (str "nats-" role "-password"))))]
     (Nats/connect (-> (Options$Builder.)

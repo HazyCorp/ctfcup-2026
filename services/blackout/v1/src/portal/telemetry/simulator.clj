@@ -15,7 +15,7 @@
      assets
      (db/execute!
       ds
-      ["SELECT a.* FROM assets a JOIN telemetry_sources s ON s.organization_id=a.organization_id AND s.district_id=a.district_id WHERE a.organization_id=? AND s.source_id='simulator' AND s.enabled ORDER BY a.id LIMIT 100"
+      ["SELECT a.id,a.district_id,a.type,a.designation FROM assets a JOIN telemetry_sources s ON s.organization_id=a.organization_id AND s.district_id=a.district_id WHERE a.organization_id=? AND s.source_id='simulator' AND s.enabled ORDER BY a.id LIMIT 100"
        organization-id])
      district-counts (frequencies (map :district-id assets))]
     (doseq [asset assets]

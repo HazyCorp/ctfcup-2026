@@ -1,33 +1,18 @@
 logging {
   level = "warn"
 }
-discovery.docker "portal" {
-  host = "unix:///var/run/docker.sock"
-  filter {
-    name = "label"
-    values = [sys.env("PORTAL_COMPOSE_FILTER")]
-  }
+local.file_match "portal" {
+  path_targets = [
+    { __path__ = "/var/log/portal/api/{events,library}.log", service = "api" },
+    { __path__ = "/var/log/portal/worker/{events,library}.log", service = "worker" },
+    { __path__ = "/var/log/portal/outbox/{events,library}.log", service = "outbox" },
+    { __path__ = "/var/log/portal/ingest/{events,library}.log", service = "ingest" },
+    { __path__ = "/var/log/portal/simulator/{events,library}.log", service = "simulator" },
+  ]
 }
-discovery.relabel "portal" {
-  targets = discovery.docker.portal.targets
-  rule {
-    source_labels = ["__meta_docker_container_label_portal_logs"]
-    regex = "exclude"
-    action = "drop"
-  }
-  rule {
-    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
-    regex = "api|worker|outbox|ingest|simulator"
-    action = "keep"
-  }
-  rule {
-    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
-    target_label = "service"
-  }
-}
-loki.source.docker "portal" {
-  host = "unix:///var/run/docker.sock"
-  targets = discovery.relabel.portal.output
+
+loki.source.file "portal" {
+  targets    = local.file_match.portal.targets
   forward_to = [loki.write.local.receiver]
 }
 loki.write "local" {
