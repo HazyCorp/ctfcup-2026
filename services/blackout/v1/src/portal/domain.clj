@@ -132,7 +132,7 @@
    ["/api/shifts/:id" {:get (fn [r] (response 200 (shifts/get! ds (d/context! ds r) (get-in r [:path-params :id]) (:query-params r))))}]
    ["/api/shifts/:id/accept" {:post (update-handler ds shifts/accept! 200)}]
 
-   ["/api/telemetry" {:get (list-handler ds telemetry/latest)}]
+   ["/api/telemetry" {:get (page-handler ds telemetry/latest)}]
    ["/api/assets/:id/measurements"
     {:get (fn [r]
             (response 200

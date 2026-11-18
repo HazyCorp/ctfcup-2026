@@ -1,8 +1,9 @@
 import { date, Modal } from '../../ui';
 import { type Access, type Directory, type Row } from '../shared/types';
-import { Status, TaskProgress } from '../shared/presentation';
+import { useData } from '../shared/queries';
+import { DirectoryChoices, QueryState, Status, TaskProgress } from '../shared/presentation';
 import { planner } from '../shared/permissions';
-import { quantity } from '../shared/format';
+import { quantity, requirementLabel } from '../shared/format';
 
 export function TaskDetail({
   plan,
@@ -25,13 +26,16 @@ export function TaskDetail({
   act: (action: string) => void;
   remove: () => void;
 }) {
-  const crew = directory.crews.find((c) => c.id === task.crew_id);
+  const labels = useData('/plans/' + plan.id + '/tasks/' + task.id + '?view=materials', task.requirements.length > 0);
+  const cachedCrew = directory.crews.find((c) => c.id === task.crew_id);
+  const crewDetail = useData('/crews/' + task.crew_id, !!task.crew_id && !cachedCrew);
+  const crew = cachedCrew || crewDetail.data;
   const vehicle = directory.vehicles.find((v) => v.id === task.vehicle_id);
   const isLeader = crew?.leader_id === userId && can('crew_lead');
   const operate = isLeader || can('dispatcher') || can('senior_dispatcher');
   const accept =
     (can('dispatcher') || can('senior_dispatcher')) &&
-    crew?.leader_id !== userId &&
+    crew?.leader_id && crew.leader_id !== userId &&
     !task.previous_leader_ids?.includes(userId) &&
     task.reported_by !== userId;
 
@@ -42,14 +46,15 @@ export function TaskDetail({
         <TaskProgress value={task.progress} />
       </div>
 
+      <DirectoryChoices directory={directory} kinds={['assets', 'vehicles']} />
       <dl className="restore-facts">
         <div>
           <dt>Бригада</dt>
-          <dd>{crew?.name || 'Не назначена'}</dd>
+          <dd>{crew?.name || task.crew_id || 'Не назначена'}</dd>
         </div>
         <div>
           <dt>Техника</dt>
-          <dd>{vehicle?.name || 'Не требуется'}</dd>
+          <dd>{vehicle?.name || task.vehicle_id || 'Не требуется'}</dd>
         </div>
         <div>
           <dt>Плановое начало</dt>
@@ -62,7 +67,7 @@ export function TaskDetail({
         <div>
           <dt>Объект</dt>
           <dd>
-            {directory.assets.find((a) => a.id === task.asset_id)?.designation || 'Не указан'}
+            {directory.assets.find((a) => a.id === task.asset_id)?.designation || task.asset_id || 'Не указан'}
           </dd>
         </div>
         <div>
@@ -121,6 +126,7 @@ export function TaskDetail({
       {task.requirements.length > 0 && (
         <section>
           <h3>Материалы работы</h3>
+          <QueryState query={labels}>
           <div className="table-wrap">
             <table>
               <thead>
@@ -135,7 +141,7 @@ export function TaskDetail({
               <tbody>
                 {task.requirements.map((r: Row) => (
                   <tr key={r.id}>
-                    <td>{directory.materials.find((m) => m.id === r.material_id)?.name}</td>
+                    <td>{requirementLabel({ ...r, ...labels.data?.labels[r.id] })}</td>
                     <td>{quantity(r.quantity)}</td>
                     <td>{quantity(r.reserved)}</td>
                     <td>{quantity(r.consumed)}</td>
@@ -144,6 +150,7 @@ export function TaskDetail({
               </tbody>
             </table>
           </div>
+          </QueryState>
         </section>
       )}
 

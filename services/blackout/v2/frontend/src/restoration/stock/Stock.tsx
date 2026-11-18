@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Empty } from '../../ui';
 import { type Access, type Directory, type Row } from '../shared/types';
-import { useData } from '../shared/queries';
-import { QueryState } from '../shared/presentation';
+import { useArchivePage } from '../../portal/shared/queries';
+import { ArchivePages } from '../../portal/shared/Loading';
+import { DirectoryChoices, QueryState } from '../shared/presentation';
 import { resourceEditor } from '../shared/permissions';
 import { units } from '../shared/labels';
 import { quantity, money } from '../shared/format';
@@ -14,9 +15,11 @@ export function Stock({ directory, can, userId }: Access & { directory: Director
   const [lowOnly, setLowOnly] = useState(false);
   const [edit, setEdit] = useState<Row | null | undefined>();
 
-  const query = useData('/stock' + (warehouse ? '?warehouse_id=' + warehouse : ''));
-
-  const rows: Row[] = (query.data?.items || []).filter((r: Row) => !lowOnly || r.below_minimum);
+  const filters = new URLSearchParams();
+  if (warehouse) filters.set('warehouse_id', warehouse);
+  if (lowOnly) filters.set('below_minimum', 'true');
+  const query = useArchivePage('restoration/stock' + (filters.size ? '?' + filters : ''));
+  const rows = query.data?.items || [];
   const total = rows.reduce((sum, r) => sum + Number(r.value), 0);
 
   return (
@@ -54,6 +57,7 @@ export function Stock({ directory, can, userId }: Access & { directory: Director
         </label>
       </div>
 
+      <DirectoryChoices directory={directory} kinds={['warehouses']} />
       <QueryState query={query}>
         {rows.length ? (
           <div className="table-wrap">
@@ -74,7 +78,7 @@ export function Stock({ directory, can, userId }: Access & { directory: Director
                 {rows.map((r) => (
                   <tr key={r.warehouse_id + r.material_id}>
                     <td>
-                      {resourceEditor(can) ? (
+                      {resourceEditor(can) && r.material_active && r.warehouse_active ? (
                         <button className="text-button" onClick={() => setEdit(r)}>
                           {r.name}
                         </button>
@@ -83,10 +87,10 @@ export function Stock({ directory, can, userId }: Access & { directory: Director
                       )}
 
                       <small className="restore-cell-note">
-                        {r.sku} · {units[r.unit]}
+                        {r.sku} · {units[r.unit]}{!r.material_active && ' · материал отключён'}
                       </small>
                     </td>
-                    <td>{r.warehouse_name}</td>
+                    <td>{r.warehouse_name}{!r.warehouse_active && ' · склад отключён'}</td>
                     <td>{quantity(r.on_hand)}</td>
                     <td>{quantity(r.reserved)}</td>
                     <td>
@@ -115,6 +119,7 @@ export function Stock({ directory, can, userId }: Access & { directory: Director
           </Empty>
         )}
       </QueryState>
+      <ArchivePages query={query} label="Страницы остатков" chronological={false} />
 
       <div className="restore-section">
         <Ledger />

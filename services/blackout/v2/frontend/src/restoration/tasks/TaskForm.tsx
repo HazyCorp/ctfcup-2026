@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DirectoryChoices } from '../shared/presentation';
 import { Modal, date } from '../../ui';
 import { type Directory, type Row } from '../shared/types';
 import { Form } from '../shared/Form';
@@ -63,6 +64,7 @@ export function TaskForm({
   return (
     <Modal title={task ? 'Изменить работу' : 'Добавить работу'} close={close}>
       <Form operation={operation} submit={save} button="Сохранить работу">
+        <DirectoryChoices directory={directory} kinds={['assets', 'crews', 'vehicles', 'materials', 'warehouses']} />
         <label>
           Название работы
           <input name="title" defaultValue={task?.title} maxLength={200} required />
@@ -181,6 +183,9 @@ export function TaskForm({
                   onChange={(e) => updateRequirement(i, { warehouse_id: e.target.value })}
                 >
                   <option value="">Выберите…</option>
+                  {r.warehouse_id && !warehouses.some((w) => w.id === r.warehouse_id) && (
+                    <option value={r.warehouse_id}>{r.warehouse_id}</option>
+                  )}
                   {warehouses.map((w) => (
                     <option value={w.id} key={w.id}>
                       {w.name}
@@ -197,9 +202,12 @@ export function TaskForm({
                   onChange={(e) => updateRequirement(i, { material_id: e.target.value })}
                 >
                   <option value="">Выберите…</option>
+                  {r.material_id && !materials.some((m) => m.id === r.material_id) && (
+                    <option value={r.material_id}>{r.material_id}</option>
+                  )}
                   {materials.map((m) => (
                     <option value={m.id} key={m.id}>
-                      {m.name} ({units[m.unit]})
+                      {m.name} · {m.sku} ({units[m.unit]})
                     </option>
                   ))}
                 </select>

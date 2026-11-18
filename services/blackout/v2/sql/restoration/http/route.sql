@@ -17,7 +17,7 @@ DECLARE
 
 BEGIN
     IF path !~
-        '^/api/restoration/(overview|plans|crews|vehicles|materials|warehouses|stock|ledger|calendar|templates)(/[0-9a-f-]+(/(analysis|actions|tasks|comments|report|export|instantiate|approvals|updates)(/[0-9a-f-]+(/actions)?)?)?)?$' THEN
+        '^/api/restoration/(overview|directory|plans|crews|vehicles|materials|warehouses|stock|ledger|calendar|templates)(/[0-9a-f-]+(/(analysis|actions|tasks|comments|report|export|instantiate|approvals|updates)(/[0-9a-f-]+(/actions)?)?)?)?$' THEN
         PERFORM fail(404,'not_found');
     END IF;
 
@@ -28,6 +28,9 @@ BEGIN
 
     IF kind='overview' AND eid IS NULL AND method='GET' THEN
         r=restoration_overview(m);
+
+    ELSIF kind='directory' AND eid IS NULL AND method='GET' THEN
+        r=restoration_options(m,q->>'kind',q);
 
     ELSIF kind='stock' AND eid IS NULL THEN
         IF method='GET' THEN
@@ -68,6 +71,8 @@ BEGIN
         IF method='GET' AND action IS NULL THEN
             IF eid IS NULL THEN
                 r=restoration_list(m,kind,q);
+            ELSIF q->>'view'='tasks' THEN
+                r=restoration_template_page(m,eid,q);
             ELSE
                 r=restoration_entity(m,kind,eid);
             END IF;
@@ -121,7 +126,11 @@ BEGIN
                 r=restoration_update_page(eid,q);
 
             ELSIF action='report' THEN
-                r=restoration_report(m,eid);
+                IF q ? 'material_id' THEN
+                    r=restoration_report_material(m,eid,q);
+                ELSE
+                    r=restoration_report(m,eid);
+                END IF;
 
             ELSIF action='export' THEN
                 result=restoration_export(m,eid);
@@ -134,7 +143,16 @@ BEGIN
         ELSIF action='approvals' AND tid IS NOT NULL AND method='GET' AND parts[7] IS NULL THEN
             PERFORM restoration_entity(m,'plans',eid);
 
-            SELECT to_jsonb(a) INTO r FROM restoration_approvals a WHERE a.plan_id=eid AND a.id=tid;
+            IF q ? 'labels_for' THEN
+                SELECT jsonb_build_object('labels',coalesce(s.labels,'{}'::jsonb)) INTO r
+                FROM restoration_approvals a LEFT JOIN restoration_approval_stock s
+                  ON s.approval_id=a.id AND s.task_id=(q->>'labels_for')::uuid
+                WHERE a.plan_id=eid AND a.id=tid;
+            ELSE
+                SELECT to_jsonb(a)||jsonb_build_object('has_stock_labels',EXISTS(
+                    SELECT 1 FROM restoration_approval_stock s WHERE s.approval_id=a.id)) INTO r
+                FROM restoration_approvals a WHERE a.plan_id=eid AND a.id=tid;
+            END IF;
 
             IF r IS NULL THEN
                 PERFORM fail(404,'not_found');
@@ -157,6 +175,12 @@ BEGIN
                 CALL restoration_task_save(m,eid,tid,b,r);
                 status=CASE WHEN tid IS NULL THEN 201 ELSE 200 END;
 
+            ELSIF parts[7] IS NULL AND tid IS NOT NULL AND method='GET' AND q->>'view'='materials' THEN
+                PERFORM restoration_task(m,eid,tid);
+                SELECT jsonb_build_object('labels',coalesce(jsonb_object_agg(n.id,jsonb_build_object(
+                    'resource_labels',coalesce(n.resource_labels,restoration_stock_labels(n.warehouse_id,n.material_id)),
+                    'labels_source',CASE WHEN n.resource_labels IS NULL THEN 'current_directory' ELSE 'requirement' END
+                )),'{}'::jsonb)) INTO r FROM restoration_requirements n WHERE n.task_id=tid;
             ELSIF parts[7] IS NULL AND tid IS NOT NULL AND method='DELETE' THEN
                 CALL
                 restoration_task_delete(m,eid,tid,b,r);

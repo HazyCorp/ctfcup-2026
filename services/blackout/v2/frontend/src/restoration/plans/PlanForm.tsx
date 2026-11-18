@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DirectoryChoices } from '../shared/presentation';
 import { Modal } from '../../ui';
 import { type Directory, type Row } from '../shared/types';
 import { Form } from '../shared/Form';
@@ -68,6 +69,7 @@ export function PlanForm({
         operation={operation}
         button={plan ? 'Сохранить условия' : 'Создать план'}
       >
+        <DirectoryChoices directory={directory} kinds={['districts', 'members', 'incidents']} />
         {template && (
           <p className="notice">
             Будут перенесены работы, зависимости и потребность в материалах. Бригады и технику

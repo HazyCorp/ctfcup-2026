@@ -16,6 +16,7 @@ BEGIN
         -- Share the writer's organization lock for the complete read.
         IF req->>'path' LIKE '/api/restoration/plans/%' OR req->>'path'='/api/restoration/overview' THEN
             PERFORM pg_advisory_xact_lock_shared(hashtextextended(oid::text,20261116));
+            m=member(uid,oid);
         END IF;
         IF compact THEN
             m=m||'{"_response_view":"compact"}'::jsonb;
@@ -35,12 +36,15 @@ BEGIN
         -- Presentation is part of command identity: replay returns precisely the
         -- original representation, never a newly read version of the object.
         digest=hash(digest||':compact');
-        m=m||'{"_response_view":"compact"}'::jsonb;
     END IF;
 
     -- Bounded serial execution inside an organization protects graph edits,
     -- resource bookings and multi-warehouse transfers from write skew.
     PERFORM pg_advisory_xact_lock(hashtextextended(oid::text,20261116));
+    -- Membership changes take this same lock before writing. A queued command
+    -- uses the actor's current roles and districts when it reaches execution.
+    m=member(uid,oid);
+    IF compact THEN m=m||'{"_response_view":"compact"}'::jsonb; END IF;
 
     SELECT * INTO previous FROM restoration_commands c
       WHERE c.organization_id=oid AND c.actor_id=uid AND c.command_id=command_id;

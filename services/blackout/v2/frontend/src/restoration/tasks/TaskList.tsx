@@ -55,7 +55,7 @@ export function TaskList({
                     </td>
 
                     <td>
-                      {directory.crews.find((c) => c.id === task.crew_id)?.name || (
+                      {directory.crews.find((c) => c.id === task.crew_id)?.name || task.crew_id || (
                         <span className="restore-shortage">Не назначена</span>
                       )}
                     </td>

@@ -1,3 +1,4 @@
+import { useCurrentTelemetry } from '../shared/current-telemetry';
 import { useState } from 'react';
 import {
   ReactFlow,
@@ -23,7 +24,7 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
   const q = useRows('topology'),
     assets = useRows('assets'),
     districts = useRows('districts'),
-    telemetry = useRows('telemetry');
+    telemetry = useCurrentTelemetry();
 
   const [selected, setSelected] = useState(''),
     [draft, setDraft] = useState<{ id: string; version: number } | 'new' | null>(null),
@@ -221,7 +222,7 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
         <Network
           assets={assets.data?.items || []}
           graph={graph}
-          telemetry={telemetry.data?.items || []}
+          telemetry={telemetry}
         />
       )}
 

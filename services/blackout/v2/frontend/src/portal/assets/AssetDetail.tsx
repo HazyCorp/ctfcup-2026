@@ -32,7 +32,7 @@ export function AssetDetail({
   };
   const from = new Date(anchor - spans[period]).toISOString(),
     to = new Date(anchor).toISOString(),
-    resolution = ['15m', '1h'].includes(period) ? 'minute' : 'hour';
+    resolution = period === '15m' ? 'raw' : period === '1h' ? 'minute' : 'hour';
 
   const history = useQuery({
     queryKey: [organizationId, 'measurements', id, period, anchor],
@@ -40,7 +40,6 @@ export function AssetDetail({
       api(
         `/api/assets/${id}/measurements?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&resolution=${resolution}`,
       ),
-    placeholderData: (previous) => previous,
   });
 
   const row = q.data;
@@ -97,11 +96,15 @@ export function AssetDetail({
           </div>
 
           <Loading q={history} />
-          {history.data?.truncated && (
+          {history.isSuccess && history.data?.truncated && (
             <p className="notice">Показана часть измерений. Выберите меньший интервал.</p>
           )}
 
-          <MeasurementChart rows={history.data?.items || []} />
+          {history.isSuccess && history.data && (
+            <MeasurementChart rows={history.data.items}
+              from={history.data.bucket_from || history.data.from}
+              to={history.data.bucket_to || history.data.to} />
+          )}
           <Attachments owner="asset" id={id} />
         </>
       )}

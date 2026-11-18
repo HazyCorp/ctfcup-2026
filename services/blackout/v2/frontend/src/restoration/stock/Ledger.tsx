@@ -45,10 +45,20 @@ export function Ledger({ planId }: { planId?: string }) {
                       {date(r.created_at)}
                       <small className="restore-cell-note">{r.actor_name}</small>
                     </td>
-                    <td>{ledgerNames[r.kind]}</td>
+                    <td>
+                      {ledgerNames[r.kind]}
+                      {r.peer_warehouse_id && (
+                        <small className="restore-cell-note">
+                          {r.kind === 'transfer_out' ? 'Куда' : 'Откуда'} · {r.peer_warehouse_name}
+                          {r.peer_labels_from_directory && ' · текущий справочник'}
+                        </small>
+                      )}
+                    </td>
                     <td>
                       {r.material_name}
-                      <small className="restore-cell-note">{r.warehouse_name}</small>
+                      <small className="restore-cell-note">
+                        {r.sku} · {r.warehouse_name}{r.labels_from_directory && ' · текущий справочник'}
+                      </small>
                     </td>
                     <td>
                       {quantity(r.quantity)} {units[r.unit]}
@@ -56,7 +66,12 @@ export function Ledger({ planId }: { planId?: string }) {
                     <td>
                       {quantity(r.balance_after)} / {quantity(r.reserved_after)}
                     </td>
-                    <td className="restore-wrap-cell">{r.reference}</td>
+                    <td className="restore-wrap-cell">
+                      {r.reference}
+                      {r.plan_id && <small className="restore-cell-note"><a href={'#restoration/plan/' + r.plan_id}>План {r.plan_id}</a></small>}
+                      {r.task_id && <small className="restore-cell-note">Работа {r.task_id}</small>}
+                      {r.peer_warehouse_id && <small className="restore-cell-note">Перемещение {r.operation_id}</small>}
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -34,7 +34,7 @@ export function PlanHeader({
         <div>
           <h2>{plan.title}</h2>
           <p className="muted">
-            {directory.districts.find((d) => d.id === plan.district_id)?.name} · Редакция{' '}
+            {directory.districts.find((d) => d.id === plan.district_id)?.name || plan.district_id} · Редакция{' '}
             {plan.revision}
           </p>
         </div>
@@ -62,7 +62,7 @@ export function PlanHeader({
           <dd>{date(plan.deadline)}</dd>
           <dt>Координатор</dt>
           <dd>
-            {directory.members.find((m) => m.id === plan.coordinator_id)?.display_name || '—'}
+            {directory.members.find((m) => m.id === plan.coordinator_id)?.display_name || plan.coordinator_id || '—'}
           </dd>
         </dl>
       </div>

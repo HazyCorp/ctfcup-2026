@@ -7,6 +7,8 @@ DECLARE
     horizon interval;
     rows jsonb;
     max_rows integer;
+    bucket_from timestamptz;
+    bucket_to timestamptz;
 
 BEGIN
     PERFORM entity(m,'asset',aid);
@@ -31,19 +33,25 @@ BEGIN
         SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') INTO rows FROM (SELECT value,unit,quality,measured_at,
             received_at,source_id,epoch,sequence,event_id FROM telemetry_history WHERE
             organization_id=(m->>'organization_id')::uuid AND asset_id=aid AND measured_at>=start AND
-            measured_at<finish AND received_at>now()-horizon ORDER BY measured_at DESC,received_at DESC LIMIT
+            measured_at<finish AND received_at>now()-horizon ORDER BY measured_at DESC,received_at DESC,event_id LIMIT
             1001) t;
 
     ELSE
+        bucket_from=date_trunc(resolution,start);
+        bucket_to=date_trunc(resolution,finish);
+        IF bucket_to<finish THEN bucket_to=bucket_to+('1 '||resolution)::interval; END IF;
         SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]') INTO rows FROM (SELECT sum_value/sample_count AS value,
-            unit,CASE quality_rank WHEN 0 THEN 'good' WHEN 1 THEN 'uncertain' WHEN 2 THEN 'bad' ELSE 'invalid'
+            min_value,max_value,'sample_mean' AS aggregation,unit,unit<>'' AS unit_verified,
+            CASE quality_rank WHEN 0 THEN 'good' WHEN 1 THEN 'uncertain' WHEN 2 THEN 'bad' ELSE 'invalid'
             END quality,bucket AS measured_at,source_id,sample_count FROM telemetry_aggregates WHERE
             organization_id=(m->>'organization_id')::uuid AND asset_id=aid AND interval_kind=resolution AND
-            bucket>=date_trunc(resolution,start) AND bucket<finish ORDER BY bucket DESC,source_id LIMIT 10001)
+            bucket>=bucket_from AND bucket<bucket_to ORDER BY bucket DESC,source_id,unit LIMIT 10001)
             t;
     END IF;
 
     RETURN jsonb_build_object('from',start,'to',finish,'resolution',resolution,'truncated',
         jsonb_array_length(rows)>max_rows,'items',CASE WHEN jsonb_array_length(rows)>max_rows THEN
-        rows-max_rows ELSE rows END);
+        rows-max_rows ELSE rows END) ||
+        CASE WHEN bucket_from IS NULL THEN '{}'::jsonb
+             ELSE jsonb_build_object('bucket_from',bucket_from,'bucket_to',bucket_to) END;
 END $$;
