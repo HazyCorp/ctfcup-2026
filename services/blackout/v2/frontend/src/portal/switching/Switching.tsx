@@ -1,17 +1,17 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { useApi } from '../../api';
 import { Badge, ErrorMessage, Modal } from '../../ui';
-import { useRows, useSave } from '../shared/queries';
+import { useArchivePage, useRows, useSave } from '../shared/queries';
 import { type Row } from '../shared/types';
 import { heading } from '../shared/heading';
-import { Loading } from '../shared/Loading';
+import { ArchivePages, Loading } from '../shared/Loading';
 import { Table } from '../shared/Table';
 import { SwitchingDetail } from './SwitchingDetail';
 import { District } from '../shared/fields';
 
 export function Switching({ can, userId }: { can: (r: string) => boolean; userId: string }) {
   const { api } = useApi();
-  const q = useRows('switching'),
+  const q = useArchivePage('switching'),
     assets = useRows('assets'),
     districts = useRows('districts');
 
@@ -76,6 +76,7 @@ export function Switching({ can, userId }: { can: (r: string) => boolean; userId
         ]}
         onSelect={(r) => setSelected(r.id)}
       />
+      <ArchivePages query={q} label="Страницы программ" />
 
       {selected && (
         <SwitchingDetail

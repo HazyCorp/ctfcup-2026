@@ -162,13 +162,15 @@
 (defn archive-page
   "Read a scoped, fixed projection in creation order. A JDBC cursor stops as soon
    as the next row would exceed the page budget; one large legacy row travels alone."
-  [ds query max-size scoped-sql params]
+  [ds query max-size scoped-sql params & [descending-id?]]
   (let [size (page-size query max-size max-size)
         [stamp id] (page-position query)
         sql (str "SELECT row_to_json(r)::text AS entry FROM (" scoped-sql ") r"
-                 (when stamp " WHERE (created_at<? OR (created_at=? AND id>?))")
-                 " ORDER BY created_at DESC,id LIMIT ?")
-        statement (into [sql] (concat params (when stamp [stamp stamp id]) [(inc size)]))]
+                 (when stamp (if descending-id?
+                               " WHERE (created_at,id)<(?,?)"
+                               " WHERE (created_at<? OR (created_at=? AND id>?))"))
+                 " ORDER BY created_at DESC,id " (if descending-id? "DESC" "ASC") " LIMIT ?")
+        statement (into [sql] (concat params (when stamp (if descending-id? [stamp id] [stamp stamp id])) [(inc size)]))]
     (jdbc/with-transaction [tx ds {:read-only true}]
       (dissoc
        (reduce (fn [{:keys [items bytes] :as page} row]
@@ -179,12 +181,21 @@
                        (reduced (assoc page :next-cursor (str (:created_at last-row) "|" (:id last-row)))))
                      (let [row (json/parse-string-strict serialized true)
                            ;; Keep the same Instant representation as other JDBC metadata readers.
-                           item (cond-> (update row :created_at instant!)
-                                  (:updated_at row) (update :updated_at instant!))]
+                           item (reduce (fn [r field]
+                                          (if (get r field) (update r field instant!) r))
+                                        row [:created_at :updated_at :expected_restoration_at
+                                             :approved_at :scheduled_start :scheduled_end])]
                        {:items (conj items item) :bytes used}))))
                {:items [] :bytes 0}
                (jdbc/plan tx statement {:fetch-size 4}))
        :bytes))))
+
+(defn document-archive-page
+  [ds member query table & [columns predicate params]]
+  (let [[scope & districts] (org/district-scope member "t.district_id")]
+    (archive-page ds query 500
+      (str "SELECT " (or columns "t.*") " FROM " table " t WHERE t.organization_id=? AND " scope predicate)
+      (concat [(:organization-id member)] districts params))))
 
 (defn audit-event!
   [tx member district-id entity-type entity-id action details]

@@ -1,9 +1,9 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { useApi } from '../../api';
 import { Badge, date, ErrorMessage, Modal } from '../../ui';
-import { useRows, useSave } from '../shared/queries';
+import { useArchivePage, useHistoryRows, useRows, useSave } from '../shared/queries';
 import { heading } from '../shared/heading';
-import { Loading } from '../shared/Loading';
+import { ArchivePages, Loading, OlderRecords } from '../shared/Loading';
 import { Table } from '../shared/Table';
 import { WorkorderDetail } from './WorkorderDetail';
 import { District, MemberSelect, AssetSelect } from '../shared/fields';
@@ -18,11 +18,10 @@ export function Workorders({
   crew?: boolean;
 }) {
   const { post } = useApi();
-  const q = useRows('workorders'),
+  const q = useArchivePage(crew ? 'workorders?assignee=me' : 'workorders'),
     districts = useRows('districts'),
     assets = useRows('assets'),
-    members = useRows('members'),
-    incidents = useRows('incidents');
+    members = useRows('members');
 
   const [creating, setCreating] = useState(false),
     [selected, setSelected] = useState<string>();
@@ -65,7 +64,7 @@ export function Workorders({
       )}
       <Loading q={q} />
       <Table
-        rows={(q.data?.items || []).filter((r) => !crew || r.assignee_id === userId)}
+        rows={q.data?.items || []}
         columns={[
           ['title', 'Наряд'],
           [
@@ -79,6 +78,7 @@ export function Workorders({
         ]}
         onSelect={(r) => setSelected(r.id)}
       />
+      <ArchivePages query={q} label="Страницы нарядов" />
       {selected && (
         <WorkorderDetail
           id={selected}
@@ -99,17 +99,7 @@ export function Workorders({
               <District districts={districts.data?.items || []} />
               <MemberSelect members={members.data?.items || []} role="crew_lead" />
               <AssetSelect assets={assets.data?.items || []} multiple name="asset_ids" />
-              <label>
-                Связанная авария
-                <select name="incident_id">
-                  <option value="">Без аварии</option>
-                  {incidents.data?.items.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <IncidentSelect />
 
               <label>
                 Начало работ
@@ -138,5 +128,24 @@ export function Workorders({
         </Modal>
       )}
     </>
+  );
+}
+
+function IncidentSelect() {
+  const incidents = useHistoryRows('restoration/directory?kind=incidents');
+  return (
+    <div>
+      <label>
+        Связанная авария
+        <select name="incident_id">
+          <option value="">Без аварии</option>
+          {incidents.data?.items.map((i) => (
+            <option key={i.id} value={i.id}>{i.title}</option>
+          ))}
+        </select>
+      </label>
+      <Loading q={incidents} />
+      <OlderRecords query={incidents} />
+    </div>
   );
 }

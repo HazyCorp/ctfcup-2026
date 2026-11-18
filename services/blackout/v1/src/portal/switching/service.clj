@@ -7,7 +7,8 @@
             [portal.workorders.process :as process])
   (:import (java.util UUID)))
 
-(defn list! [ds member] (d/list-entities ds member "switching_programs"))
+(defn page [ds member query]
+  (d/document-archive-page ds member query "switching_programs"))
 
 (defn get! [ds member id] (d/entity! ds member "switching_programs" id))
 

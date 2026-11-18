@@ -13,13 +13,7 @@ DECLARE
 BEGIN
     IF eid IS NULL THEN
         IF method='GET' THEN
-            IF kind='topology' THEN
-                r=list_topology(m,coalesce(q->>'status'='published',false));
-            ELSIF kind IN ('asset','shift') THEN
-                r=document_page(m,kind,q);
-            ELSE
-                r=list_entities(m,kind,q->>'q');
-            END IF;
+            r=document_page(m,kind,q);
 
         ELSIF method='POST' THEN
             CALL create_document(m,kind,b,r);

@@ -1,17 +1,17 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { useApi } from '../../api';
 import { Badge, date, localDateTime, ErrorMessage, Modal } from '../../ui';
-import { useRows, useSave } from '../shared/queries';
+import { useArchivePage, useRows, useSave } from '../shared/queries';
 import { type Row } from '../shared/types';
 import { heading } from '../shared/heading';
-import { Loading } from '../shared/Loading';
+import { ArchivePages, Loading } from '../shared/Loading';
 import { Table } from '../shared/Table';
 import { District, AssetSelect, MemberSelect } from '../shared/fields';
 import { Attachments } from '../attachments/Attachments';
 
 export function Incidents({ can }: { can: (r: string) => boolean }) {
   const { api } = useApi();
-  const q = useRows('incidents'),
+  const q = useArchivePage('incidents'),
     assets = useRows('assets'),
     districts = useRows('districts'),
     members = useRows('members');
@@ -71,6 +71,7 @@ export function Incidents({ can }: { can: (r: string) => boolean }) {
         ]}
         onSelect={setEditing}
       />
+      <ArchivePages query={q} label="Страницы аварий" />
 
       {editing !== undefined && (
         <Modal title={editing ? 'Карточка аварии' : 'Новая авария'} close={close}>

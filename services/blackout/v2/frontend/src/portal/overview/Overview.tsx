@@ -8,7 +8,7 @@ import { Table } from '../shared/Table';
 export function Overview({ navigate }: { navigate: (p: string) => void }) {
   const assets = useRows('assets');
   const telemetry = useCurrentTelemetry(true);
-  const topology = useRows('topology?status=published');
+  const topology = useRows('topology?status=published&limit=1');
   const page = telemetry.available ? telemetry.page : undefined;
   const missing = telemetry.loading ? '…' : '—';
 

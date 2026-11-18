@@ -21,7 +21,9 @@ export function useHistoryRows(path: string, search?: string) {
       const query = new URLSearchParams({ limit: '50' });
       if (search) query.set('q', search);
       if (pageParam) query.set('cursor', pageParam);
-      return api<{ items: Row[]; next_cursor?: string }>(`/api/${path}?${query}`);
+      return api<{ items: Row[]; next_cursor?: string }>(
+        `/api/${path}${path.includes('?') ? '&' : '?'}${query}`,
+      );
     },
     getNextPageParam: (page) => page.next_cursor,
     select: (data) => ({ items: data.pages.flatMap((page) => page.items) }),
@@ -29,7 +31,7 @@ export function useHistoryRows(path: string, search?: string) {
   });
 }
 
-export function useArchivePage(path: string) {
+export function useArchivePage<Page = { items: Row[] }>(path: string, refetchInterval = 15000) {
   const { api, organizationId } = useApi();
   const scope = JSON.stringify([organizationId, path]);
   const [navigation, setNavigation] = useState({ scope, cursors: [''] });
@@ -40,11 +42,11 @@ export function useArchivePage(path: string) {
     queryFn: () => {
       const params = new URLSearchParams({ limit: '50' });
       if (cursor) params.set('cursor', cursor);
-      return api<{ items: Row[]; next_cursor?: string }>(
+      return api<Page & { next_cursor?: string }>(
         `/api/${path}${path.includes('?') ? '&' : '?'}${params}`,
       );
     },
-    refetchInterval: 15000,
+    refetchInterval,
   });
   const next = result.data?.next_cursor;
   return {

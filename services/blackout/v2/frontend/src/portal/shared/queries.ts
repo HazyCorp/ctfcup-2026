@@ -17,11 +17,13 @@ export function useHistoryRows(path: string, search?: string) {
   return useInfiniteQuery({
     queryKey: [organizationId, path, 'history', search],
     initialPageParam: '',
-    queryFn: ({ pageParam }) => {
+    queryFn: ({ pageParam, signal }) => {
       const query = new URLSearchParams({ limit: '50' });
       if (search) query.set('q', search);
       if (pageParam) query.set('cursor', pageParam);
-      return api<{ items: Row[]; next_cursor?: string }>(`/api/${path}?${query}`);
+      return api<{ items: Row[]; next_cursor?: string }>(
+        `/api/${path}${path.includes('?') ? '&' : '?'}${query}`, { signal },
+      );
     },
     getNextPageParam: (page) => page.next_cursor,
     select: (data) => ({ items: data.pages.flatMap((page) => page.items) }),
@@ -37,11 +39,11 @@ export function useArchivePage(path: string) {
   const cursor = cursors[cursors.length - 1];
   const result = useQuery({
     queryKey: [organizationId, path, 'page', cursor],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams({ limit: '50' });
       if (cursor) params.set('cursor', cursor);
       return api<{ items: Row[]; next_cursor?: string }>(
-        `/api/${path}${path.includes('?') ? '&' : '?'}${params}`,
+        `/api/${path}${path.includes('?') ? '&' : '?'}${params}`, { signal },
       );
     },
     refetchInterval: 15000,
@@ -49,6 +51,7 @@ export function useArchivePage(path: string) {
   const next = result.data?.next_cursor;
   return {
     ...result,
+    firstPage: () => setNavigation({ scope, cursors: [''] }),
     previousPage: cursor ? () => setNavigation({ scope, cursors: cursors.slice(0, -1) }) : undefined,
     nextPage: next ? () => setNavigation({ scope, cursors: [...cursors, next] }) : undefined,
   };

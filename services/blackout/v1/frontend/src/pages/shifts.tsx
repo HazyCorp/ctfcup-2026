@@ -62,7 +62,31 @@ export function Shifts({ can, userId }: { can: (r: string) => boolean; userId: s
                 file: 'Вложение',
               })[r.entity_type as string] || r.entity_type,
           ],
-          ['action', 'Действие'],
+          [
+            'action', 'Действие', (r) => (
+              <>
+                {r.action}
+                {r.details?.command_id && (
+                  <div className="muted">
+                    Полномочия проверены{' '}
+                    {r.details.authorization_checked_at ? (
+                      <time dateTime={r.details.authorization_checked_at} title={r.details.authorization_checked_at}>
+                        {new Date(r.details.authorization_checked_at).toLocaleString('ru-RU')}
+                      </time>
+                    ) : '· время неизвестно'}
+                    {r.details.applied_at && (
+                      <div>
+                        Решение исполнителя{' '}
+                        <time dateTime={r.details.applied_at} title={r.details.applied_at}>
+                          {new Date(r.details.applied_at).toLocaleString('ru-RU')}
+                        </time>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            ),
+          ],
           [
             'actor_id',
             'Автор',

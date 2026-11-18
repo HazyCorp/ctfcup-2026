@@ -61,6 +61,9 @@ DECLARE
     after_id uuid;
     term text=coalesce(q->>'q','');
     cols text;
+    entries refcursor;
+    projection text;
+    scope_filter text;
     r jsonb;
 BEGIN
     IF length(term)>200 THEN PERFORM fail(400,'invalid_query'); END IF;
@@ -71,6 +74,27 @@ BEGIN
              ||'type,updated_at';
     ELSIF kind='shift' THEN
         cols='left(summary,240) AS summary,length(summary)>240 AS summary_truncated,outgoing_user_id,incoming_user_id,status,accepted_at';
+    ELSIF kind IN ('incident','switching','workorder','planned_outage','topology') AND NOT exporting THEN
+        -- Keep ordinary list rows compatible with detail-aware clients. Only
+        -- materialize full documents as the cursor advances to the byte budget.
+        projection=CASE kind
+            WHEN 'topology' THEN 'canonical_topology(to_jsonb(t),true)'
+            WHEN 'workorder' THEN 'to_jsonb(t)||jsonb_build_object(''asset_ids'',coalesce((
+                SELECT jsonb_agg(a.asset_id ORDER BY a.asset_id) FROM workorder_assets a
+                WHERE a.workorder_id=t.id),''[]''::jsonb))'
+            ELSE 'to_jsonb(t)' END;
+        scope_filter=CASE
+            WHEN kind='workorder' AND (crew_only(m) OR q->>'assignee'='me')
+                THEN 'AND t.assignee_id=($2->>''user_id'')::uuid'
+            WHEN kind='topology' AND q->>'status'='published' THEN 'AND t.status=''published'''
+            ELSE '' END;
+        OPEN entries FOR EXECUTE format('
+            SELECT %s FROM %I t
+            WHERE t.organization_id=$1 AND visible($2,t.district_id) %s
+              AND ($3 IS NULL OR t.created_at<$3 OR (t.created_at=$3 AND t.id>$4))
+            ORDER BY t.created_at DESC,t.id LIMIT $5+1',projection,entity_table(kind),scope_filter)
+            USING (m->>'organization_id')::uuid,m,after_time,after_id,size;
+        RETURN archive_page(entries,size);
     ELSE
         PERFORM fail(400,'invalid_entity');
     END IF;
@@ -119,37 +143,21 @@ BEGIN
                        coalesce(split_part(cursor_text,'|',1),''),coalesce(split_part(cursor_text,'|',2)::bigint,0),size);
 END $$;
 
-CREATE OR REPLACE FUNCTION list_entities(m jsonb, kind text, query text DEFAULT '') RETURNS jsonb LANGUAGE
-    plpgsql AS $$
-DECLARE
-    rows jsonb;
-    tab text=entity_table(kind);
+-- Preserve the existing SQL entry points as well as the HTTP list shape.
+CREATE OR REPLACE FUNCTION list_topology(m jsonb, published_only boolean) RETURNS jsonb
+    LANGUAGE sql AS $$
+    SELECT document_page(m,'topology',CASE WHEN published_only THEN '{"status":"published"}'::jsonb
+                                           ELSE '{}'::jsonb END)
+$$;
 
+CREATE OR REPLACE FUNCTION list_entities(m jsonb, kind text, query text DEFAULT '') RETURNS jsonb
+LANGUAGE plpgsql AS $$
 BEGIN
-    IF tab IS NULL THEN
-        PERFORM fail(400,'invalid_entity');
+    IF kind='failed_message' THEN
+        IF length(query)>200 THEN PERFORM fail(400,'invalid_query'); END IF;
+        RETURN (SELECT jsonb_build_object('items',coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.created_at DESC,t.id),'[]'))
+                FROM (SELECT * FROM failed_messages WHERE organization_id=(m->>'organization_id')::uuid
+                      AND visible(m,district_id) ORDER BY created_at DESC,id LIMIT 500) t);
     END IF;
-
-    IF kind IN ('asset','shift') THEN
-        RETURN document_page(m,kind,jsonb_build_object('q',query));
-    END IF;
-
-    IF length(query)>200 THEN
-        PERFORM fail(400,'invalid_query');
-    END IF;
-
-    EXECUTE
-        format('SELECT coalesce(jsonb_agg(row),''[]'') FROM (SELECT to_jsonb(t) AS row FROM %I t WHERE organization_id=$1 AND visible($2,district_id) %s ORDER BY created_at DESC,id LIMIT 500) q',
-    tab,
-    CASE WHEN kind='workorder' AND crew_only(m) THEN 'AND assignee_id=($2->>''user_id'')::uuid' ELSE '' END)
-    INTO rows USING (m->>'organization_id')::uuid,m;
-
-    IF kind='workorder' THEN
-        SELECT coalesce(jsonb_agg(r||jsonb_build_object('asset_ids',(SELECT coalesce(jsonb_agg(asset_id
-            ORDER BY asset_id),'[]') FROM workorder_assets WHERE workorder_id=(r->>'id')::uuid))),'[]') INTO
-            rows FROM jsonb_array_elements(rows) r;
-
-    END IF;
-
-    RETURN jsonb_build_object('items',rows);
+    RETURN document_page(m,kind,jsonb_build_object('q',query));
 END $$;

@@ -100,13 +100,13 @@
      :put (update-handler ds assets/update! 200)}]
 
    ["/api/incidents"
-    {:get (list-handler ds incidents/list!) :post (create-handler ds incidents/create!)}]
+    {:get (page-handler ds incidents/page) :post (create-handler ds incidents/create!)}]
    ["/api/incidents/:id"
     {:get (get-handler ds incidents/get!) :put (update-handler ds incidents/update! 200)}]
 
    ["/api/workorders"
-    {:get (list-handler ds workorders/list!) :post (create-handler ds workorders/create!)}]
-   ["/api/workorders/:id" {:get (get-handler ds workorders/get!)}]
+    {:get (page-handler ds workorders/page) :post (create-handler ds workorders/create!)}]
+   ["/api/workorders/:id" {:get (fn [r] (response 200 (workorders/get! ds (d/context! ds r) (get-in r [:path-params :id]) (:query-params r))))}]
    ["/api/workorders/:id/actions" {:post (update-handler ds workorders/action! 202)}]
 
    ["/api/topology"
@@ -117,7 +117,7 @@
    ["/api/topology/:id/impact" {:post (update-handler ds topology/impact! 200)}]
 
    ["/api/switching"
-    {:get (list-handler ds switching/list!) :post (create-handler ds switching/create!)}]
+    {:get (page-handler ds switching/page) :post (create-handler ds switching/create!)}]
    ["/api/switching/:id"
     {:get (get-handler ds switching/get!) :put (update-handler ds switching/update! 200)}]
    ["/api/switching/:id/approve" {:post (update-handler ds switching/approve! 200)}]

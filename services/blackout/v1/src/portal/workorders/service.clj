@@ -26,30 +26,24 @@
          (mapv :asset-id
                (db/execute!
                 ds
-                ["SELECT asset_id FROM workorder_assets WHERE workorder_id=? ORDER BY asset_id"
-                 (:id row)]))))
+                ["SELECT asset_id FROM workorder_assets WHERE organization_id=? AND workorder_id=? ORDER BY asset_id"
+                 (:organization-id row) (:id row)]))))
 
-(defn list!
-  [ds member]
-        (d/list-entities ds
-                         member
-                         "workorders"
-                         (when (crew-only? member) " AND assignee_id=?")
-                         (when (crew-only? member) [(:user-id member)])
-                         (str "workorders.*, ARRAY(SELECT asset_id FROM workorder_assets a "
-                              "WHERE a.workorder_id=workorders.id ORDER BY asset_id) AS asset_ids")))
+(defn page [ds member query]
+  (let [assigned? (or (crew-only? member) (= "me" (get query "assigned")))]
+    (d/document-archive-page ds member query "workorders"
+      (str "t.*, ARRAY(SELECT a.asset_id FROM workorder_assets a "
+           "WHERE a.workorder_id=t.id AND a.organization_id=t.organization_id ORDER BY a.asset_id) AS asset_ids")
+      (when assigned? " AND t.assignee_id=?") (when assigned? [(:user-id member)]))))
 
-(defn get!
-  [ds member id]
-  (let [oid (:organization-id member)
-        id (d/uuid id)
-        [documents assets history]
-        (db/execute-many! ds
-          [["SELECT * FROM workorders WHERE organization_id=? AND id=?" oid id]
-           ["SELECT asset_id FROM workorder_assets WHERE organization_id=? AND workorder_id=? ORDER BY asset_id" oid id]
-           ["SELECT * FROM workflow_history WHERE organization_id=? AND entity_type='workorder' AND entity_id=? ORDER BY created_at,id" oid id]])
-        row (authorize-read! member (d/checked-entity! member (first documents)))]
-    (assoc row :asset-ids (mapv :asset-id assets) :history history)))
+(defn get! [ds member id & [query]]
+  (let [row (authorize-read! member (d/entity! ds member "workorders" id))
+        history (d/archive-page ds query 100
+                  "SELECT * FROM workflow_history WHERE organization_id=? AND entity_type='workorder' AND entity_id=?"
+                  [(:organization-id member) (:id row)] true)]
+    ;; Return the latest page first, preserving the existing chronological array inside each page.
+    (cond-> (assoc (with-assets ds row) :history (vec (rseq (:items history))))
+      (:next-cursor history) (assoc :next-cursor (:next-cursor history)))))
 
 (defn create!
   [ds member body]
@@ -176,7 +170,7 @@
             (when command-id
               (db/write!
                tx
-               ["UPDATE workflow_commands SET status=?,applied_at=now() WHERE id=?"
+               ["UPDATE workflow_commands SET status=?,applied_at=clock_timestamp() WHERE id=?"
                 (if reason "rejected" "applied") command-id]))
             (db/write!
              tx

@@ -10,6 +10,9 @@ DECLARE
     m jsonb;
     step integer;
     reason text;
+    decision jsonb;
+    checked_at timestamptz;
+    applied timestamptz;
 
 BEGIN
     IF kind NOT IN ('workorder','switching','planned_outage') THEN
@@ -115,15 +118,19 @@ BEGIN
         END IF;
     END IF;
 
-    UPDATE workflow_commands SET status=CASE WHEN reason IS NOT NULL THEN 'rejected' ELSE 'applied' END,applied_at=now()
-        WHERE id=cid;
+    UPDATE workflow_commands SET status=CASE WHEN reason IS NOT NULL THEN 'rejected' ELSE 'applied' END,applied_at=clock_timestamp()
+        WHERE id=cid RETURNING authorization_checked_at,applied_at INTO checked_at,applied;
     INSERT INTO workflow_history VALUES(portal.uuid7(),event.organization_id,kind,eid,event.id::text,
         r->>'status',target,cid,now());
 
+    decision=jsonb_build_object('command_id',cid);
+    IF cid IS NOT NULL THEN
+        decision=decision||jsonb_build_object('authorization_checked_at',checked_at,'applied_at',applied);
+    END IF;
     IF reason IS NOT NULL THEN
         CALL audit_event(m,event.district_id,kind,eid,'command_rejected',
-            jsonb_build_object('command_id',cid,'reason',reason));
+            decision||jsonb_build_object('reason',reason));
     ELSE
-        CALL audit_event(m,event.district_id,kind,eid,target,jsonb_build_object('command_id',cid));
+        CALL audit_event(m,event.district_id,kind,eid,target,decision);
     END IF;
 END $$;

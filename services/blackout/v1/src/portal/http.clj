@@ -1,5 +1,6 @@
 (ns portal.http
-  (:require [portal.db :as db]
+  (:require [clojure.string :as str]
+            [portal.db :as db]
             [portal.auth.security :as security]
             [portal.auth.fast-session :as fast-session]
             [portal.auth.sessions :as sessions]
@@ -13,7 +14,7 @@
            [org.eclipse.jetty.util.thread QueuedThreadPool]
            [org.eclipse.jetty.ee10.servlet ServletContextHandler ServletHolder FilterHolder]
            [jakarta.servlet DispatcherType Filter FilterChain]
-           [jakarta.servlet.http HttpServlet]
+           [jakarta.servlet.http HttpServlet HttpServletRequest HttpServletResponse]
            [java.util EnumSet]))
 
 ;; Keep the HTTP entry points available to callers while the implementation
@@ -82,7 +83,13 @@
            (doseq [key [:sessions :security]]
              (when-let [filter (get-in @runtime [key :filter])] (.destroy ^Filter filter))))
          (doFilter [_ request response chain]
-           (try (let [state @runtime]
+           (try (let [state @runtime
+                      path (.getRequestURI ^HttpServletRequest request)]
+                  ;; Cookie-authenticated representations can vary at the same URL.
+                  (when (or (str/starts-with? path "/api/")
+                            (contains? #{"/userinfo" "/oauth2/authorize" "/oauth2/token"
+                                         "/oauth2/introspect" "/oauth2/revoke"} path))
+                    (.setHeader ^HttpServletResponse response "Cache-Control" "private, no-store"))
                   (if-let [session-filter (get-in state [:sessions :filter])]
                     (if (fast-session/prepare! ds (get-in state [:sessions :resolver]) request response)
                       (.doFilter ^Filter (get-in state [:security :filter]) request response chain)
@@ -107,6 +114,7 @@
                     (throw e)
                     (do
                       (.reset response)
+                      (.setHeader ^HttpServletResponse response "Cache-Control" "private, no-store")
                       (codec/write-response!
                         response
                         (cond

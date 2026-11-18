@@ -14,7 +14,9 @@
                 [:affected-consumers {:optional true} [:int {:min 0 :max 10000000}]]]
                body))
 
-(defn list! [ds member] (d/list-entities ds member "incidents"))
+(defn page [ds member query]
+  (d/document-archive-page ds member query "incidents"
+    (when (= "options" (get query "view")) "t.id,t.district_id,t.title,t.created_at")))
 
 (defn get! [ds member id] (d/entity! ds member "incidents" id))
 
