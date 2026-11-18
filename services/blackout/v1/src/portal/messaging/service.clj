@@ -15,7 +15,9 @@
 (defn list!
   [ds request]
   (let [member (context! ds request)]
-    {:status 200 :body {:items (d/list-entities ds member "failed_messages")}}))
+    {:status 200 :body {:items (d/list-entities ds member "failed_messages" nil nil
+                       "id,organization_id,district_id,handler,subject,payload_base64,error_code,deliveries,
+                        created_at,replayed_at,replayed_by,replay_available_at IS NOT NULL AS replay_pending")}}))
 
 (defn- original-id [value]
   (when (string? value)
@@ -31,34 +33,41 @@
                          (String. (.decode (Base64/getDecoder) ^String (:payload-base-64 row)) "UTF-8")
                          true)
                         (catch Exception _ nil))
-          input (or (get-in request [:body-params :payload]) original)
+          correction (get-in request [:body-params :payload])
+          previous (:replay-payload row)
+          status (cond (:replayed-at row) "delivered" (:replay-available-at row) "pending")
+          input (or correction previous original)
           event-id (original-id (:event_id original))
-          asset-id (original-id (:asset_id original))
+          asset-id (or (original-id (:asset_id original)) (original-id (:asset_id previous)))
           oid (:organization-id member)
           ;; A broken original can still be repaired. All repairs of this DLQ row
           ;; receive the same event ID even when its original JSON was unreadable.
           input (if (and (map? input) (nil? event-id)) (assoc input :event_id (str (:id row))) input)
-          measurement (packet/measurement! oid input)
-          did (d/uuid (:district_id measurement))]
-      (org/require-district! tx member did)
-      (when-not (and (= (:district-id row) did)
-                     (= (:subject row) (str "telemetry." oid "." did "." (:source_id measurement)))
-                     (or (nil? event-id) (= event-id (d/uuid (:event_id measurement))))
-                     (or (nil? asset-id) (= asset-id (d/uuid (:asset_id measurement)))))
-        (d/fail! 403 :forbidden "Повторная отправка не может менять идентичность события"))
-      (packet/require-source! tx oid measurement)
-      (let [payload (if (and (= original input) (packet/simulator-incident? tx original))
-                      original
-                      measurement)]
-        (db/write!
-         tx
-         ["INSERT INTO outbox(id,organization_id,district_id,destination,subject,payload) VALUES (?,?,?,'nats',?,?)"
-          (UUID/randomUUID) oid did (:subject row) (db/jsonb payload)]))
-      (db/write! tx
-                   ["UPDATE failed_messages SET replayed_at=now(),replayed_by=? WHERE id=?"
-                    (:user-id member) (:id row)])
-      (d/audit-event! tx member did "failed_message" (:id row) "replayed" {})
-      {:status 202 :body {:status "pending"}})))
+          response (fn [state] {:status 202 :body {:status state}})]
+      (if (and status (nil? correction))
+        (response status)
+        (let [measurement (packet/measurement! oid input)
+              did (d/uuid (:district_id measurement))
+              payload (if (and (= original input) (packet/simulator-incident? tx original))
+                        original
+                        measurement)]
+          (org/require-district! tx member did)
+          (when-not (and (= (:district-id row) did)
+                         (= (:subject row) (str "telemetry." oid "." did "." (:source_id measurement)))
+                         (or (nil? event-id) (= event-id (d/uuid (:event_id measurement))))
+                         (or (nil? asset-id) (= asset-id (d/uuid (:asset_id measurement)))))
+            (d/fail! 403 :forbidden "Повторная отправка не может менять идентичность события"))
+          (if status
+            (do (when-not (= previous payload)
+                  (d/fail! 409 :replay-conflict "Для этой попытки уже зарегистрирован другой пакет"))
+                (response status))
+            (do
+              (packet/require-source! tx oid measurement)
+              (db/write! tx
+                ["UPDATE failed_messages SET replay_payload=?,replay_available_at=now(),replayed_by=? WHERE id=?"
+                 (db/jsonb payload) (:user-id member) (:id row)])
+              (d/audit-event! tx member did "failed_message" (:id row) "replay_requested" {})
+              (response "pending"))))))))
 
 (defn routes
   [ds _]

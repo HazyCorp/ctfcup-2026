@@ -7,6 +7,7 @@
             [portal.organizations.service :as org]
             [portal.config :as config])
   (:import (java.time Instant Duration)
+           (java.time.temporal ChronoUnit)
            (java.sql Timestamp)
            (java.security MessageDigest)
            (java.util UUID)))
@@ -55,9 +56,13 @@
         ;; Legacy rows stored the source quality but not the incident envelope, so we
         ;; only compare the fields the old schema actually kept.
         value (if legacy?
-                (select-keys value
-                             [:event-id :organization-id :district-id :asset-id :source-id :epoch
-                              :sequence :measured-at :value :unit])
+                (-> (select-keys value
+                                 [:event-id :organization-id :district-id :asset-id :source-id :epoch
+                                  :sequence :measured-at :value :unit])
+                    (update :value double)
+                    ;; PostgreSQL projections round timestamps to microseconds.
+                    (update :measured-at #(str (.truncatedTo (.plusNanos (instant %) 500)
+                                                             ChronoUnit/MICROS))))
                 value)
         canonical (walk/postwalk #(if (map? %) (into (sorted-map) %) %) value)]
     (.formatHex (java.util.HexFormat/of)
@@ -83,7 +88,7 @@
 
 (defn persist-history-batch!
   "Commit receipts, raw measurements and aggregates in one history transaction.
-   Return canonical first-write events; a retry may duplicate aggregates but not receipts."
+   Return canonical first-write events; only a new receipt updates aggregates."
   ([history-ds events] (persist-history-batch! history-ds events {}))
   ([history-ds events {:keys [legacy? skip-aggregates?]}]
    (jdbc/with-transaction [tx history-ds]
@@ -95,10 +100,10 @@
            inserted
            (db/execute-one!
             tx
-            ["INSERT INTO telemetry_receipts(event_id,organization_id,received_at,payload,payload_hash,legacy) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING event_id"
+            ["INSERT INTO telemetry_receipts(event_id,organization_id,received_at,payload,payload_hash,legacy,measured_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING event_id"
              (:event-id event) (:organization-id event)
              (Timestamp/from (instant (:received-at event))) (db/jsonb payload) hash
-             (boolean legacy?)])]
+             (boolean legacy?) (Timestamp/from (instant (:measured-at event)))])]
           (if inserted
             (let [canonical (read-event payload)
                   {:keys [event-id organization-id district-id source-id asset-id epoch sequence
@@ -116,9 +121,9 @@
                    tx
                    ["SELECT payload,payload_hash,legacy FROM telemetry_receipts WHERE event_id=?"
                     (:event-id event)])]
-              (when-not (if legacy?
+              (when-not (if (or legacy? (:legacy receipt))
                           (= (fingerprint (:payload receipt) true) (fingerprint payload true))
-                          (= (:payload-hash receipt) (fingerprint payload (:legacy receipt))))
+                          (= (:payload-hash receipt) hash))
                 (throw (ex-info "Event identifier reused with a different payload"
                                 {:code :telemetry-event-conflict})))
               (read-event (:payload receipt))))))
@@ -157,9 +162,54 @@
                          ON CONFLICT(asset_id,source_id,interval_kind,bucket) DO UPDATE SET sample_count=excluded.sample_count,sum_value=excluded.sum_value"
           asset-id source-id interval-kind (Timestamp/from bucket) sample-count sum-value unit])))))
 
+(defn- recover-processing-times! [app history-ds]
+  ;; The old application marker contains only an ID and a processing time.
+  ;; Only the historian can date events which have since left telemetry_current.
+  (loop [cursor nil]
+    (let [q "SELECT event_id FROM processed_events WHERE handler='telemetry' AND measured_at IS NULL"
+          ids (mapv (comp str :event-id)
+                    (db/execute! app (if cursor
+                                       [(str q " AND event_id>?::uuid ORDER BY event_id LIMIT 1000") cursor]
+                                       [(str q " ORDER BY event_id LIMIT 1000")])))]
+      (when (seq ids)
+        (let [times (:times (db/execute-one! history-ds
+                              ["SELECT jsonb_object_agg(event_id,measured_at) AS times FROM telemetry_receipts
+                                WHERE event_id IN (SELECT value::uuid FROM jsonb_array_elements_text(?::jsonb))"
+                               (db/jsonb ids)]))]
+          (when times
+            (db/execute! app
+              ["UPDATE processed_events SET measured_at=t.value::timestamptz FROM jsonb_each_text(?::jsonb) t
+                WHERE handler='telemetry' AND event_id=t.key::uuid AND measured_at IS NULL"
+               (db/jsonb times)])))
+        (recur (peek ids))))))
+
+(defn- recover-projection-receipts!
+  "Restore missing identities without replaying effects. Raw history from the
+   historical application database and its current projection survive upgrades."
+  [app history-ds]
+  (when-not (db/execute-one! app ["SELECT 1 FROM bootstrap_state WHERE phase='telemetry-receipt-recovery'"])
+    (doseq [[table order cursor-of]
+            [["telemetry_current" "asset_id,source_id" (juxt :asset-id :source-id)]
+             ["telemetry_history" "received_at,event_id" (juxt (comp #(Timestamp/from %) :received-at) :event-id)]]]
+      (let [base (str "SELECT * FROM " table)]
+        (loop [cursor nil]
+          (let [batch (db/execute!
+                       app (if cursor
+                             (into [(str base " WHERE (" order ")>(?,?) ORDER BY " order " LIMIT 1000")] cursor)
+                             [(str base " ORDER BY " order " LIMIT 1000")]))]
+            (when (seq batch)
+              (db/execute! history-ds
+                ["INSERT INTO telemetry_receipts(event_id,organization_id,received_at,measured_at,payload,legacy)
+                  SELECT (p->>'event-id')::uuid,(p->>'organization-id')::uuid,(p->>'received-at')::timestamptz,
+                         (p->>'measured-at')::timestamptz,p,true
+                  FROM jsonb_array_elements(?::jsonb) p ON CONFLICT DO NOTHING"
+                 (db/jsonb (mapv wire-event batch))])
+              (recur (cursor-of (last batch))))))))
+    (recover-processing-times! app history-ds)
+    (db/execute! app ["INSERT INTO bootstrap_state(phase) VALUES ('telemetry-receipt-recovery')"])))
+
 (defn migrate-legacy-history!
-  "Copy old history in bounded batches, dropping each legacy table once drained.
-   Rescan idempotently on each bootstrap to catch a late writer."
+  "Copy retained legacy history in bounded batches. Rescan on bootstrap to catch late writers."
   ([app-ds history-ds] (migrate-legacy-history! app-ds history-ds {}))
   ([app-ds history-ds cfg]
    (let [{:keys [raw-days minute-days hour-days]} (config/telemetry-retention cfg)]
@@ -207,6 +257,7 @@
                 copied
                 (do (doseq [row batch] (copy-legacy-aggregate! history-ds row))
                     (recur (last batch) (+ copied (count batch)))))))]
+         (recover-projection-receipts! app history-ds)
          (db/execute!
           app
           ["INSERT INTO bootstrap_state(phase,details) VALUES ('telemetry-history-copy',?) ON CONFLICT(phase) DO UPDATE SET completed_at=now(),details=excluded.details"
@@ -232,10 +283,11 @@
 (defn purge-history-receipts!
   ([history-ds] (purge-history-receipts! history-ds {}))
   ([history-ds cfg]
-   (db/execute!
-    history-ds
-    ["DELETE FROM telemetry_receipts WHERE received_at<now()-(?::int * interval '1 day')"
-     (:dedup-days (config/telemetry-retention cfg))])))
+   (let [{:keys [dedup-days hour-days]} (config/telemetry-retention cfg)]
+     (db/execute! history-ds
+       ["DELETE FROM telemetry_receipts WHERE received_at<now()-(?::int * interval '1 day')
+         AND measured_at<now()-(?::int * interval '1 day')"
+        dedup-days hour-days]))))
 
 (defn- interval!
   [query cfg]

@@ -73,7 +73,7 @@ BEGIN
         PERFORM person(m,did,(b->>'assignee_id')::uuid,'crew_lead');
 
         IF b->>'incident_id' IS NOT NULL THEN
-            r=entity(m,'incident',(b->>'incident_id')::uuid);
+            r=entity(m,'incident',(b->>'incident_id')::uuid,true);
 
             IF r->>'district_id'<>did::text THEN
                 PERFORM fail(400,'district_mismatch');

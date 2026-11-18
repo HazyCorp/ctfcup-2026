@@ -30,7 +30,7 @@
                        :comment (:comment body)
                        :conditions_confirmed (:conditions-confirmed body)
                        :observed_state (:observed-state body)}]
-          (db/write!
+          (db/domain-one!
            tx
            ["INSERT INTO workflow_commands(id,organization_id,entity_type,entity_id,action,actor_id,request_hash,payload) VALUES (?,?,?,?,?,?,?,?)"
             cid (:organization-id member) entity-type (:id row) (:action body) (:user-id member)
@@ -59,7 +59,7 @@
             updated))))))
 
 (defn project!
-  [ds payload {:keys [table entity-type initial-status transition switching? rejection-reason]}]
+  [ds payload {:keys [table entity-type initial-status transition switching?]}]
   (let [oid (d/uuid (:organization_id payload))
         id (d/uuid (:entity_id payload))
         aid (str (:activity_id payload))]
@@ -88,9 +88,13 @@
                                     (= "pending" (:status command))
                                     (= cid (:pending-command row)))))
                  (throw (ex-info "Invalid process command" {})))
-             reason (when (and command rejection-reason) (rejection-reason tx row command))
+             action (:action command)
+             reason (when (contains? #{"start" "activate" "confirm_step"} action)
+                      (d/execution-conflict tx row entity-type action))
              result (if cid
-                      (if reason {:status (:status row)} (transition row (:action command)))
+                      (if reason
+                        {:status (if (and switching? (= "start" action)) "cancelled" (:status row))}
+                        (transition row action))
                       (if (= "pending" (:status row))
                         {:status initial-status}
                         (throw (ex-info "Invalid initial process state" {}))))
@@ -154,7 +158,7 @@
            ["INSERT INTO workflow_history(id,organization_id,entity_type,entity_id,activity_id,from_status,to_status) VALUES (?,?,?,?,?,?,?)"
             (ids/uuid7) oid entity-type id aid (:status row) (:status row)])
           (d/audit-event! tx
-                          {:organization-id oid :user-id (:author-id row)}
+                          {:organization-id oid}
                           (:district-id row)
                           entity-type
                           id

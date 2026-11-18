@@ -3,31 +3,35 @@ CREATE OR REPLACE PROCEDURE enqueue_command(m jsonb, kind text, eid uuid, b json
 DECLARE
     r jsonb;
     command workflow_commands;
-    cid uuid=(b->>'command_id')::uuid;
+    request_key uuid=(b->>'command_id')::uuid;
+    oid uuid=(m->>'organization_id')::uuid;
+    uid uuid=(m->>'user_id')::uuid;
+    cid uuid;
     act text=b->>'action';
     did uuid;
     ids jsonb;
     file_row files;
+    reason text;
 
 BEGIN
     IF kind<>'workorder' THEN
         PERFORM require_role(m,'dispatcher','senior_dispatcher');
     END IF;
 
-    IF cid IS NULL THEN
+    IF request_key IS NULL THEN
         PERFORM fail(400,'invalid_command');
     END IF;
 
-    -- Claim command IDs globally before locking their target so replay cannot change its meaning.
-    PERFORM pg_advisory_xact_lock(hashtextextended(cid::text,0));
+    -- Serialize retries from this actor before locking the target document.
+    PERFORM pg_advisory_xact_lock(hashtextextended(oid::text||uid::text||request_key::text,0));
     r=entity(m,kind,eid,true);
     did=(r->>'district_id')::uuid;
 
-    SELECT * INTO command FROM workflow_commands WHERE id=cid;
+    SELECT * INTO command FROM workflow_commands WHERE organization_id=oid AND actor_id=uid
+        AND coalesce(request_id,id)=request_key;
 
     IF FOUND THEN
-        IF command.organization_id<>(m->>'organization_id')::uuid OR command.actor_id<>(m->>'user_id')::uuid
-            OR command.entity_type<>kind OR command.entity_id<>eid OR command.request_hash<>hash(b::text) THEN
+        IF command.entity_type<>kind OR command.entity_id<>eid OR command.request_hash<>hash(b::text) THEN
             PERFORM fail(409,'command_conflict');
         END IF;
 
@@ -119,16 +123,22 @@ BEGIN
         IF act='activate' AND now()<(r->>'scheduled_start')::timestamptz THEN
             PERFORM fail(409,'before_scheduled_start');
         END IF;
-        IF act='activate' AND outage_equipment_occupied((m->>'organization_id')::uuid,eid,true) THEN
-            PERFORM fail(409,'equipment_conflict');
-        END IF;
 
     ELSE
         PERFORM fail(400,'invalid_entity');
     END IF;
 
+    cid=portal.uuid7();
+    IF (kind,act) IN (('switching','start'),('switching','confirm_step'),
+                       ('workorder','accept'),('planned_outage','activate')) THEN
+        reason=equipment_execution_conflict((m->>'organization_id')::uuid,kind,eid,act,true);
+        IF reason IS NOT NULL THEN
+            PERFORM fail(409,reason);
+        END IF;
+    END IF;
+
     INSERT INTO workflow_commands(id,organization_id,entity_type,entity_id,action,actor_id,request_hash,
-        payload) VALUES(cid,(m->>'organization_id')::uuid,kind,eid,act,(m->>'user_id')::uuid,hash(b::text),b);
+        payload,request_id) VALUES(cid,oid,kind,eid,act,uid,hash(b::text),b,request_key);
     result=workflow_pending(kind,eid,cid);
     CALL submit_event((m->>'organization_id')::uuid,did,'workflow','command',
         jsonb_build_object('kind',kind,'id',eid,'command_id',cid));

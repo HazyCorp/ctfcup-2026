@@ -30,6 +30,7 @@ BEGIN
         p=coalesce(b->'payload',original.payload);
         IF coalesce(p->>'organization_id',original.organization_id::text)<>original.organization_id::text
             OR p->>'district_id' IS DISTINCT FROM original.district_id::text
+            OR (p->>'asset_id')::uuid IS DISTINCT FROM (original.payload->>'asset_id')::uuid
             OR p->>'source_id' IS DISTINCT FROM original.payload->>'source_id'
             OR p->>'event_id' IS DISTINCT FROM eid::text THEN
             PERFORM fail(403,'forbidden');

@@ -1,4 +1,4 @@
-"""V1 flag stores; shifts are read through their collection."""
+"""Public API storage and reads for the five document types."""
 
 import hashlib
 import secrets
@@ -73,11 +73,12 @@ def _read_payload(client, place, identifier, missing):
     if place == 3:
         return client.get("/api/switching/" + identifier, missing=missing)["steps"][0]["condition"]
     if place == 4:
-        # There is no GET /api/shifts/:id. One organization per put keeps the
-        # document inside the 500-row list limit even after thousands of rounds.
-        for row in client.items("/api/shifts", missing=missing):
+        rows = client.items("/api/shifts", missing=missing)
+        for row in rows:
             if row.get("id") == identifier:
                 return row["summary"]
+        if len(rows) == 500:
+            return client.get("/api/shifts/" + identifier, missing=missing)["summary"]
         if missing:
             raise Verdict.CORRUPT("Stored shift is missing")
         raise Verdict.MUMBLE("Created shift is missing")

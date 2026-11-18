@@ -63,7 +63,7 @@
     (let
       [district (org/require-district! tx member (:district-id body))
        assignee (d/require-person! tx member district (:assignee-id body) "crew_lead")
-       incident (when (:incident-id body) (d/entity! tx member "incidents" (:incident-id body)))
+       incident (when (:incident-id body) (d/entity! tx member "incidents" (:incident-id body) true))
        _ (when (and incident (not= district (:district-id incident)))
            (d/fail! 400 :district-mismatch "Авария относится к другому району"))
        id (ids/uuid7)
@@ -145,7 +145,6 @@
                 ["SELECT * FROM workflow_commands WHERE id=? AND organization_id=? AND entity_type='workorder' AND entity_id=?"
                  command-id oid id]))
              action (:action command)
-             target (if command-id (second (get transitions action)) "assigned")
              valid (if command-id
                      (and command
                           (= "pending" (:status command))
@@ -155,6 +154,11 @@
              _ (when-not valid
                  (throw (ex-info "Invalid workflow projection transition"
                                  {:status (:status row) :action action})))
+             reason (when (= "accept" action) (d/execution-conflict tx row "workorder" action))
+             target (cond reason (:status row) command-id (second (get transitions action)) :else "assigned")
+             _ (when (and (contains? #{"closed" "cancelled"} target) (:incident-id row))
+                 (db/execute-one! tx
+                   ["SELECT id FROM incidents WHERE id=? AND organization_id=? FOR UPDATE" (:incident-id row) oid]))
              command-data (:payload command)
              actor-id (or (:actor-id command) (:author-id row))
              member {:organization-id oid :user-id actor-id}
@@ -168,18 +172,20 @@
             (when command-id
               (db/write!
                tx
-               ["UPDATE workflow_commands SET status='applied',applied_at=now() WHERE id=?"
-                command-id]))
+               ["UPDATE workflow_commands SET status=?,applied_at=now() WHERE id=?"
+                (if reason "rejected" "applied") command-id]))
             (db/write!
              tx
              ["INSERT INTO workflow_history(id,organization_id,entity_type,entity_id,activity_id,from_status,to_status,command_id) VALUES (?,?,'workorder',?,?,?,?,?)"
               (ids/uuid7) oid id activity-id (:status row) target command-id])
             (when (contains? #{"closed" "cancelled"} target) (d/release-assets! tx "workorder" id))
-            (when (and (= "closed" target) (:incident-id row))
-              (db/write!
-               tx
-               ["UPDATE incidents SET status='resolved',version=version+1,updated_at=now() WHERE id=? AND organization_id=?"
-                (:incident-id row) oid])
+            (when (and (= "closed" target) (:incident-id row)
+                       (db/execute-one! tx
+                         ["UPDATE incidents i SET status='resolved',version=version+1,updated_at=now()
+                           WHERE id=? AND organization_id=? AND status<>'resolved'
+                             AND NOT EXISTS (SELECT 1 FROM workorders w WHERE w.organization_id=i.organization_id
+                               AND w.incident_id=i.id AND w.status NOT IN ('closed','cancelled'))
+                           RETURNING id" (:incident-id row) oid]))
               (d/audit-event! tx
                               member
                               (:district-id row)
@@ -190,10 +196,9 @@
                             (:district-id row)
                             "workorder"
                             id
-                            target
-                            {:version (:version updated)
-                             :command_id (some-> command-id
-                                                 str)})
+                            (if reason "command_rejected" target)
+                            (cond-> {:version (:version updated) :command_id (some-> command-id str)}
+                              reason (assoc :reason reason)))
             (with-assets tx updated)))))))
 
 (defn remind!
@@ -218,7 +223,7 @@
             (ids/uuid7) oid id activity-id (:status row) (:status row)])
           (d/audit-event!
            tx
-           {:organization-id oid :user-id (:author-id row)}
+           {:organization-id oid}
            (:district-id row)
            "workorder"
            id

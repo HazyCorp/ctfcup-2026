@@ -1,1 +1,1 @@
-["001-history.sql" "002-runtime-partitions.sql"]
+["001-history.sql" "002-runtime-partitions.sql" "003-telemetry-receipt-horizon.sql"]

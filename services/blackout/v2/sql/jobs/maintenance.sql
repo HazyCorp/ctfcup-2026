@@ -19,16 +19,16 @@ BEGIN
 
     -- Durable reminders, one per entity per five-minute slot, survive nginx restarts.
     INSERT INTO audit(id,organization_id,district_id,actor_id,entity_type,entity_id,action,details,created_at)
-    SELECT portal.uuid7(),r.organization_id,r.district_id,r.author_id,r.entity_type,r.entity_id,
+    SELECT portal.uuid7(),r.organization_id,r.district_id,NULL,r.entity_type,r.entity_id,
         CASE WHEN r.scheduled_end<now() THEN 'overdue' ELSE 'reminder' END,'{}',now()
     FROM (
-        SELECT id AS entity_id,organization_id,district_id,author_id,scheduled_end,'workorder' AS entity_type
+        SELECT id AS entity_id,organization_id,district_id,scheduled_end,'workorder' AS entity_type
         FROM workorders WHERE status NOT IN ('closed','cancelled')
         UNION ALL
-        SELECT id,organization_id,district_id,author_id,scheduled_end,'switching'
+        SELECT id,organization_id,district_id,scheduled_end,'switching'
         FROM switching_programs WHERE status='running'
         UNION ALL
-        SELECT id,organization_id,district_id,author_id,scheduled_end,'planned_outage'
+        SELECT id,organization_id,district_id,scheduled_end,'planned_outage'
         FROM planned_outages WHERE status NOT IN ('completed','cancelled')
     ) r
     WHERE NOT EXISTS (

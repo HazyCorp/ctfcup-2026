@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useApi } from '../api';
 import { Attachments } from '../components/attachments';
 import { Loading } from '../components/page';
+import { useDocumentAction } from '../hooks/document-action';
 import { useRow, useRows, useSave } from '../hooks/queries';
 import { type Row } from '../types';
 import { Badge, date, ErrorMessage, Modal } from '../ui';
@@ -21,27 +22,28 @@ export function WorkorderDetail({
   const q = useRow('workorders', id);
   const files = useRows(`files?owner_type=workorder&owner_id=${id}`);
   const save = useSave();
-  const [action, setAction] = useState('');
   const [fileId, setFileId] = useState('');
-  const [command, setCommand] = useState(() => crypto.randomUUID());
+  const assets = useRows('assets');
   const row = q.data;
+  const { confirmation, stale, choose, clear } = useDocumentAction(q.isError ? undefined : row);
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!confirmation || stale || save.pending) return;
     const f = new FormData(e.currentTarget);
 
     await save.run(
       () =>
-        post(`/api/workorders/${id}/actions`, {
-          command_id: command,
-          version: row!.version,
-          action,
+        post(`/api/workorders/${confirmation.document.id}/actions`, {
+          command_id: confirmation.command,
+          version: confirmation.document.version,
+          action: confirmation.action,
           comment: f.get('comment'),
-          file_id: fileId || undefined,
+          file_id: confirmation.action === 'report' ? fileId || undefined : undefined,
         }),
       () => {
-        setAction('');
-        setCommand(crypto.randomUUID());
+        clear();
+        setFileId('');
       },
     );
   }
@@ -57,6 +59,12 @@ export function WorkorderDetail({
             <Badge value={row.status} />
             <span className="muted">Версия {row.version}</span>
           </div>
+          <p>
+            Оборудование:{' '}
+            {(row.asset_ids || [])
+              .map((id: string) => assets.data?.items.find((a) => a.id === id)?.designation || id)
+              .join(', ')}
+          </p>
           <p style={{ marginTop: 20 }}>{row.description}</p>
           {row.restrictions && <p className="notice">{row.restrictions}</p>}
           <p className="muted">
@@ -71,10 +79,8 @@ export function WorkorderDetail({
               {row.assignee_id === userId && row.status === 'assigned' && (
                 <button
                   className="primary"
-                  onClick={() => {
-                    setAction('accept');
-                    setCommand(crypto.randomUUID());
-                  }}
+                  disabled={save.pending}
+                  onClick={() => choose('accept')}
                 >
                   Принять наряд
                 </button>
@@ -82,48 +88,43 @@ export function WorkorderDetail({
               {row.assignee_id === userId && row.status === 'accepted' && (
                 <button
                   className="primary"
+                  disabled={save.pending}
                   onClick={() => {
-                    setAction('report');
-                    setCommand(crypto.randomUUID());
+                    if (stale) setFileId('');
+                    choose('report');
                   }}
                 >
                   Передать отчёт
                 </button>
               )}
               {operational && row.status === 'reported' && (
-                <button
-                  className="primary"
-                  onClick={() => {
-                    setAction('close');
-                    setCommand(crypto.randomUUID());
-                  }}
-                >
+                <button className="primary" disabled={save.pending} onClick={() => choose('close')}>
                   Подтвердить восстановление
                 </button>
               )}
               {operational && ['assigned', 'accepted', 'reported'].includes(row.status) && (
-                <button
-                  onClick={() => {
-                    setAction('cancel');
-                    setCommand(crypto.randomUUID());
-                  }}
-                >
+                <button disabled={save.pending} onClick={() => choose('cancel')}>
                   Отменить наряд
                 </button>
               )}
             </div>
           )}
-          {action && (
-            <form onSubmit={submit} style={{ marginTop: 20 }}>
+          {stale && (
+            <p role="alert">
+              Документ изменился. Проверьте текущее состояние и выберите действие заново.
+            </p>
+          )}
+          {confirmation && !stale && (
+            <form key={confirmation.command} onSubmit={submit} style={{ marginTop: 20 }}>
               <label>
-                {action === 'close'
+                {confirmation.action === 'close'
                   ? 'Подтверждение восстановления'
-                  : action === 'cancel'
+                  : confirmation.action === 'cancel'
                     ? 'Разбор уже выполненных действий'
                     : 'Комментарий'}
-                <textarea name="comment" required={action !== 'accept'} />
+                <textarea name="comment" required={confirmation.action !== 'accept'} />
               </label>
-              {action === 'report' && (
+              {confirmation.action === 'report' && (
                 <label>
                   Файл отчёта
                   <select value={fileId} onChange={(e) => setFileId(e.target.value)} required>

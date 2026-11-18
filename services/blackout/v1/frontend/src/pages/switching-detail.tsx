@@ -1,6 +1,6 @@
-import { useState } from 'react';
 import { useApi } from '../api';
 import { Loading } from '../components/page';
+import { useDocumentAction } from '../hooks/document-action';
 import { useRow, useRows, useSave } from '../hooks/queries';
 import { type Row } from '../types';
 import { Badge, ErrorMessage, Modal } from '../ui';
@@ -22,9 +22,10 @@ export function SwitchingDetail({
   const q = useRow('switching', id);
   const assets = useRows('assets');
   const save = useSave();
-  const [action, setAction] = useState('');
-  const [command, setCommand] = useState(() => crypto.randomUUID());
   const row = q.data;
+  const { confirmation, stale, choose, clear } = useDocumentAction(q.isError ? undefined : row);
+  const confirmedAsset =
+    confirmation?.document.steps?.[confirmation.document.current_step]?.asset_id;
   const operational = can('dispatcher') || can('senior_dispatcher');
 
   return (
@@ -41,9 +42,10 @@ export function SwitchingDetail({
               <li key={i}>
                 <strong>
                   {s.action === 'open' ? 'Отключить' : 'Включить'}{' '}
-                  {assets.data?.items.find((a) => a.id === s.asset_id)?.designation}
+                  {assets.data?.items.find((a) => a.id === s.asset_id)?.designation || s.asset_id}
                 </strong>
                 <p className="muted">Условие: {s.condition}</p>
+                {row.status === 'running' && i === row.current_step && <strong>Текущий шаг</strong>}
                 {i < (row.current_step || 0) && <Badge value="completed" />}
               </li>
             ))}
@@ -67,66 +69,65 @@ export function SwitchingDetail({
                 </button>
               )}
               {operational && row.status === 'approved' && (
-                <button
-                  className="primary"
-                  onClick={() => {
-                    setAction('start');
-                    setCommand(crypto.randomUUID());
-                  }}
-                >
+                <button className="primary" disabled={save.pending} onClick={() => choose('start')}>
                   Начать выполнение
                 </button>
               )}
               {operational && row.status === 'running' && (
                 <button
                   className="primary"
-                  onClick={() => {
-                    setAction('confirm_step');
-                    setCommand(crypto.randomUUID());
-                  }}
+                  disabled={save.pending}
+                  onClick={() => choose('confirm_step')}
                 >
                   Подтвердить следующий шаг
                 </button>
               )}
               {operational && ['running', 'approved'].includes(row.status) && (
-                <button
-                  onClick={() => {
-                    setAction('cancel');
-                    setCommand(crypto.randomUUID());
-                  }}
-                >
+                <button disabled={save.pending} onClick={() => choose('cancel')}>
                   Отменить выполнение
                 </button>
               )}
             </div>
           )}
-          {action && (
+          {stale && (
+            <p role="alert">
+              Документ изменился. Проверьте текущее состояние и выберите действие заново.
+            </p>
+          )}
+          {confirmation && !stale && (
             <form
+              key={confirmation.command}
               style={{ marginTop: 20 }}
               onSubmit={(e) => {
                 e.preventDefault();
+                if (stale || save.pending) return;
                 const f = new FormData(e.currentTarget);
 
                 save.run(
                   () =>
-                    post(`/api/switching/${id}/actions`, {
-                      command_id: command,
-                      version: row.version,
-                      action,
+                    post(`/api/switching/${confirmation.document.id}/actions`, {
+                      command_id: confirmation.command,
+                      version: confirmation.document.version,
+                      action: confirmation.action,
                       comment: f.get('comment'),
-                      ...(action === 'confirm_step'
+                      ...(confirmation.action === 'confirm_step'
                         ? {
                             conditions_confirmed: f.get('conditions_confirmed') === 'on',
                             observed_state: f.get('observed_state'),
                           }
                         : {}),
                     }),
-                  () => setAction(''),
+                  clear,
                 );
               }}
             >
-              {action === 'confirm_step' && (
+              {confirmation.action === 'confirm_step' && (
                 <>
+                  <p>
+                    Шаг {confirmation.document.current_step + 1} —{' '}
+                    {assets.data?.items.find((a) => a.id === confirmedAsset)?.designation ||
+                      confirmedAsset}
+                  </p>
                   <label className="checkbox">
                     <input type="checkbox" name="conditions_confirmed" required />
                     Условия выполнения проверены
@@ -142,12 +143,12 @@ export function SwitchingDetail({
                 </>
               )}
               <label>
-                {action === 'confirm_step'
+                {confirmation.action === 'confirm_step'
                   ? 'Наблюдение оператора и проверенные условия'
-                  : action === 'cancel'
+                  : confirmation.action === 'cancel'
                     ? 'Разбор выполненных действий'
                     : 'Основание'}
-                <textarea name="comment" required={action !== 'start'} />
+                <textarea name="comment" required={confirmation.action !== 'start'} />
               </label>
               <button className="primary" disabled={save.pending}>
                 Подтвердить действие

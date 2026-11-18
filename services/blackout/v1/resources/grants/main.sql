@@ -8,7 +8,8 @@ GRANT SELECT, INSERT, UPDATE ON assets, incidents, workorders, switching_program
   shifts, topology_versions, files, workflow_commands, asset_reservations TO portal_api;
 GRANT SELECT, INSERT ON workorder_assets, workflow_stream_entities, telemetry_sources, audit,
   audit_deliveries, outbox TO portal_api;
-GRANT SELECT, UPDATE(replayed_at, replayed_by) ON failed_messages TO portal_api;
+REVOKE UPDATE(replayed_at) ON failed_messages FROM portal_api;
+GRANT SELECT, UPDATE(replayed_by, replay_payload, replay_available_at) ON failed_messages TO portal_api;
 GRANT SELECT ON workflow_history, workflow_stream_workers, simulator_incident_packets, telemetry_current,
   schema_migrations, bootstrap_state TO portal_api;
 GRANT EXECUTE ON FUNCTION portal_domain_fail(integer,text,text),
@@ -22,8 +23,10 @@ GRANT SELECT, UPDATE(status, pending_command, version, updated_at) ON planned_ou
 GRANT SELECT, UPDATE(status, applied_at) ON workflow_commands TO portal_worker;
 GRANT SELECT, UPDATE(active) ON asset_reservations TO portal_worker;
 GRANT SELECT ON workorder_assets TO portal_worker;
-GRANT SELECT(id), UPDATE(updated_at) ON assets TO portal_worker;
-GRANT SELECT(id, organization_id, version), UPDATE(status, version, updated_at) ON incidents TO portal_worker;
+GRANT SELECT(id, type), UPDATE(updated_at) ON assets TO portal_worker;
+GRANT SELECT(id, status, pending_command) ON portal_switching_projection TO portal_api;
+GRANT EXECUTE ON FUNCTION portal_equipment_execution_conflict(uuid,text,uuid,text,boolean) TO portal_api, portal_worker;
+GRANT SELECT(id, organization_id, status, version), UPDATE(status, version, updated_at) ON incidents TO portal_worker;
 GRANT SELECT, INSERT ON workflow_history TO portal_worker;
 GRANT SELECT, UPDATE(terminal, reminder_sequence, next_reminder_at) ON workflow_stream_entities TO portal_worker;
 GRANT SELECT, INSERT, UPDATE, DELETE ON workflow_stream_workers TO portal_worker;
@@ -43,7 +46,8 @@ GRANT INSERT(id, organization_id, district_id, asset_id, title, description, pri
   SELECT(id, source_event_id) ON incidents TO portal_ingest;
 GRANT SELECT, INSERT, UPDATE ON telemetry_current TO portal_ingest;
 GRANT SELECT, INSERT, DELETE ON processed_events TO portal_ingest;
-GRANT INSERT, SELECT(id) ON failed_messages TO portal_ingest;
+GRANT INSERT, SELECT(id, subject, replay_payload, replay_available_at, deliveries),
+  UPDATE(replay_available_at, replayed_at, last_failed_at, error_code, deliveries) ON failed_messages TO portal_ingest;
 GRANT SELECT(id, object_key, status, updated_at, object_cleaned_at), UPDATE(status, upload_attempt, object_cleaned_at, updated_at)
   ON files TO portal_ingest;
 GRANT EXECUTE ON FUNCTION portal_prune_expired_state() TO portal_ingest;

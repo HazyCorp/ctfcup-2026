@@ -1,21 +1,19 @@
 import { useState } from 'react';
 import { useApi } from '../api';
 import { AssetSelect, District } from '../components/forms';
-import { heading, Loading } from '../components/page';
+import { heading, Loading, OlderRecords } from '../components/page';
 import { Table } from '../components/table';
-import { useRows, useSave } from '../hooks/queries';
-import { type Row } from '../types';
+import { useDocumentAction } from '../hooks/document-action';
+import { useHistoryRows, useRow, useRows, useSave } from '../hooks/queries';
 import { Badge, date, ErrorMessage, Modal } from '../ui';
 
 export function PlannedOutages({ can }: { can: (r: string) => boolean }) {
   const { post } = useApi();
-  const q = useRows('planned-outages');
+  const q = useHistoryRows('planned-outages');
   const districts = useRows('districts');
   const assets = useRows('assets');
   const [creating, setCreating] = useState(false);
-  const [selected, setSelected] = useState<Row>();
-  const [action, setAction] = useState('');
-  const [command, setCommand] = useState(() => crypto.randomUUID());
+  const [selected, setSelected] = useState<string>();
   const save = useSave();
   const operational = can('dispatcher') || can('senior_dispatcher');
 
@@ -38,8 +36,9 @@ export function PlannedOutages({ can }: { can: (r: string) => boolean }) {
           ['scheduled_start', 'Начало', (r) => date(r.scheduled_start)],
           ['scheduled_end', 'Окончание', (r) => date(r.scheduled_end)],
         ]}
-        onSelect={setSelected}
+        onSelect={(row) => setSelected(row.id)}
       />
+      <OlderRecords query={q} />
       {creating && (
         <Modal title="Плановое отключение" close={() => setCreating(false)}>
           <form
@@ -84,61 +83,93 @@ export function PlannedOutages({ can }: { can: (r: string) => boolean }) {
         </Modal>
       )}
       {selected && (
-        <Modal
-          title={selected.title}
-          close={() => {
-            setSelected(undefined);
-            setAction('');
-          }}
-        >
-          <Badge value={selected.status} />
-          <p style={{ marginTop: 16 }}>
-            {date(selected.scheduled_start)} — {date(selected.scheduled_end)}
+        <PlannedOutageDetail
+          id={selected}
+          operational={operational}
+          close={() => setSelected(undefined)}
+        />
+      )}
+    </>
+  );
+}
+
+function PlannedOutageDetail({
+  id,
+  operational,
+  close,
+}: {
+  id: string;
+  operational: boolean;
+  close: () => void;
+}) {
+  const { post } = useApi();
+  const q = useRow('planned-outages', id);
+  const assets = useRows('assets');
+  const row = q.data;
+  const save = useSave();
+  const { confirmation, stale, choose } = useDocumentAction(q.isError ? undefined : row);
+
+  return (
+    <Modal title={row?.title || 'Плановое отключение'} close={close}>
+      <Loading q={q} />
+      {row && (
+        <>
+          <div className="actions">
+            <Badge value={row.status} />
+            <span>Версия {row.version}</span>
+          </div>
+          <p>
+            Оборудование:{' '}
+            {(row.asset_ids || [])
+              .map((id: string) => assets.data?.items.find((a) => a.id === id)?.designation || id)
+              .join(', ')}
           </p>
-          {operational && !selected.pending_command && (
+          <p style={{ marginTop: 16 }}>
+            {date(row.scheduled_start)} — {date(row.scheduled_end)}
+          </p>
+          {row.pending_command && <p role="status">Действие передано в обработку.</p>}
+          {operational && !row.pending_command && (
             <div className="actions">
-              {(selected.status === 'scheduled'
+              {(row.status === 'scheduled'
                 ? [
                     ['activate', 'Начать отключение'],
                     ['cancel', 'Отменить'],
                   ]
-                : selected.status === 'active'
+                : row.status === 'active'
                   ? [
                       ['complete', 'Подтвердить восстановление'],
                       ['cancel', 'Отменить'],
                     ]
                   : []
               ).map(([k, t]) => (
-                <button
-                  key={k}
-                  onClick={() => {
-                    setAction(k);
-                    setCommand(crypto.randomUUID());
-                  }}
-                >
+                <button key={k} disabled={save.pending} onClick={() => choose(k)}>
                   {t}
                 </button>
               ))}
             </div>
           )}
-          {action && (
+          {stale && (
+            <p role="alert">
+              Документ изменился. Проверьте текущее состояние и выберите действие заново.
+            </p>
+          )}
+          {confirmation && !stale && (
             <form
+              key={confirmation.command}
               onSubmit={(e) => {
                 e.preventDefault();
+                if (stale || save.pending) return;
                 const f = new FormData(e.currentTarget);
 
                 save.run(
                   () =>
-                    post(`/api/planned-outages/${selected.id}/actions`, {
-                      command_id: command,
-                      version: selected.version,
-                      action,
+                    post(`/api/planned-outages/${confirmation.document.id}/actions`, {
+                      command_id: confirmation.command,
+                      version: confirmation.document.version,
+                      action: confirmation.action,
                       comment: f.get('comment'),
                     }),
-                  () => {
-                    setSelected(undefined);
-                    setAction('');
-                  },
+                  close,
                 );
               }}
             >
@@ -150,8 +181,8 @@ export function PlannedOutages({ can }: { can: (r: string) => boolean }) {
               <button disabled={save.pending}>Подтвердить действие</button>
             </form>
           )}
-        </Modal>
+        </>
       )}
-    </>
+    </Modal>
   );
 }

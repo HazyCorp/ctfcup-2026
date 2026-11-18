@@ -121,7 +121,7 @@
         (mapv #(checked-entity! member (get by-id %)) ids)))))
 
 (defn list-entities
-  [ds member table & [extra-sql extra-params columns]]
+  [ds member table & [extra-sql extra-params columns limit]]
   (let [[scope & params] (org/district-scope member "district_id")]
     (db/execute! ds
                  (into [(str "SELECT " (or columns "*") " FROM "
@@ -129,8 +129,26 @@
                              " WHERE organization_id=? AND "
                              scope
                              (or extra-sql "")
-                             " ORDER BY created_at DESC,id LIMIT 500") (:organization-id member)]
-                       (concat params extra-params)))))
+                             " ORDER BY created_at DESC,id LIMIT ?") (:organization-id member)]
+                       (concat params extra-params [(or limit 500)])))))
+
+(defn entity-page
+  [ds member table query & [filter-sql]]
+  (let [size (if-let [n (get query "limit")] (when (string? n) (parse-long n)) 500)
+        _ (when-not (and size (<= 1 size 500))
+            (fail! 400 :invalid-limit "Размер страницы должен быть от 1 до 500"))
+        cursor (get query "cursor")
+        [at id] (when (string? cursor) (str/split cursor #"\|" 2))
+        _ (when (and cursor (not id)) (fail! 400 :invalid-cursor "Некорректный курсор страницы"))
+        stamp (when cursor (timestamp at))
+        rows (list-entities ds member table
+               (str filter-sql (when cursor " AND (created_at<? OR (created_at=? AND id>?))"))
+               (when cursor [stamp stamp (uuid id)]) nil (inc size))
+        items (vec (take size rows))
+        last-row (peek items)]
+    (cond-> {:items items}
+      (> (count rows) size)
+      (assoc :next-cursor (str (:created-at last-row) "|" (:id last-row))))))
 
 (defn audit-event!
   [tx member district-id entity-type entity-id action details]
@@ -196,6 +214,12 @@
                   (str/join "," (repeat (count ids) "(?,?,?,?,?,?,?)")))]
             (mapcat (fn [id] [(ids/uuid7) (:organization-id member) id entity-type entity-id starts-at ends-at]) ids)))
     (vec ids)))
+
+(defn execution-conflict
+  [tx row entity-type action]
+  (:reason (db/execute-one! tx
+             ["SELECT portal_equipment_execution_conflict(?,?,?,?,false) AS reason"
+              (:organization-id row) entity-type (:id row) action])))
 
 (defn release-assets!
   [tx entity-type entity-id]

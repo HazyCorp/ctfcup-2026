@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useApi } from '../../api';
 import { Badge, date, ErrorMessage, Modal } from '../../ui';
-import { useRows, useSave } from '../shared/queries';
-import { type Row } from '../shared/types';
+import { useDocumentAction } from '../shared/document-action';
+import { useRow, useRows, useSave } from '../shared/queries';
 import { heading } from '../shared/heading';
 import { Loading } from '../shared/Loading';
 import { Table } from '../shared/Table';
@@ -14,11 +14,8 @@ export function PlannedOutages({ can }: { can: (r: string) => boolean }) {
     districts = useRows('districts'),
     assets = useRows('assets');
 
-  const [creating, setCreating] = useState(false),
-    [selected, setSelected] = useState<Row>(),
-    [action, setAction] = useState(''),
-    [command, setCommand] = useState(() => crypto.randomUUID());
-
+  const [creating, setCreating] = useState(false);
+  const [selected, setSelected] = useState<string>();
   const save = useSave();
 
   const operational = can('dispatcher') || can('senior_dispatcher');
@@ -43,7 +40,7 @@ export function PlannedOutages({ can }: { can: (r: string) => boolean }) {
           ['scheduled_start', 'Начало', (r) => date(r.scheduled_start)],
           ['scheduled_end', 'Окончание', (r) => date(r.scheduled_end)],
         ]}
-        onSelect={setSelected}
+        onSelect={(row) => setSelected(row.id)}
       />
 
       {creating && (
@@ -94,64 +91,96 @@ export function PlannedOutages({ can }: { can: (r: string) => boolean }) {
       )}
 
       {selected && (
-        <Modal
-          title={selected.title}
-          close={() => {
-            setSelected(undefined);
-            setAction('');
-          }}
-        >
-          <Badge value={selected.status} />
+        <PlannedOutageDetail
+          id={selected}
+          operational={operational}
+          close={() => setSelected(undefined)}
+        />
+      )}
+    </>
+  );
+}
+
+function PlannedOutageDetail({
+  id,
+  operational,
+  close,
+}: {
+  id: string;
+  operational: boolean;
+  close: () => void;
+}) {
+  const { post } = useApi();
+  const q = useRow('planned-outages', id);
+  const assets = useRows('assets');
+  const row = q.data;
+  const save = useSave();
+  const { confirmation, stale, choose } = useDocumentAction(q.isError ? undefined : row);
+
+  return (
+    <Modal title={row?.title || 'Плановое отключение'} close={close}>
+      <Loading q={q} />
+      {row && (
+        <>
+          <div className="actions">
+            <Badge value={row.status} />
+            <span>Версия {row.version}</span>
+          </div>
+          <p>
+            Оборудование:{' '}
+            {(row.asset_ids || [])
+              .map((id: string) => assets.data?.items.find((a) => a.id === id)?.designation || id)
+              .join(', ')}
+          </p>
           <p style={{ marginTop: 16 }}>
-            {date(selected.scheduled_start)} — {date(selected.scheduled_end)}
+            {date(row.scheduled_start)} — {date(row.scheduled_end)}
           </p>
 
-          {operational && !selected.pending_command && (
+          {row.pending_command && <p role="status">Действие передано в обработку.</p>}
+          {operational && !row.pending_command && (
             <div className="actions">
-              {(selected.status === 'scheduled'
+              {(row.status === 'scheduled'
                 ? [
                     ['activate', 'Начать отключение'],
                     ['cancel', 'Отменить'],
                   ]
-                : selected.status === 'active'
+                : row.status === 'active'
                   ? [
                       ['complete', 'Подтвердить восстановление'],
                       ['cancel', 'Отменить'],
                     ]
                   : []
               ).map(([k, t]) => (
-                <button
-                  key={k}
-                  onClick={() => {
-                    setAction(k);
-                    setCommand(crypto.randomUUID());
-                  }}
-                >
+                <button key={k} disabled={save.pending} onClick={() => choose(k)}>
                   {t}
                 </button>
               ))}
             </div>
           )}
 
-          {action && (
+          {stale && (
+            <p role="alert">
+              Документ изменился. Проверьте текущее состояние и выберите действие заново.
+            </p>
+          )}
+          {confirmation && !stale && (
             <form
+              key={confirmation.command}
               onSubmit={(e) => {
                 e.preventDefault();
+                if (stale || save.pending) return;
 
                 const f = new FormData(e.currentTarget);
 
                 save.run(
                   () =>
-                    post(`/api/planned-outages/${selected.id}/actions`, {
-                      command_id: command,
-                      version: selected.version,
-                      action,
+                    post(`/api/planned-outages/${confirmation.document.id}/actions`, {
+                      command_id: confirmation.command,
+                      version: confirmation.document.version,
+                      action: confirmation.action,
                       comment: f.get('comment'),
                     }),
-                  () => {
-                    setSelected(undefined);
-                    setAction('');
-                  },
+                  close,
                 );
               }}
             >
@@ -164,8 +193,8 @@ export function PlannedOutages({ can }: { can: (r: string) => boolean }) {
               <button disabled={save.pending}>Подтвердить действие</button>
             </form>
           )}
-        </Modal>
+        </>
       )}
-    </>
+    </Modal>
   );
 }

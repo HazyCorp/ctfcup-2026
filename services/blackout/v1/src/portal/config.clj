@@ -23,7 +23,9 @@
     (when-not (<= raw minute hour)
       (throw (ex-info "Telemetry retention must satisfy raw <= minute <= hour"
                       {:code :invalid-telemetry-retention})))
-    {:raw-days raw :minute-days minute :hour-days hour :dedup-days (max 7 raw)}))
+    ;; The stream can deliver for seven days before a failure is retained for
+    ;; thirty more. A raw partition also lives through its entire UTC day.
+    {:raw-days raw :minute-days minute :hour-days hour :dedup-days (max 38 (inc raw) hour)}))
 
 (defn load-config
   []

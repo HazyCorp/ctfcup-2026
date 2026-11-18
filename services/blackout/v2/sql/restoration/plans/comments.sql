@@ -13,7 +13,8 @@ BEGIN
         PERFORM restoration_task(m,plan_id,task_id);
     END IF;
 
-    IF crew_only(m) AND NOT EXISTS(SELECT 1 FROM restoration_tasks t JOIN restoration_crews c ON
+    IF NOT (m->'roles' ?| ARRAY['engineer','dispatcher','senior_dispatcher'])
+       AND NOT EXISTS(SELECT 1 FROM restoration_tasks t JOIN restoration_crews c ON
         c.id=t.crew_id
         WHERE t.plan_id=$2 AND c.leader_id=(m->>'user_id')::uuid AND (task_id IS NULL OR t.id=task_id)) THEN
         PERFORM fail(403,'forbidden');
