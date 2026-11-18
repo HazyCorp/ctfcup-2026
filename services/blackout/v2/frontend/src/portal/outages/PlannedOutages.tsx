@@ -2,15 +2,15 @@ import { useState } from 'react';
 import { useApi } from '../../api';
 import { Badge, date, ErrorMessage, Modal } from '../../ui';
 import { useDocumentAction } from '../shared/document-action';
-import { useRow, useRows, useSave } from '../shared/queries';
+import { useArchivePage, useRow, useRows, useSave } from '../shared/queries';
 import { heading } from '../shared/heading';
-import { Loading } from '../shared/Loading';
+import { ArchivePages, Loading } from '../shared/Loading';
 import { Table } from '../shared/Table';
 import { District, AssetSelect } from '../shared/fields';
 
 export function PlannedOutages({ can }: { can: (r: string) => boolean }) {
   const { post } = useApi();
-  const q = useRows('planned-outages'),
+  const q = useArchivePage('planned-outages'),
     districts = useRows('districts'),
     assets = useRows('assets');
 
@@ -42,6 +42,7 @@ export function PlannedOutages({ can }: { can: (r: string) => boolean }) {
         ]}
         onSelect={(row) => setSelected(row.id)}
       />
+      <ArchivePages query={q} label="Страницы отключений" />
 
       {creating && (
         <Modal title="Плановое отключение" close={() => setCreating(false)}>

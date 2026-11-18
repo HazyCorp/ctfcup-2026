@@ -3,9 +3,9 @@ import { useApi } from '../api';
 import { Attachments } from '../components/attachments';
 import { ArchivePages, Loading } from '../components/page';
 import { useDocumentAction } from '../hooks/document-action';
-import { useArchivePage, useRow, useRows, useSave } from '../hooks/queries';
+import { useArchivePage, useRows, useSave } from '../hooks/queries';
 import { type Row } from '../types';
-import { Badge, date, ErrorMessage, Modal } from '../ui';
+import { Badge, date, ErrorMessage, label, Modal } from '../ui';
 
 export function WorkorderDetail({
   id,
@@ -19,7 +19,7 @@ export function WorkorderDetail({
   close: () => void;
 }) {
   const { post } = useApi();
-  const q = useRow('workorders', id);
+  const q = useArchivePage<Row>(`workorders/${id}`, 5000);
   const files = useArchivePage(`files?owner_type=workorder&owner_id=${id}&status=ready`);
   const save = useSave();
   const [fileId, setFileId] = useState('');
@@ -153,13 +153,18 @@ export function WorkorderDetail({
           <Attachments owner="workorder" id={id} onUploaded={(r) => setFileId(r.id)} />
           <h3 style={{ marginTop: 24 }}>История наряда</h3>
           <div className="timeline">
-            {row.history?.map((h: Row, i: number) => (
-              <article key={h.id || i}>
+            {row.history?.map((h: Row) => (
+              <article key={h.id}>
                 <small>{date(h.created_at)}</small>
-                <p>{h.action || h.status}</p>
+                <p>
+                  {h.activity_id?.includes('/reminder/')
+                    ? 'Напоминание · ' + label(h.to_status)
+                    : label(h.from_status) + ' → ' + label(h.to_status)}
+                </p>
               </article>
             ))}
           </div>
+          <ArchivePages query={q} label="Страницы истории наряда" />
         </>
       )}
     </Modal>

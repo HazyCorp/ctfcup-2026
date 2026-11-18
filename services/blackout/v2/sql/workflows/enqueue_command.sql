@@ -12,8 +12,17 @@ DECLARE
     ids jsonb;
     file_row files;
     reason text;
+    checked_at timestamptz;
 
 BEGIN
+    -- Match grant_membership's user-before-membership lock order. A queued
+    -- command carries the decision taken here across later permission changes.
+    PERFORM 1 FROM users WHERE id=uid AND enabled FOR SHARE;
+    IF NOT FOUND THEN PERFORM fail(403,'forbidden'); END IF;
+    SELECT to_jsonb(ms) INTO m FROM memberships ms
+        WHERE ms.user_id=uid AND ms.organization_id=oid AND ms.enabled FOR SHARE;
+    IF NOT FOUND THEN PERFORM fail(403,'forbidden'); END IF;
+
     IF kind<>'workorder' THEN
         PERFORM require_role(m,'dispatcher','senior_dispatcher');
     END IF;
@@ -137,11 +146,13 @@ BEGIN
         END IF;
     END IF;
 
+    checked_at=clock_timestamp();
     INSERT INTO workflow_commands(id,organization_id,entity_type,entity_id,action,actor_id,request_hash,
-        payload,request_id) VALUES(cid,oid,kind,eid,act,uid,hash(b::text),b,request_key);
+        payload,request_id,authorization_checked_at) VALUES(cid,oid,kind,eid,act,uid,hash(b::text),b,request_key,checked_at);
     result=workflow_pending(kind,eid,cid);
+    CALL audit_event(m,did,kind,eid,'command_requested',jsonb_build_object(
+        'command_id',cid,'action',act,'authorization_checked_at',checked_at));
     CALL submit_event((m->>'organization_id')::uuid,did,'workflow','command',
         jsonb_build_object('kind',kind,'id',eid,'command_id',cid));
 
-    CALL audit_event(m,did,kind,eid,'command_requested',jsonb_build_object('command_id',cid,'action',act));
 END $$;

@@ -118,7 +118,7 @@
             (when cid
               (db/write!
                tx
-               ["UPDATE workflow_commands SET status=?,applied_at=now() WHERE id=?"
+               ["UPDATE workflow_commands SET status=?,applied_at=clock_timestamp() WHERE id=?"
                 (if reason "rejected" "applied") cid]))
             (db/write!
              tx

@@ -12,16 +12,17 @@ import {
 } from '@xyflow/react';
 import { ApiError, useApi } from '../../api';
 import { Badge, ErrorMessage } from '../../ui';
-import { useRows, useSave } from '../shared/queries';
+import { useArchivePage, useRows, useSave } from '../shared/queries';
 import { type Row } from '../shared/types';
 import { heading } from '../shared/heading';
-import { Loading } from '../shared/Loading';
+import { ArchivePages, Loading } from '../shared/Loading';
 import { graphEdges, Network } from '../overview/Network';
 
 export function Topology({ can }: { can: (r: string) => boolean }) {
   const { api, post } = useApi();
-  const published = useRows('topology?status=published');
-  const q = useRows('topology'),
+  const [publishedOnly, setPublishedOnly] = useState(false);
+  const published = useRows('topology?status=published&limit=1');
+  const q = useArchivePage(publishedOnly ? 'topology?status=published' : 'topology'),
     assets = useRows('assets'),
     districts = useRows('districts'),
     telemetry = useCurrentTelemetry();
@@ -38,7 +39,7 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
   const save = useSave();
 
   const [conflict, setConflict] = useState(false);
-  const current = published.data?.items || [];
+  const current = q.previousPage ? [] : published.data?.items || [];
   const currentIds = new Set(current.map((g) => g.id));
   const recent = q.data?.items || [];
   const graphs = [...current, ...recent.filter((g) => !currentIds.has(g.id))];
@@ -78,6 +79,10 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
             ...(draft === 'new' ? {} : { version: draft.version }),
           }),
         });
+        if (draft === 'new') {
+          q.firstPage();
+          setPublishedOnly(false);
+        }
         setSelected(saved.id);
         setDraft(null);
       } catch (e) {
@@ -105,6 +110,19 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
       <ErrorMessage error={published.error} />
       <div className="toolbar">
         {!draft && (
+          <label>
+            <input
+              type="checkbox"
+              checked={publishedOnly}
+              onChange={(e) => {
+                setPublishedOnly(e.target.checked);
+                setSelected('');
+              }}
+            />
+            Только опубликованные
+          </label>
+        )}
+        {!draft && (
           <select
             aria-label="Версия схемы"
             style={{ maxWidth: 430 }}
@@ -127,6 +145,8 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
 
         {graph && !draft && <Badge value={graph.status} />}
       </div>
+
+      {!draft && <ArchivePages query={q} label="Страницы версий схемы" />}
 
       {draft ? (
         <>
@@ -247,11 +267,13 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
             onSubmit={(e) => {
               e.preventDefault();
               save.run(async () =>
-                setImpact(
-                  await post(`/api/topology/${graph.id}/impact`, {
+                setImpact({
+                  ...await post(`/api/topology/${graph.id}/impact`, {
                     disabled_asset_ids: impactAsset ? [impactAsset] : [],
                   }),
-                ),
+                  graphId: graph.id,
+                  graphVersion: graph.version,
+                }),
               );
             }}
           >
@@ -272,7 +294,7 @@ export function Topology({ can }: { can: (r: string) => boolean }) {
             <button disabled={save.pending}>Рассчитать связность</button>
           </form>
 
-          {impact && (
+          {impact && impact.graphId === graph.id && impact.graphVersion === graph.version && (
             <p role="status" style={{ marginTop: 16 }}>
               Потребители без связи с источником:{' '}
               {(impact.disconnected_consumers || [])

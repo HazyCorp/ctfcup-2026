@@ -33,13 +33,3 @@ BEGIN
       INTO edges FROM jsonb_array_elements(b->'edges') WITH ORDINALITY AS edge(e,pos);
     RETURN b || jsonb_build_object('nodes',nodes,'edges',edges,'invalid_graph',true);
 END $$;
-
-CREATE OR REPLACE FUNCTION list_topology(m jsonb, published_only boolean) RETURNS jsonb
-    LANGUAGE sql STABLE AS $$
-    SELECT jsonb_build_object('items',coalesce(jsonb_agg(canonical_topology(to_jsonb(t),true)
-               ORDER BY t.created_at DESC,t.id),'[]'))
-      FROM (SELECT * FROM topology_versions
-             WHERE organization_id=(m->>'organization_id')::uuid AND visible(m,district_id)
-               AND (NOT published_only OR status='published')
-             ORDER BY created_at DESC,id LIMIT 500) t
-$$;

@@ -1,16 +1,16 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { useApi } from '../api';
 import { District } from '../components/forms';
-import { heading, Loading } from '../components/page';
+import { ArchivePages, heading, Loading } from '../components/page';
 import { Table } from '../components/table';
-import { useRows, useSave } from '../hooks/queries';
+import { useArchivePage, useRows, useSave } from '../hooks/queries';
 import { type Row } from '../types';
 import { Badge, ErrorMessage, Modal } from '../ui';
 import { SwitchingDetail } from './switching-detail';
 
 export function Switching({ can, userId }: { can: (r: string) => boolean; userId: string }) {
   const { api } = useApi();
-  const q = useRows('switching');
+  const q = useArchivePage('switching');
   const assets = useRows('assets');
   const districts = useRows('districts');
   const [editing, setEditing] = useState<Row | null>();
@@ -70,6 +70,7 @@ export function Switching({ can, userId }: { can: (r: string) => boolean; userId
         ]}
         onSelect={(r) => setSelected(r.id)}
       />
+      <ArchivePages query={q} label="Страницы программ переключений" />
       {selected && (
         <SwitchingDetail
           id={selected}
