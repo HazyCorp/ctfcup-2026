@@ -1,17 +1,90 @@
-CREATE OR REPLACE FUNCTION visible_shift(m jsonb, shift_row jsonb) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+CREATE OR REPLACE FUNCTION page_size(q jsonb, default_size integer, max_size integer)
+RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE
-    assigned jsonb;
+    value text=q->>'limit';
 BEGIN
-    IF NOT crew_only(m) THEN
-        RETURN shift_row;
+    IF value IS NULL THEN RETURN default_size; END IF;
+    IF value !~ '^[0-9]{1,3}$' OR value::integer NOT BETWEEN 1 AND max_size THEN
+        PERFORM fail(400,'invalid_limit');
+    END IF;
+    RETURN value::integer;
+END $$;
+
+CREATE OR REPLACE FUNCTION document_page(m jsonb, kind text, q jsonb, exporting boolean DEFAULT false)
+RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+    size integer=page_size(q,CASE WHEN exporting THEN 64 ELSE 500 END,CASE WHEN exporting THEN 64 ELSE 500 END);
+    cursor_text text=q->>'cursor';
+    after_time timestamptz;
+    after_id uuid;
+    term text=coalesce(q->>'q','');
+    cols text;
+    r jsonb;
+BEGIN
+    IF length(term)>200 THEN PERFORM fail(400,'invalid_query'); END IF;
+    IF cursor_text IS NOT NULL THEN
+        BEGIN
+            IF cursor_text !~ '^[0-9T:.+Z-]{10,40}[|][0-9a-fA-F-]{36}$' THEN
+                PERFORM fail(400,'invalid_cursor');
+            END IF;
+            after_time=split_part(cursor_text,'|',1)::timestamptz;
+            after_id=split_part(cursor_text,'|',2)::uuid;
+        EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow OR invalid_text_representation THEN
+            PERFORM fail(400,'invalid_cursor');
+        END;
+    END IF;
+    IF kind='asset' THEN
+        cols=CASE WHEN exporting THEN 'designation,restrictions,'
+                  ELSE 'left(designation,120) AS designation,length(designation)>120 AS designation_truncated,' END
+             ||'type,updated_at';
+    ELSIF kind='shift' THEN
+        cols='left(summary,240) AS summary,length(summary)>240 AS summary_truncated,outgoing_user_id,incoming_user_id,status,accepted_at';
+    ELSE
+        PERFORM fail(400,'invalid_entity');
     END IF;
 
-    SELECT coalesce(jsonb_agg(item ORDER BY position),'[]') INTO assigned
-        FROM jsonb_array_elements(shift_row#>'{snapshot,workorders}') WITH ORDINALITY AS snapshot(item,position)
-        JOIN workorders w ON w.id=(item->>'id')::uuid
-        WHERE w.organization_id=(m->>'organization_id')::uuid AND w.district_id=(shift_row->>'district_id')::uuid
-          AND w.assignee_id=(m->>'user_id')::uuid;
-    RETURN jsonb_set(shift_row,'{snapshot,workorders}',assigned);
+    -- Historical CSV designations can include padding. Budget their actual bytes
+    -- before fetching them, and deliver an oversized single record on its own.
+    EXECUTE format('
+        WITH candidates AS MATERIALIZED (
+            SELECT id,created_at,%s AS bytes FROM %I
+            WHERE organization_id=$1 AND visible($2,district_id)
+              AND ($3 IS NULL OR created_at<$3 OR (created_at=$3 AND id>$4)) %s
+            ORDER BY created_at DESC,id LIMIT $5+1
+        ), ranked AS (
+            SELECT *,row_number() OVER w AS n,sum(bytes) OVER w AS total
+            FROM candidates WINDOW w AS (ORDER BY created_at DESC,id)
+        ), page AS MATERIALIZED (
+            SELECT id,created_at FROM ranked WHERE n<=$5 AND (n=1 OR total<=524288)
+        ), items AS (
+            SELECT t.id,t.organization_id,t.district_id,t.version,t.created_at,%s
+            FROM page JOIN %I t USING(id)
+        )
+        SELECT jsonb_build_object(''items'',coalesce((SELECT jsonb_agg(to_jsonb(i) ORDER BY created_at DESC,id)
+                                                     FROM items i),''[]'')) ||
+               CASE WHEN (SELECT count(*) FROM candidates)>(SELECT count(*) FROM page)
+                    THEN jsonb_build_object(''next_cursor'',(SELECT (to_jsonb(created_at)#>>''{}'') || ''|'' || id::text
+                                                             FROM page ORDER BY created_at,id DESC LIMIT 1))
+                    ELSE ''{}''::jsonb END',
+        CASE WHEN exporting THEN 'octet_length(designation)+octet_length(restrictions)' ELSE '0' END,
+        entity_table(kind),
+        CASE WHEN kind='asset' THEN 'AND ($6='''' OR position(lower($6) in lower(designation))>0)' ELSE '' END,
+        cols,entity_table(kind))
+    INTO r USING (m->>'organization_id')::uuid,m,after_time,after_id,size,term;
+    RETURN r;
+END $$;
+
+CREATE OR REPLACE FUNCTION shift_detail(m jsonb, shift_row jsonb, q jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+    cursor_text text=q->>'cursor';
+    size integer=page_size(q,50,100);
+BEGIN
+    IF cursor_text IS NOT NULL AND cursor_text !~ '^(incidents|switching|workorders)[|][0-9]{1,10}$' THEN
+        PERFORM fail(400,'invalid_cursor');
+    END IF;
+    RETURN shift_row || shift_snapshot_page((shift_row->>'id')::uuid,(m->>'organization_id')::uuid,
+                       (shift_row->>'district_id')::uuid,CASE WHEN crew_only(m) THEN (m->>'user_id')::uuid END,
+                       coalesce(split_part(cursor_text,'|',1),''),coalesce(split_part(cursor_text,'|',2)::bigint,0),size);
 END $$;
 
 CREATE OR REPLACE FUNCTION list_entities(m jsonb, kind text, query text DEFAULT '') RETURNS jsonb LANGUAGE
@@ -25,16 +98,19 @@ BEGIN
         PERFORM fail(400,'invalid_entity');
     END IF;
 
+    IF kind IN ('asset','shift') THEN
+        RETURN document_page(m,kind,jsonb_build_object('q',query));
+    END IF;
+
     IF length(query)>200 THEN
         PERFORM fail(400,'invalid_query');
     END IF;
 
     EXECUTE
-        format('SELECT coalesce(jsonb_agg(row),''[]'') FROM (SELECT %s AS row FROM %I t WHERE organization_id=$1 AND visible($2,district_id) %s %s ORDER BY created_at DESC,id LIMIT 500) q',
-    CASE WHEN kind='shift' THEN 'visible_shift($2,to_jsonb(t))' ELSE 'to_jsonb(t)' END,tab,
-    CASE WHEN kind='asset' THEN 'AND position(lower($3) in lower(designation))>0' ELSE '' END,
+        format('SELECT coalesce(jsonb_agg(row),''[]'') FROM (SELECT to_jsonb(t) AS row FROM %I t WHERE organization_id=$1 AND visible($2,district_id) %s ORDER BY created_at DESC,id LIMIT 500) q',
+    tab,
     CASE WHEN kind='workorder' AND crew_only(m) THEN 'AND assignee_id=($2->>''user_id'')::uuid' ELSE '' END)
-    INTO rows USING (m->>'organization_id')::uuid,m,coalesce(query,'');
+    INTO rows USING (m->>'organization_id')::uuid,m;
 
     IF kind='workorder' THEN
         SELECT coalesce(jsonb_agg(r||jsonb_build_object('asset_ids',(SELECT coalesce(jsonb_agg(asset_id

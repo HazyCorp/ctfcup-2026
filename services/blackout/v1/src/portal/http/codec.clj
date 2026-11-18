@@ -6,10 +6,14 @@
             [clojure.string :as str]
             [clojure.walk :as walk]
             [portal.auth :as auth]
+            [portal.http.ingress :as ingress]
             [portal.auth.fast-session :as fast-session])
   (:import [java.io InputStream File OutputStream]
            [com.fasterxml.jackson.core JsonFactory JsonGenerator]
            [jakarta.servlet.http HttpServletRequest HttpServletResponse]
+           [org.eclipse.jetty.ee10.servlet ServletContextRequest]
+           [org.eclipse.jetty.server Request]
+           [java.util.function Consumer]
            [java.net URL]
            [java.util UUID]
            [java.time Instant LocalDate OffsetDateTime]))
@@ -74,6 +78,11 @@
                   (map (fn [k] [(str/lower-case k) (.getHeader request k)]))
                   (enumeration-seq (.getHeaderNames request)))
    :content-type (.getContentType request)
+   :upload-content-type (.getAttribute request ingress/upload-content-type)
+   :on-complete (fn [finish]
+                  (Request/addCompletionListener
+                    (ServletContextRequest/getServletContextRequest request)
+                    (reify Consumer (accept [_ _] (finish)))))
    :content-length (.getContentLengthLong request)
    :character-encoding (.getCharacterEncoding request)
    :body (.getInputStream request)
@@ -87,8 +96,8 @@
   [request]
   (if (and (not= "/api/files" (:uri request))
            (str/starts-with? (or (:content-type request) "") "application/json"))
-    (let [bytes (.readNBytes ^InputStream (:body request) 1048577)]
-      (when (> (alength bytes) 1048576)
+    (let [bytes (.readNBytes ^InputStream (:body request) (inc ingress/body-limit))]
+      (when (> (alength bytes) ingress/body-limit)
         (auth/failure 413 :request_too_large "Запрос слишком большой."))
       (try (assoc request :body-params (json/parse-string (String. bytes "UTF-8") true))
            (catch Exception _ (auth/failure 400 :invalid_json "Некорректный JSON."))))

@@ -1,3 +1,10 @@
+CREATE OR REPLACE FUNCTION check_asset_parameters(parameters jsonb) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    IF octet_length(parameters::text)>65536 THEN
+        PERFORM fail(400,'parameters_too_large','Параметры оборудования превышают 64 КиБ');
+    END IF;
+END $$;
+
 CREATE OR REPLACE FUNCTION validated_document(m jsonb, kind text, did uuid, b jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
     r jsonb;

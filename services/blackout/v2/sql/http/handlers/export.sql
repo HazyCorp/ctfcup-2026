@@ -6,11 +6,12 @@ DECLARE
     text_body text;
 
 BEGIN
-    r=list_entities(m,'asset',q->>'q');
+    r=document_page(m,'asset',q,true);
     SELECT chr(65279)||E'id,district_id,designation,type,restrictions,version\r\n'||coalesce(string_agg(
-    csv_cell(x->>'id')||','||csv_cell(x->>'district_id')||','||csv_cell(x->>'designation')||','||csv_cell(x->>'type')||','||csv_cell(x->>'restrictions')||','||csv_cell(x->>'version'),E'\r\n'),'')||E'\r\n' INTO text_body FROM jsonb_array_elements(r->'items') x;
+    csv_cell(x->>'id')||','||csv_cell(x->>'district_id')||','||csv_cell(x->>'designation')||','||csv_cell(x->>'type')||','||csv_cell(x->>'restrictions')||','||csv_cell(x->>'version'),E'\r\n' ORDER BY position),'')||CASE WHEN jsonb_array_length(r->'items')>0 THEN E'\r\n' ELSE '' END INTO text_body FROM jsonb_array_elements(r->'items') WITH ORDINALITY AS rows(x,position);
 
     result=jsonb_build_object('status',200,'type','text/csv; charset=utf-8','disposition',
-        'attachment; filename=assets.csv','text',text_body);
+        CASE WHEN r ? 'next_cursor' OR q ? 'cursor' THEN 'attachment; filename=assets-page.csv'
+             ELSE 'attachment; filename=assets.csv' END,'text',text_body) || (r-'items');
     RETURN;
 END $$;

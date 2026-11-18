@@ -15,11 +15,15 @@
 
 (defn access-entity!
   [ds member owner-type id]
-  (case owner-type
-    "asset" (assets/get! ds member id)
-    "incident" (incidents/get! ds member id)
-    "workorder" (workorders/get! ds member id)
-    (d/fail! 400 :invalid-owner "Неизвестный тип владельца вложения")))
+  ;; Attachment authorization only needs the district and, for work orders, the assignee.
+  (let [sql (case owner-type
+              "asset" "SELECT district_id FROM assets WHERE organization_id=? AND id=?"
+              "incident" "SELECT district_id FROM incidents WHERE organization_id=? AND id=?"
+              "workorder" "SELECT district_id,assignee_id FROM workorders WHERE organization_id=? AND id=?"
+              (d/fail! 400 :invalid-owner "Неизвестный тип владельца вложения"))
+        row (d/checked-entity! member
+              (db/execute-one! ds [sql (:organization-id member) (d/uuid id)]))]
+    (if (= "workorder" owner-type) (workorders/authorize-read! member row) row)))
 
 (defn- response [status value] {:status status :body value})
 
@@ -86,13 +90,11 @@
    ["/api/members/:id" {:put (update-handler ds members/update! 200)}]
 
    ["/api/assets"
-    {:get
-     (fn [r]
-       (response 200 {:items (assets/search! ds (d/context! ds r) (get-in r [:query-params "q"]))}))
+    {:get (page-handler ds assets/page)
      :post (create-handler ds assets/create!)}]
    ["/api/assets/export"
     {:conflicting true
-     :get (fn [r] (assets/export! ds (d/context! ds r) (get-in r [:query-params "q"])))}]
+     :get (fn [r] (assets/export! ds (d/context! ds r) (:query-params r)))}]
    ["/api/assets/:id"
     {:conflicting true
      :get (get-handler ds assets/get!)
@@ -128,7 +130,7 @@
    ["/api/planned-outages/:id/actions" {:post (update-handler ds planned/action! 202)}]
 
    ["/api/shifts" {:get (page-handler ds shifts/page) :post (create-handler ds shifts/create!)}]
-   ["/api/shifts/:id" {:get (get-handler ds shifts/get!)}]
+   ["/api/shifts/:id" {:get (fn [r] (response 200 (shifts/get! ds (d/context! ds r) (get-in r [:path-params :id]) (:query-params r))))}]
    ["/api/shifts/:id/accept" {:post (update-handler ds shifts/accept! 200)}]
 
    ["/api/telemetry" {:get (list-handler ds telemetry/latest)}]

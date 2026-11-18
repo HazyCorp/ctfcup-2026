@@ -8,7 +8,6 @@ DECLARE
     starts timestamptz=coalesce((b->>'scheduled_start')::timestamptz,now());
     ends timestamptz;
     r jsonb;
-    snap jsonb;
 
 BEGIN
     IF kind IN ('asset','topology') THEN
@@ -27,8 +26,9 @@ BEGIN
     END IF;
 
     IF kind='asset' THEN
+        PERFORM check_asset_parameters(b->'parameters');
         INSERT INTO assets(id,organization_id,district_id,designation,type,parameters,restrictions)
-        VALUES(eid,oid,did,b->>'designation',b->>'type',coalesce(b->'parameters','{}'),optional_text(b,
+        VALUES(eid,oid,did,required_text(b,'designation',120),b->>'type',coalesce(b->'parameters','{}'),optional_text(b,
             'restrictions',5000)) RETURNING to_jsonb(assets) INTO result;
 
     ELSIF kind='incident' THEN
@@ -55,19 +55,11 @@ BEGIN
         VALUES(eid,oid,did,uid,b->'nodes',b->'edges') RETURNING to_jsonb(topology_versions) INTO result;
 
     ELSIF kind='shift' THEN
-        -- All three collections use the same statement snapshot.
-        SELECT jsonb_build_object('incidents',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'title',
-            title,'status',status,'version',version)),'[]') FROM incidents WHERE organization_id=oid AND
-            district_id=did AND status<>'resolved'),
-        'workorders',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'title',title,'status',status,
-            'version',version)),'[]') FROM workorders WHERE organization_id=oid AND district_id=did AND status
-            NOT IN ('closed','cancelled')),
-        'switching',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'title',title,'status',status,
-            'version',version)),'[]') FROM switching_programs WHERE organization_id=oid AND district_id=did
-            AND status NOT IN ('completed','cancelled'))) INTO snap;
-
-        INSERT INTO shifts(id,organization_id,district_id,outgoing_user_id,summary,snapshot) VALUES(eid,oid,
-            did,uid,required_text(b,'summary',10000),snap) RETURNING to_jsonb(shifts) INTO result;
+        INSERT INTO shifts(id,organization_id,district_id,outgoing_user_id,summary) VALUES(eid,oid,
+            did,uid,required_text(b,'summary',10000)) RETURNING to_jsonb(shifts) INTO result;
+        IF NOT capture_shift_snapshot(eid,oid,did) THEN
+            PERFORM fail(409,'snapshot_too_large','В снимке допускается до 1000 открытых документов и до 1 МиБ заголовков');
+        END IF;
 
     ELSIF kind='workorder' THEN
         PERFORM person(m,did,(b->>'assignee_id')::uuid,'crew_lead');

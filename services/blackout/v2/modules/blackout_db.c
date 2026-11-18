@@ -50,6 +50,13 @@ static int connection_alive(PGconn *conn)
 
 PGresult *blackout_query(const char *dsn, const char *sql, int count, const char *const *params)
 {
+    return blackout_query_checked(dsn, sql, count, params, NULL, NULL, NULL, NULL);
+}
+
+PGresult *blackout_query_checked(const char *dsn, const char *sql, int count,
+                                 const char *const *params, const int *lengths, const int *formats,
+                                 int (*current)(void *), void *ctx)
+{
     blackout_connection *c;
 
     pthread_once(&connection_once, connection_init);
@@ -85,9 +92,11 @@ PGresult *blackout_query(const char *dsn, const char *sql, int count, const char
             return NULL;
     }
     /* Do not replay after connection loss: the transaction may have committed. */
+    if (current && !current(ctx))
+        return NULL;
     if (strcmp(c->statement, sql))
-        return PQexecParams(c->conn, sql, count, NULL, params, NULL, NULL, 0);
-    return PQexecPrepared(c->conn, "blackout", count, params, NULL, NULL, 0);
+        return PQexecParams(c->conn, sql, count, NULL, params, lengths, formats, 0);
+    return PQexecPrepared(c->conn, "blackout", count, params, lengths, formats, 0);
 }
 
 int blackout_wal_read(blackout_wal *wal)

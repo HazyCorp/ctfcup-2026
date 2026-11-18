@@ -1,64 +1,41 @@
 (ns portal.shifts.service
   (:require [portal.ids :as ids]
-            [next.jdbc :as jdbc]
             [portal.db :as db]
             [portal.domain-support :as d]
             [portal.organizations.service :as org]
-            [portal.workorders.service :as workorders])
-  (:import (java.util UUID)))
-
-(defn- redact-snapshot
-  [visible row]
-  (if-let [workorders (get (:snapshot row) :workorders)]
-    (assoc-in row [:snapshot :workorders]
-              (filterv #(= (:district-id row) (get visible (d/uuid (:id %)))) workorders))
-    row))
-
-(defn- visible-shifts
-  [rows ds member]
-  (if (workorders/crew-only? member)
-    (let [ids (into #{} (comp (mapcat #(get-in % [:snapshot :workorders])) (map :id)) rows)
-          assignments (when (seq ids)
-                        (db/execute! ds
-                          ["SELECT id,district_id FROM workorders WHERE organization_id=? AND assignee_id=?
-                            AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(?::jsonb))"
-                           (:organization-id member) (:user-id member) (db/jsonb (vec ids))]))
-          visible (into {} (map (juxt :id :district-id)) assignments)]
-      (mapv #(redact-snapshot visible %) rows))
-    rows))
+            [portal.workorders.service :as workorders]))
 
 (defn page [ds member query]
-  (update (d/entity-page ds member "shifts" query) :items visible-shifts ds member))
+  (d/entity-page ds member "shifts" query nil
+    {:columns "id,organization_id,district_id,outgoing_user_id,incoming_user_id,status,version,
+               created_at,accepted_at,left(summary,240) AS summary,length(summary)>240 AS summary_truncated"}))
 
-(defn get! [ds member id]
-  (first (visible-shifts [(d/entity! ds member "shifts" id)] ds member)))
+(defn get! [ds member id query]
+  (let [shift (d/entity! ds member "shifts" id)
+        limit (d/page-size query 50 100)
+        cursor (get query "cursor")
+        [_ kind position] (when (string? cursor) (re-matches #"(incidents|switching|workorders)\|([0-9]{1,10})" cursor))]
+    (when (and cursor (nil? position)) (d/fail! 400 :invalid-cursor "Некорректный курсор снимка"))
+    (merge shift
+           (:page (db/execute-one! ds
+                    ["SELECT shift_snapshot_page(?,?,?,?,?,?,?::integer) AS page"
+                     (:id shift) (:organization-id member) (:district-id shift)
+                     (when (workorders/crew-only? member) (:user-id member))
+                     (or kind "") (if position (parse-long position) 0) limit])))))
 
 (defn create!
   [ds member body]
   (org/require-role! member d/operations)
-  (db/with-transaction [tx ds
-                          {:isolation :repeatable-read}]
-    (let
-      [district (org/require-district! tx member (:district-id body))
-       summary (d/text! (:summary body) "summary" 10000)
-       collections [["incidents" "incidents" "'resolved'"]
-                    ["workorders" "workorders" "'closed','cancelled'"]
-                    ["switching" "switching_programs" "'completed','cancelled'"]]
-       snapshots (db/execute-many! tx
-                   (mapv (fn [[_ table terminal]]
-                           [(str "SELECT id,title,status,version FROM " table
-                                 " WHERE organization_id=? AND district_id=? AND status NOT IN ("
-                                 terminal ") ORDER BY created_at")
-                            (:organization-id member) district])
-                         collections))
-       snapshot (into {} (map (fn [[kind] rows] [kind (mapv #(update % :id str) rows)])
-                              collections snapshots))
-       row
-       (db/execute-one!
-        tx
-        ["INSERT INTO shifts(id,organization_id,district_id,outgoing_user_id,summary,snapshot) VALUES (?,?,?,?,?,?) RETURNING *"
-         (ids/uuid7) (:organization-id member) district (:user-id member) summary
-         (db/jsonb snapshot)])]
+  (db/with-transaction [tx ds {:isolation :repeatable-read}]
+    (let [district (org/require-district! tx member (:district-id body))
+          summary (d/text! (:summary body) "summary" 10000)
+          row (db/execute-one! tx
+                ["INSERT INTO shifts(id,organization_id,district_id,outgoing_user_id,summary) VALUES (?,?,?,?,?) RETURNING *"
+                 (ids/uuid7) (:organization-id member) district (:user-id member) summary])]
+      (when-not (:fits (db/execute-one! tx
+                         ["SELECT capture_shift_snapshot(?,?,?) AS fits"
+                          (:id row) (:organization-id member) district]))
+        (d/fail! 409 :snapshot-too-large "В снимке допускается до 1000 открытых документов и до 1 МиБ заголовков"))
       (d/audit-event! tx member district "shift" (:id row) "created" {})
       row)))
 

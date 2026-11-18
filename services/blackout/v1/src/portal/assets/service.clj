@@ -1,11 +1,11 @@
 (ns portal.assets.service
   (:require [portal.ids :as ids]
             [clojure.string :as str]
-            [next.jdbc :as jdbc]
+            [portal.json :as json]
             [portal.db :as db]
             [portal.domain-support :as d]
             [portal.organizations.service :as org])
-  (:import (java.util UUID)))
+  (:import (java.nio.charset StandardCharsets)))
 
 (def asset-types #{"substation" "transformer" "bus" "line" "switch" "consumer"})
 
@@ -17,18 +17,20 @@
                body)
   body)
 
-(defn list! [ds member] (d/list-entities ds member "assets"))
+(defn- check-parameters! [parameters]
+  (when (> (alength (.getBytes (json/generate-string parameters) StandardCharsets/UTF_8)) 65536)
+    (d/fail! 400 :parameters-too-large "Параметры оборудования превышают 64 КиБ")))
 
-(defn search!
-  [ds member query]
-  (if (str/blank? query)
-    (list! ds member)
-    (do (when (> (count query) 200) (d/fail! 400 :invalid-query "Слишком длинный поисковый запрос"))
-        (d/list-entities ds
-                         member
-                         "assets"
-                         " AND position(lower(?) in lower(designation))>0"
-                         [query]))))
+(defn- asset-page [ds member query columns max-size]
+  (let [term (get query "q" "")]
+    (when-not (and (string? term) (<= (count term) 200))
+      (d/fail! 400 :invalid-query "Слишком длинный поисковый запрос"))
+    (d/entity-page ds member "assets" query
+      (when (seq term) " AND position(lower(?) in lower(designation))>0")
+      {:columns columns :filter-params (when (seq term) [term]) :max-size max-size})))
+
+(defn page [ds member query]
+  (asset-page ds member query "id,organization_id,district_id,designation,type,version,created_at,updated_at" 500))
 
 (defn- csv-cell
   [value]
@@ -38,21 +40,20 @@
 
 (defn export!
   [ds member query]
-  {:status 200
-   :headers {"Content-Type" "text/csv; charset=utf-8"
-             "Content-Disposition" "attachment; filename=assets.csv"
-             "Cache-Control" "no-store"}
-   :body (str "\uFEFF"
-              (str/join "," ["id" "district_id" "designation" "type" "restrictions" "version"])
-              "\r\n"
-              (str/join
-               "\r\n"
-               (map #(str/join
-                      ","
-                      (map csv-cell
-                           ((juxt :id :district-id :designation :type :restrictions :version) %)))
-                    (search! ds member query)))
-              "\r\n")})
+  (let [{:keys [items next-cursor]} (asset-page ds member query
+                                      "id,district_id,designation,type,restrictions,version,created_at" 64)
+        paged? (or next-cursor (get query "cursor"))]
+    {:status 200
+     :headers (cond-> {"Content-Type" "text/csv; charset=utf-8"
+                       "Content-Disposition" (if paged? "attachment; filename=assets-page.csv"
+                                                        "attachment; filename=assets.csv")
+                       "Cache-Control" "no-store"}
+                next-cursor (assoc "X-Next-Cursor" next-cursor))
+     :body (str "\uFEFFid,district_id,designation,type,restrictions,version\r\n"
+                (apply str (for [row items]
+                             (str (str/join "," (map csv-cell ((juxt :id :district-id :designation
+                                                                     :type :restrictions :version) row)))
+                                  "\r\n"))))}))
 
 (defn get! [ds member id] (d/entity! ds member "assets" id))
 
@@ -60,6 +61,7 @@
   [ds member body]
   (org/require-role! member d/engineering)
   (validated body)
+  (check-parameters! (get body :parameters {}))
   (db/with-transaction [tx ds]
     (let
       [district (org/require-district! tx member (:district-id body))
@@ -75,10 +77,14 @@
 (defn update!
   [ds member id body]
   (org/require-role! member d/engineering)
-  (validated body)
   (db/with-transaction [tx ds]
-    (let [old (d/entity! tx member "assets" id true)]
+    (let [old (d/entity! tx member "assets" id true)
+          body (merge (select-keys old [:designation :type :restrictions]) body)
+          changed-parameters? (and (contains? body :parameters) (not= (:parameters old) (:parameters body)))]
       (d/require-version! old (:version body))
+      (validated body)
+      (when changed-parameters?
+        (check-parameters! (:parameters body)))
       (when (and (:district-id body) (not= (:district-id old) (d/uuid (:district-id body))))
         (d/fail! 400 :district-fixed "Район существующего оборудования изменять нельзя"))
       (when (and (not= (:type old) (:type body)) (not= "switch" (:type body))
@@ -90,8 +96,8 @@
         [row
          (db/execute-one!
           tx
-          ["UPDATE assets SET designation=?,type=?,parameters=?,restrictions=?,version=version+1,updated_at=now() WHERE id=? RETURNING *"
-           (:designation body) (:type body) (db/jsonb (or (:parameters body) {}))
+          ["UPDATE assets SET designation=?,type=?,parameters=coalesce(?,parameters),restrictions=?,version=version+1,updated_at=now() WHERE id=? RETURNING *"
+           (:designation body) (:type body) (when changed-parameters? (db/jsonb (:parameters body)))
            (or (:restrictions body) "") (:id old)])]
         (d/audit-event! tx
                         member

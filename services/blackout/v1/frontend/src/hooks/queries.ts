@@ -12,13 +12,14 @@ export function useRows(path: string) {
   });
 }
 
-export function useHistoryRows(path: string) {
+export function useHistoryRows(path: string, search?: string) {
   const { api, organizationId } = useApi();
   return useInfiniteQuery({
-    queryKey: [organizationId, path, 'history'],
+    queryKey: [organizationId, path, 'history', search],
     initialPageParam: '',
     queryFn: ({ pageParam }) => {
       const query = new URLSearchParams({ limit: '50' });
+      if (search) query.set('q', search);
       if (pageParam) query.set('cursor', pageParam);
       return api<{ items: Row[]; next_cursor?: string }>(`/api/${path}?${query}`);
     },

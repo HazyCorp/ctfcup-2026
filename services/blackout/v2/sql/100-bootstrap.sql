@@ -8,6 +8,8 @@ SET search_path=portal,public;
 INSERT INTO settings VALUES('metrics_token',:'metrics_token');
 
 CREATE ROLE blackout_api LOGIN PASSWORD :'api_password';
+-- Install the API error log filter before parsing the first Bind parameters.
+ALTER ROLE blackout_api SET session_preload_libraries = 'blackout_crypto';
 CREATE ROLE blackout_jobs LOGIN PASSWORD :'jobs_password';
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;

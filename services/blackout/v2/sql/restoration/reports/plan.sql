@@ -6,6 +6,7 @@ DECLARE
     people jsonb;
     costs jsonb;
     durations jsonb;
+    decisions jsonb;
     completed integer;
     total integer;
 
@@ -62,15 +63,16 @@ BEGIN
             t.sequence,t.id
     ) r;
 
+    decisions=restoration_approval_page(plan_id);
     RETURN jsonb_build_object('plan',p,'generated_at',now(),'totals',totals,'crews',people,'materials',costs,
         'tasks',durations,
         'planned_cost',coalesce((SELECT sum((j->>'planned_cost')::numeric) FROM jsonb_array_elements(costs)
             j),0),
         'actual_cost',coalesce((SELECT sum((j->>'actual_cost')::numeric) FROM jsonb_array_elements(costs) j),
             0),
-        'approvals',coalesce((SELECT jsonb_agg(a ORDER BY a.created_at,a.id)
-            FROM (SELECT ap.id,ap.plan_id,ap.revision,ap.actor_id,ap.decision,ap.comment,ap.created_at
-                  FROM restoration_approvals ap WHERE ap.plan_id=$2) a),'[]'),
+        'approvals',coalesce((SELECT jsonb_agg(item ORDER BY ordinal DESC)
+            FROM jsonb_array_elements(decisions->'approvals') WITH ORDINALITY AS d(item,ordinal)),'[]'),
+        'approvals_next_cursor',decisions->'approvals_next_cursor',
         'closure_report',p->'closure_report');
 END $$;
 

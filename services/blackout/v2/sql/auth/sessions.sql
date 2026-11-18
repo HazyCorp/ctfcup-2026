@@ -17,6 +17,20 @@ BEGIN
         '' END);
 END $$;
 
+CREATE OR REPLACE PROCEDURE new_anonymous_session(peer text, INOUT result jsonb) LANGUAGE plpgsql AS $$
+DECLARE
+    source text=coalesce(nullif(peer,''),'local');
+BEGIN
+    PERFORM pg_advisory_xact_lock(811,41);
+    IF EXISTS (SELECT FROM sessions WHERE user_id IS NULL AND expires_at>now() AND anonymous_peer=source OFFSET 255)
+       OR EXISTS (SELECT FROM sessions WHERE user_id IS NULL AND expires_at>now() OFFSET 8191) THEN
+        PERFORM fail(429,'session_limit','Слишком много новых сеансов. Повторите позже.');
+    END IF;
+    CALL new_session(NULL,result);
+    UPDATE sessions SET anonymous_peer=source,expires_at=created_at+interval '10 minutes'
+      WHERE token_hash=hash(split_part(split_part(result->>'cookie','=',2),';',1));
+END $$;
+
 CREATE OR REPLACE PROCEDURE complete_signin(uid uuid, continuation text, change_required boolean,
     INOUT result jsonb) LANGUAGE plpgsql AS $$
 BEGIN

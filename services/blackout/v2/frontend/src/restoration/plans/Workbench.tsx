@@ -75,6 +75,7 @@ export function Workbench({
       {tab === 'report' && <PlanReport planId={id} />}
       {tab === 'journal' && (
         <PlanJournal
+          key={id}
           plan={plan}
           directory={directory}
           can={can}

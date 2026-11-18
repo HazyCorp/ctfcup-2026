@@ -60,7 +60,7 @@ export function AssetDetail({
               <dd>
                 {Object.entries(row.parameters || {}).map(([k, v]) => (
                   <div key={k}>
-                    {k === 'voltage_kv' ? 'Напряжение, кВ' : k}: {String(v)}
+                    {k === 'voltage_kv' ? 'Напряжение, кВ' : k}: {typeof v === 'object' ? JSON.stringify(v) : String(v)}
                   </div>
                 ))}
               </dd>

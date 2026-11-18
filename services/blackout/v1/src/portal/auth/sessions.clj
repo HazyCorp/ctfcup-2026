@@ -11,15 +11,19 @@
 ;; flush). Reuse it only within one servlet dispatch; the next request always
 ;; reads the database again, so revocation has no cross-request cache delay.
 (def ^:dynamic *request-sessions* nil)
+(def ^:dynamic *request-peer* nil)
 (def credential-version-attribute "portal.credential-version")
 
-(defn with-request-sessions [f]
-  (binding [*request-sessions* (atom {})] (f)))
+(defn with-request-sessions [peer f]
+  (binding [*request-sessions* (atom {}) *request-peer* peer] (f)))
 
 (defn- past-lifetime? [^Session session]
-  (let [interval (.getMaxInactiveInterval session)]
-    (and (not (.isNegative interval))
-         (not (.isBefore (Instant/now) (.plus (.getCreationTime session) interval))))))
+  (let [interval (.getMaxInactiveInterval session)
+        now (Instant/now)
+        created (.getCreationTime session)]
+    (or (and (not (.isNegative interval)) (not (.isBefore now (.plus created interval))))
+        (and (not (.isBefore now (.plusSeconds created 600)))
+             (nil? (fast-session/session-user-id session))))))
 
 (deftype ActivitySession [^Session delegate projection-dirty]
   Session
@@ -49,6 +53,12 @@
           threshold (min 60000 (max 0 (quot interval 2)))]
       (when (>= elapsed threshold)
         (.setLastAccessedTime delegate instant)))))
+
+(defn admission-limited? [error]
+  (loop [cause error]
+    (when cause
+      (or (and (instance? java.sql.SQLException cause) (= "P0829" (.getSQLState ^java.sql.SQLException cause)))
+          (recur (.getCause ^Throwable cause))))))
 
 (defn activity-repository
   [repository ds]
@@ -81,6 +91,9 @@
                                              (object-array [uid (or (.getAttribute delegate credential-version-attribute) 0)]))))
                           (throw (ex-info "Учётные данные изменились. Повторите вход."
                                           {:status 401 :code :credentials_changed})))
+                        (when (and (nil? uid) *request-peer*)
+                          (.queryForList jdbc "SELECT set_config('portal.session_peer',?,true)"
+                                         (object-array [*request-peer*])))
                         (.save ^SessionRepository repository delegate)
                         (fast-session/project! jdbc delegate uid)
                         nil))))

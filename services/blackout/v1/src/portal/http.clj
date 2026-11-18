@@ -4,6 +4,7 @@
             [portal.auth.fast-session :as fast-session]
             [portal.auth.sessions :as sessions]
             [portal.http.codec :as codec]
+            [portal.http.ingress :as ingress]
             [portal.http.routes :as routes]
             [portal.http.startup :as startup]
             [portal.telemetry.store :as telemetry]
@@ -33,20 +34,18 @@
   (let [ds (db/datasource config)
         history-ds (telemetry/datasource config)
         s3-client (delay ((requiring-resolve 'portal.files.service/client) config))
-        config (assoc config :telemetry-datasource history-ds :s3-client s3-client)
+        config (assoc config :telemetry-datasource history-ds :s3-client s3-client
+                             :readiness (atom nil))
         runtime (atom {:phase "initializing"})
         filter-config (atom nil)
         servlet
         (proxy [HttpServlet] []
           (service [request response]
-            (try (let [started (System/nanoTime)
-                       ring-request (codec/servlet-request request response)
+            (try (let [ring-request (codec/servlet-request request response)
                        state @runtime
                        result (if-let [app (:app state)]
                                 (app (codec/parse-json ring-request))
                                 (startup-response ring-request state))]
-                   (when-let [track (find-var 'portal.observability/track!)]
-                     (track (or (:status result) 200) (/ (- (System/nanoTime) started) 1000000.0)))
                    (codec/write-response! response result))
                  (catch clojure.lang.ExceptionInfo e
                    (let [{:keys [status code message]} (ex-data e)]
@@ -56,7 +55,10 @@
                                                             (or message (.getMessage e)))))))))
         server (Server. (QueuedThreadPool. 128 8))
         connector (doto (ServerConnector. server) (.setPort (:port config)))
-        context (doto (ServletContextHandler. ServletContextHandler/SESSIONS) (.setContextPath "/"))
+        context (doto (ServletContextHandler. ServletContextHandler/SESSIONS)
+                  (.setContextPath "/")
+                  (.setMaxFormContentSize ingress/form-limit)
+                  (.setMaxFormKeys ingress/form-fields-limit))
         dispatches (EnumSet/of DispatcherType/REQUEST DispatcherType/ASYNC DispatcherType/ERROR)
         initialize (Thread.
                     #(try (startup/initialize-runtime! ds history-ds config runtime filter-config)
@@ -75,6 +77,7 @@
        Filter
          (init [_ cfg] (reset! filter-config cfg))
          (destroy [_]
+           (swap! (:readiness config) assoc :closed? true)
            (.interrupt initialize)
            (doseq [key [:sessions :security]]
              (when-let [filter (get-in @runtime [key :filter])] (.destroy ^Filter filter))))
@@ -83,7 +86,7 @@
                   (if-let [session-filter (get-in state [:sessions :filter])]
                     (if (fast-session/prepare! ds (get-in state [:sessions :resolver]) request response)
                       (.doFilter ^Filter (get-in state [:security :filter]) request response chain)
-                      (sessions/with-request-sessions
+                      (sessions/with-request-sessions (.getRemoteAddr request)
                         #(.doFilter
                           ^Filter session-filter request response
                           (reify FilterChain
@@ -100,17 +103,22 @@
                   (log/log!
                    {:level "ERROR" :event "request_failed" :error_code (.getName (class e))
                     :error_frames (mapv str (take 12 (.getStackTrace e)))})
-                  (when-not (.isCommitted response)
-                    (.reset response)
-                    (codec/write-response!
-                     response
-                     (if (= :credentials_changed (:code (ex-data e)))
-                       (error-response 401 :credentials_changed "Учётные данные изменились. Повторите вход.")
-                       (error-response 500 :internal_error "Не удалось выполнить запрос.")))))))))
+                  (if (.isCommitted response)
+                    (throw e)
+                    (do
+                      (.reset response)
+                      (codec/write-response!
+                        response
+                        (cond
+                          (sessions/admission-limited? e)
+                          (error-response 429 :session_limit "Слишком много новых сеансов. Повторите позже.")
+                          (= :credentials_changed (:code (ex-data e)))
+                          (error-response 401 :credentials_changed "Учётные данные изменились. Повторите вход.")
+                          :else (error-response 500 :internal_error "Не удалось выполнить запрос."))))))))))
      "/*"
      dispatches)
     (.addServlet context (ServletHolder. servlet) "/")
-    (.setHandler server context)
+    (.setHandler server (ingress/handler context))
     (.start server)
     (.setDaemon initialize true)
     (.start initialize)

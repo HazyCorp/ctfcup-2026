@@ -61,7 +61,9 @@
                                   ["SELECT phase FROM bootstrap_state WHERE phase='seed-ready'"]))
                         (catch Exception _ false)))
         prerequisites? (and app-schema? history-schema? seed?)
-        dependencies (when prerequisites? (try (health/check ds config) (catch Exception _ nil)))
+        dependencies (when prerequisites?
+                       (health/refresh! ds config)
+                       (health/check ds config))
         checks (merge (zipmap (map first startup-labels) (repeat "waiting"))
                       {:postgres (if app-schema? "ready" "waiting")
                        :telemetry-history (if history-schema? "ready" "waiting")
@@ -97,10 +99,16 @@
                              :event "runtime_initialization_retry"
                              :error_code (.getName (class e))})
                   false)))]
-        (when-not initialized?
-          (if (< (System/currentTimeMillis) deadline)
-            (do (Thread/sleep 1000) (recur))
-            (do (swap! runtime assoc :phase "failed" :error-code "startup_timeout")
-                (log/log! {:level "ERROR"
-                           :event "runtime_initialization_timeout"
-                           :error_code "startup_timeout"}))))))))
+        (cond
+          (:closed? @(:readiness config)) nil
+          initialized?
+          (while (not (:closed? @(:readiness config)))
+            (Thread/sleep health/refresh-ms)
+            (health/refresh! ds config))
+          (< (System/currentTimeMillis) deadline)
+          (do (Thread/sleep 1000) (recur))
+          :else
+          (do (swap! runtime assoc :phase "failed" :error-code "startup_timeout")
+              (log/log! {:level "ERROR"
+                         :event "runtime_initialization_timeout"
+                         :error_code "startup_timeout"})))))))

@@ -18,6 +18,9 @@ BEGIN
     PERFORM version(r,b);
     did=(r->>'district_id')::uuid;
 
+    IF kind='asset' THEN
+        b=jsonb_build_object('designation',r->'designation','type',r->'type','restrictions',r->'restrictions') || b;
+    END IF;
     b=validated_document(m,kind,did,b);
 
     IF b->>'district_id'<>did::text OR (kind='incident' AND b->'district_id'='null'::jsonb) THEN
@@ -25,13 +28,18 @@ BEGIN
     END IF;
 
     IF kind='asset' THEN
+        IF b ? 'parameters' AND b->'parameters' IS DISTINCT FROM r->'parameters' THEN
+            PERFORM check_asset_parameters(b->'parameters');
+        END IF;
         IF b->>'type'<>r->>'type' AND b->>'type'<>'switch' AND EXISTS (
             SELECT 1 FROM asset_reservations WHERE organization_id=(m->>'organization_id')::uuid
                 AND asset_id=eid AND entity_type='switching' AND active) THEN
             PERFORM fail(409,'equipment_conflict');
         END IF;
-        UPDATE assets SET designation=b->>'designation',type=b->>'type',parameters=coalesce(b->'parameters',
-            '{}'),restrictions=optional_text(b,'restrictions',5000),version=assets.version+1,updated_at=now()
+        UPDATE assets SET designation=CASE WHEN b->'designation'=r->'designation' THEN assets.designation
+                                      ELSE required_text(b,'designation',120) END,
+            type=b->>'type',parameters=coalesce(b->'parameters',
+            assets.parameters),restrictions=optional_text(b,'restrictions',5000),version=assets.version+1,updated_at=now()
             WHERE id=eid RETURNING to_jsonb(assets) INTO result;
 
     ELSIF kind='incident' THEN

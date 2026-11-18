@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../api';
 import { type Row } from './types';
 
@@ -8,6 +8,23 @@ export function useRows(path: string) {
   return useQuery({
     queryKey: [organizationId, path],
     queryFn: () => api<{ items: Row[] }>(`/api/${path}`),
+    refetchInterval: 15000,
+  });
+}
+
+export function useHistoryRows(path: string, search?: string) {
+  const { api, organizationId } = useApi();
+  return useInfiniteQuery({
+    queryKey: [organizationId, path, 'history', search],
+    initialPageParam: '',
+    queryFn: ({ pageParam }) => {
+      const query = new URLSearchParams({ limit: '50' });
+      if (search) query.set('q', search);
+      if (pageParam) query.set('cursor', pageParam);
+      return api<{ items: Row[]; next_cursor?: string }>(`/api/${path}?${query}`);
+    },
+    getNextPageParam: (page) => page.next_cursor,
+    select: (data) => ({ items: data.pages.flatMap((page) => page.items) }),
     refetchInterval: 15000,
   });
 }

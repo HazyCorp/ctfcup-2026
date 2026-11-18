@@ -1,4 +1,6 @@
-import { date } from '../../ui';
+import { useState } from 'react';
+import { date, ErrorMessage } from '../../ui';
+import { useData } from '../shared/queries';
 import { Form } from '../shared/Form';
 import { useOperation } from '../shared/useOperation';
 import { eventNames } from '../shared/labels';
@@ -21,6 +23,10 @@ export function PlanJournal({
   const id = plan.id;
 
   const operation = useOperation();
+  const [pages, setPages] = useState<string[]>([]);
+  const cursor = pages[pages.length - 1];
+  const history = useData('/plans/' + id + '/approvals?cursor=' + (cursor || ''), !!cursor);
+  const page = cursor ? history.data : plan;
 
   return (
     <div className="restore-journal-layout">
@@ -70,8 +76,8 @@ export function PlanJournal({
 
       <aside className="restore-approval-log">
         <h3>Решения по плану</h3>
-        {plan.approvals.length ? (
-          plan.approvals.map((a: Row) => (
+        {page?.approvals.length ? (
+          page.approvals.map((a: Row) => (
             <article key={a.id}>
               <button
                 className="text-button"
@@ -99,7 +105,14 @@ export function PlanJournal({
             </article>
           ))
         ) : (
-          <p className="muted">Решений пока нет.</p>
+          <p className="muted">{cursor ? (history.isFetching ? 'Загрузка решений…' : '') : 'Решений пока нет.'}</p>
+        )}
+        <ErrorMessage error={history.error} />
+        {cursor && (
+          <button type="button" onClick={() => setPages(pages.slice(0, -1))}>К новым решениям</button>
+        )}
+        {page?.approvals_next_cursor && (
+          <button type="button" onClick={() => setPages([...pages, page.approvals_next_cursor])}>Ранее принятые решения</button>
         )}
       </aside>
     </div>

@@ -15,6 +15,8 @@ BEGIN
         IF method='GET' THEN
             IF kind='topology' THEN
                 r=list_topology(m,coalesce(q->>'status'='published',false));
+            ELSIF kind IN ('asset','shift') THEN
+                r=document_page(m,kind,q);
             ELSE
                 r=list_entities(m,kind,q->>'q');
             END IF;
@@ -40,7 +42,7 @@ BEGIN
             ELSIF kind='topology' THEN
                 r=canonical_topology(r,true);
             ELSIF kind='shift' THEN
-                r=visible_shift(m,r);
+                r=shift_detail(m,r,q);
             END IF;
 
         ELSIF method='PUT' THEN
