@@ -206,7 +206,7 @@ Datum blackout_route(PG_FUNCTION_ARGS)
     if (!uid)
         bo_fail(401, "unauthorized", NULL);
     if (str_eq(path, "/api/diagnostics") && str_eq(method, "GET"))
-        PG_RETURN_JSONB_P(bo_query("SELECT portal.readiness()", 0, NULL, NULL, NULL));
+        PG_RETURN_JSONB_P(bo_query("SELECT portal.diagnostics()", 0, NULL, NULL, NULL));
 
     oid = bo_text(headers, "x-organization-id");
     values[0] = CStringGetTextDatum(uid);

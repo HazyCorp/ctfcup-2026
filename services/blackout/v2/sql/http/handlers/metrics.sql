@@ -11,7 +11,10 @@ BEGIN
         'portal_files_bytes '||(SELECT coalesce(sum(size_bytes),0) FROM files WHERE
             status='ready')||E'\n'||
         'portal_worker_heartbeat_age_seconds '||(SELECT extract(epoch FROM now()-heartbeat) FROM
-            runtime)||E'\n';
+            runtime)||E'\n'||
+        (SELECT 'portal_maintenance_age_seconds '||coalesce(age_seconds::text,'NaN')||E'\n'||
+                'portal_maintenance_ready '||CASE WHEN status='ready' THEN '1' ELSE '0' END||E'\n'
+         FROM maintenance_health());
 
     result=jsonb_build_object('status',200,'type','text/plain; version=0.0.4','text',text_body);
     RETURN;

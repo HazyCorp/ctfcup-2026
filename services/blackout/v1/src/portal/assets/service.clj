@@ -5,7 +5,9 @@
             [portal.db :as db]
             [portal.domain-support :as d]
             [portal.organizations.service :as org])
-  (:import (java.nio.charset StandardCharsets)))
+  (:import (java.math BigDecimal)
+           (java.nio.charset StandardCharsets)
+           (org.postgresql.util PSQLException)))
 
 (def asset-types #{"substation" "transformer" "bus" "line" "switch" "consumer"})
 
@@ -17,9 +19,34 @@
                body)
   body)
 
+(defn- decimal-expansion [^BigDecimal number]
+  ;; jsonb writes decimals in plain notation and supports 16383 fractional
+  ;; digits. Count their characters without materializing the expanded value.
+  (let [scale (long (.scale number))
+        digits (if (zero? (.signum number)) 1 (max 1 (- (.precision number) scale)))
+        plain-length (+ digits (if (pos? scale) (inc scale) 0) (if (neg? (.signum number)) 1 0))]
+    (when (or (> scale 16383) (> digits 131072))
+      (d/fail! 400 :invalid-input "Число в параметрах оборудования вне диапазона JSONB"))
+    (max 0 (- plain-length (count (.toString number))))))
+
 (defn- check-parameters! [parameters]
-  (when (> (alength (.getBytes (json/generate-string parameters) StandardCharsets/UTF_8)) 65536)
-    (d/fail! 400 :parameters-too-large "Параметры оборудования превышают 64 КиБ")))
+  (let [compact-size (alength (.getBytes (json/generate-string parameters) StandardCharsets/UTF_8))
+        size (reduce (fn [size value]
+                       (let [size (if (instance? BigDecimal value) (+ size (decimal-expansion value)) size)]
+                         (if (> size 65536) (reduced size) size)))
+                     compact-size
+                     (tree-seq coll? #(if (map? %) (vals %) %) parameters))]
+    (when (> size 65536)
+      (d/fail! 400 :parameters-too-large "Параметры оборудования превышают 64 КиБ"))))
+
+(defn- write-asset! [tx statement]
+  (try (db/execute-one! tx statement)
+       (catch PSQLException e
+         ;; PostgreSQL also rejects JSON strings it cannot represent (such as
+         ;; U+0000) and extreme numeric exponents while casting to jsonb.
+         (if (contains? #{"22003" "22P02" "22P05"} (.getSQLState e))
+           (d/fail! 400 :invalid-input "Параметры оборудования невозможно сохранить в JSONB")
+           (throw e)))))
 
 (defn- asset-page [ds member query columns max-size]
   (let [term (get query "q" "")]
@@ -66,7 +93,7 @@
     (let
       [district (org/require-district! tx member (:district-id body))
        row
-       (db/execute-one!
+       (write-asset!
         tx
         ["INSERT INTO assets(id,organization_id,district_id,designation,type,parameters,restrictions) VALUES (?,?,?,?,?,?,?) RETURNING *"
          (ids/uuid7) (:organization-id member) district (:designation body) (:type body)
@@ -74,14 +101,22 @@
       (d/audit-event! tx member district "asset" (:id row) "created" {:version (:version row)})
       row)))
 
+(defn- update-parameters [old body]
+  (if (contains? body :voltage-kv)
+    (do
+      (when (or (contains? body :parameters) (not (number? (:voltage-kv body))))
+        (d/fail! 400 :invalid-input "Передайте либо parameters, либо числовое voltage_kv"))
+      (assoc body :parameters (assoc (:parameters old) "voltage_kv" (:voltage-kv body))))
+    body))
+
 (defn update!
   [ds member id body]
   (org/require-role! member d/engineering)
   (db/with-transaction [tx ds]
     (let [old (d/entity! tx member "assets" id true)
-          body (merge (select-keys old [:designation :type :restrictions]) body)
+          _ (d/require-version! old (:version body))
+          body (merge (select-keys old [:designation :type :restrictions]) (update-parameters old body))
           changed-parameters? (and (contains? body :parameters) (not= (:parameters old) (:parameters body)))]
-      (d/require-version! old (:version body))
       (validated body)
       (when changed-parameters?
         (check-parameters! (:parameters body)))
@@ -94,7 +129,7 @@
         (d/fail! 409 :equipment-conflict "Тип аппарата нельзя менять во время переключений"))
       (let
         [row
-         (db/execute-one!
+         (write-asset!
           tx
           ["UPDATE assets SET designation=?,type=?,parameters=coalesce(?,parameters),restrictions=?,version=version+1,updated_at=now() WHERE id=? RETURNING *"
            (:designation body) (:type body) (when changed-parameters? (db/jsonb (:parameters body)))

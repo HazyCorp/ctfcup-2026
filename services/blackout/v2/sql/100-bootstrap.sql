@@ -1,16 +1,17 @@
 SET search_path=portal,public;
 
-\getenv api_password API_PASSWORD
-\getenv jobs_password JOBS_PASSWORD
-\getenv metrics_token METRICS_TOKEN
-\getenv demo_password DEMO_PASSWORD
+-- Read the deployment secrets staged for PostgreSQL by its entrypoint. The
+-- migration container only needs its administrative database credential.
+INSERT INTO settings VALUES('metrics_token',pg_read_file('/run/blackout-admin/metrics-token'));
 
-INSERT INTO settings VALUES('metrics_token',:'metrics_token');
-
-CREATE ROLE blackout_api LOGIN PASSWORD :'api_password';
+CREATE ROLE blackout_api LOGIN;
+CREATE ROLE blackout_jobs LOGIN;
+DO $$ BEGIN
+    EXECUTE format('ALTER ROLE blackout_api PASSWORD %L',pg_read_file('/run/blackout-admin/api-password'));
+    EXECUTE format('ALTER ROLE blackout_jobs PASSWORD %L',pg_read_file('/run/blackout-admin/jobs-password'));
+END $$;
 -- Install the API error log filter before parsing the first Bind parameters.
 ALTER ROLE blackout_api SET session_preload_libraries = 'blackout_crypto';
-CREATE ROLE blackout_jobs LOGIN PASSWORD :'jobs_password';
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE ALL ON SCHEMA portal FROM PUBLIC;
@@ -24,7 +25,8 @@ GRANT EXECUTE ON PROCEDURE portal.tick() TO blackout_jobs;
 
 -- Demo data uses a generated password and requires changing it on first login.
 INSERT INTO users(id,email,display_name,password_hash,must_change_password,email_verified)
-VALUES('00000000-0000-4000-8000-000000000001','admin@demo.local','Администратор',portal.password_hash(:'demo_password'),true,true);
+VALUES('00000000-0000-4000-8000-000000000001','admin@demo.local','Администратор',
+    portal.password_hash(pg_read_file('/run/blackout-admin/demo-password')),true,true);
 
 INSERT INTO organizations(id,name) VALUES('00000000-0000-4000-8000-000000000002',
     'Северные электрические сети');

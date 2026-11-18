@@ -92,6 +92,14 @@
    :request-membership (.getAttribute request fast-session/membership-attribute)
    :request-datasource (.getAttribute request fast-session/datasource-attribute)})
 
+(defn- parse-request-body [request source]
+  (if (or (and (= :post (:request-method request)) (= "/api/assets" (:uri request)))
+          (and (= :put (:request-method request)) (str/starts-with? (:uri request) "/api/assets/")))
+    (let [body (json/parse-parameters-json source)]
+      ;; Only the asset envelope is typed. Nested parameter keys are opaque JSON.
+      (if (map? body) (update-keys body keyword) body))
+    (json/parse-string source true)))
+
 (defn parse-json
   [request]
   (if (and (not= "/api/files" (:uri request))
@@ -99,7 +107,7 @@
     (let [bytes (.readNBytes ^InputStream (:body request) (inc ingress/body-limit))]
       (when (> (alength bytes) ingress/body-limit)
         (auth/failure 413 :request_too_large "Запрос слишком большой."))
-      (try (assoc request :body-params (json/parse-string (String. bytes "UTF-8") true))
+      (try (assoc request :body-params (parse-request-body request (String. bytes "UTF-8")))
            (catch Exception _ (auth/failure 400 :invalid_json "Некорректный JSON."))))
     request))
 
