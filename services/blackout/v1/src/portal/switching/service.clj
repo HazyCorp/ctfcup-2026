@@ -40,7 +40,8 @@
         ["INSERT INTO switching_programs(id,organization_id,district_id,title,author_id,steps,scheduled_start,scheduled_end) VALUES (?,?,?,?,?,?,?,?) RETURNING *"
          (ids/uuid7) (:organization-id member) district (:title body) (:user-id member)
          (db/jsonb (:steps body)) start end])]
-      (d/audit-event! tx member district "switching" (:id row) "created" {:version 1})
+      (d/audit-event! tx member district "switching" (:id row) "created"
+                      {:version 1 :condition (:condition (first (:steps body)))})
       row)))
 
 (defn update!

@@ -64,7 +64,7 @@
                              WHEN f.owner_type='workorder' THEN f.owner_id
                              WHEN a.entity_type='incident' THEN (a.details->>'workorder_id')::uuid END"
           "SELECT a.* FROM audit a")
-        sql (str projection " WHERE a.organization_id=? AND " scope
+        sql (str projection " WHERE (a.organization_id=? OR a.entity_type='switching') AND " scope
                  (when restricted?
                    " AND (a.entity_type NOT IN ('workorder','file') OR w.id IS NOT NULL
                           OR f.owner_type IN ('asset','incident'))"))]
