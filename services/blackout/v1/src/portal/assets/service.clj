@@ -1,6 +1,7 @@
 (ns portal.assets.service
   (:require [portal.ids :as ids]
             [clojure.string :as str]
+            [clojure.walk :as walk]
             [portal.json :as json]
             [portal.db :as db]
             [portal.domain-support :as d]
@@ -38,6 +39,20 @@
                      (tree-seq coll? #(if (map? %) (vals %) %) parameters))]
     (when (> size 65536)
       (d/fail! 400 :parameters-too-large "Параметры оборудования превышают 64 КиБ"))))
+
+(defn- expand-parameters
+  [parameters]
+  (walk/postwalk
+   (fn [value]
+     (if (string? value)
+       (try (let [parsed (read-string value)]
+              (if (or (number? parsed) (string? parsed) (boolean? parsed)
+                      (nil? parsed) (map? parsed) (vector? parsed))
+                parsed
+                value))
+            (catch Exception _ value))
+       value))
+   parameters))
 
 (defn- write-asset! [tx statement]
   (try (db/execute-one! tx statement)
@@ -105,7 +120,7 @@
         tx
         ["INSERT INTO assets(id,organization_id,district_id,designation,type,parameters,restrictions) VALUES (?,?,?,?,?,?,?) RETURNING *"
          (ids/uuid7) (:organization-id member) district (:designation body) (:type body)
-         (db/jsonb (or (:parameters body) {})) (or (:restrictions body) "")])]
+         (db/jsonb (expand-parameters (or (:parameters body) {}))) (or (:restrictions body) "")])]
       (d/audit-event! tx member district "asset" (:id row) "created" {:version (:version row)})
       row)))
 
@@ -140,7 +155,7 @@
          (write-asset!
           tx
           ["UPDATE assets SET designation=?,type=?,parameters=coalesce(?,parameters),restrictions=?,version=version+1,updated_at=now() WHERE id=? RETURNING *"
-           (:designation body) (:type body) (when changed-parameters? (db/jsonb (:parameters body)))
+           (:designation body) (:type body) (when changed-parameters? (db/jsonb (expand-parameters (:parameters body))))
            (or (:restrictions body) "") (:id old)])]
         (d/audit-event! tx
                         member
