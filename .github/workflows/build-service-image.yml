@@ -3,10 +3,12 @@ name: Build service image
 # Analogue of hitbsecconf-ctf-2023 build-and-deploy-service-image.yml. Builds the
 # DigitalOcean snapshot for one service version and reports the snapshot id.
 # Built from the default branch, it also commits the id into do_vulnimages.json:
-#   <service>_<version>  every build, for reference;
-#   <service>            the image new / restored team VMs get. Set by the first
-#                        v1 build and moved by a rebuild of the version it points
-#                        to; switching to another version is a manual edit.
+#   <name>_<version>  every build, for reference;
+#   <name>            the image new / restored team VMs get. Set by the first
+#                     v1 build and moved by a rebuild of the version it points
+#                     to; switching to another version is a manual edit.
+# <name> is the service directory with "-" replaced by "_": the name of the service
+# in the cloud's services.txt, which allows only [0-9a-zA-Z_] (radio-service -> radio_service).
 # It does NOT deploy that file to the cloud master: run
 # `ansible-playbook cloud_master.yaml` yourself. HITB's deploy / recreate-vms
 # steps were disabled there too; the game-reset workflow is intentionally not ported.
@@ -82,25 +84,26 @@ jobs:
           python3 - <<'PY'
           import json, os
           path, service, version = os.environ["VULNIMAGES"], os.environ["SERVICE"], os.environ["VERSION"]
+          name = service.replace("-", "_")    # the cloud's name of the service (services.txt)
           snap = int(os.environ["SNAPSHOT_ID"])
           with open(path) as f:
               images = json.load(f)
-          key = f"{service}_{version}"
+          key = f"{name}_{version}"
           previous = images.get(key)
           images[key] = snap
-          active = images.get(service)
+          active = images.get(name)
           if active is None and version == "v1":
-              images[service] = snap          # the first v1 build becomes the active image
+              images[name] = snap             # the first v1 build becomes the active image
           elif active is not None and active == previous:
-              images[service] = snap          # rebuilt the active version: keep pointing at it
+              images[name] = snap             # rebuilt the active version: keep pointing at it
           with open(path, "w") as f:
               f.write(json.dumps(images, indent=4, sort_keys=True) + "\n")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write(f"active={images.get(service, '')}\n")
-              out.write(f"switched={'yes' if images.get(service) != active else 'no'}\n")
+              out.write(f"active={images.get(name, '')}\n")
+              out.write(f"switched={'yes' if images.get(name) != active else 'no'}\n")
           PY
           if git diff --quiet -- "$VULNIMAGES"; then
-            echo "do_vulnimages.json already has ${SERVICE}_${VERSION}=$SNAPSHOT_ID"; exit 0
+            echo "do_vulnimages.json already has ${SERVICE//-/_}_${VERSION}=$SNAPSHOT_ID"; exit 0
           fi
           # identity also for the rebase below
           git config user.name "github-actions[bot]"
@@ -133,17 +136,17 @@ jobs:
             if [ "$COMMIT_RAN" != "success" ]; then
               echo "Built from \`$GITHUB_REF_NAME\`, not \`$BRANCH\`: do_vulnimages.json NOT updated."
             elif [ -z "$COMMIT_SHA" ]; then
-              echo "do_vulnimages.json already had \`${SERVICE}_${VERSION}\` = \`$SNAPSHOT_ID\`."
+              echo "do_vulnimages.json already had \`${SERVICE//-/_}_${VERSION}\` = \`$SNAPSHOT_ID\`."
             else
-              echo "do_vulnimages.json on \`$BRANCH\` (\`${COMMIT_SHA:0:7}\`): \`${SERVICE}_${VERSION}\` = \`$SNAPSHOT_ID\`."
+              echo "do_vulnimages.json on \`$BRANCH\` (\`${COMMIT_SHA:0:7}\`): \`${SERVICE//-/_}_${VERSION}\` = \`$SNAPSHOT_ID\`."
               if [ "$SWITCHED" = "yes" ]; then
                 echo ""
-                echo "**Active image \`$SERVICE\` is now \`$ACTIVE\`** (new / restored team VMs get it)."
+                echo "**Active image \`${SERVICE//-/_}\` is now \`$ACTIVE\`** (new / restored team VMs get it)."
                 echo "Deploy: \`cd ansible/cloud && ansible-playbook cloud_master.yaml\`."
               else
                 echo ""
-                echo "Active image \`$SERVICE\` unchanged: \`${ACTIVE:-none}\`. To switch to this version, set"
-                echo "\`\"$SERVICE\": $SNAPSHOT_ID\` in do_vulnimages.json, commit and deploy (\`ansible-playbook cloud_master.yaml\`)."
+                echo "Active image \`${SERVICE//-/_}\` unchanged: \`${ACTIVE:-none}\`. To switch to this version, set"
+                echo "\`\"${SERVICE//-/_}\": $SNAPSHOT_ID\` in do_vulnimages.json, commit and deploy (\`ansible-playbook cloud_master.yaml\`)."
               fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"

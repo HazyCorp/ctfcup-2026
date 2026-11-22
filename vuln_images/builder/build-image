@@ -75,6 +75,9 @@ def extract(archive, dest):
         # the "data" filter re-checks paths and drops setuid and group/other write bits
         try:
             tar.extractall(dest, members=members, filter="data")
+            for m in members:
+                if m.isdir():
+                    os.chmod(os.path.join(dest, m.name), m.mode & 0o755)
         except (tarfile.TarError, OSError) as e:
             die(f"cannot extract the archive: {e}")
 
