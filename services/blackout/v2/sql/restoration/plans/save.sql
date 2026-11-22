@@ -24,6 +24,16 @@ BEGIN
 
     ELSE
         did=district(m,(b->>'district_id')::uuid);
+
+        -- The incident that motivated the plan is chosen when the plan is
+        -- created. It must sit in the same district as the draft itself.
+        IF incident_id IS NOT NULL THEN
+            incident=entity(m,'incident',incident_id);
+
+            IF incident->>'district_id'<>did::text THEN
+                PERFORM fail(400,'district_mismatch');
+            END IF;
+        END IF;
     END IF;
 
     IF starts IS NULL OR ends IS NULL OR ends<=starts OR ends-starts>interval '90 days' THEN
@@ -38,14 +48,6 @@ BEGIN
     coordinator=person(m,did,(b->>'coordinator_id')::uuid);
     PERFORM require_role(member(coordinator,(m->>'organization_id')::uuid),'engineer','dispatcher',
         'senior_dispatcher');
-
-    IF incident_id IS NOT NULL THEN
-        incident=entity(m,'incident',incident_id);
-
-        IF incident->>'district_id'<>did::text THEN
-            PERFORM fail(400,'district_mismatch');
-        END IF;
-    END IF;
 
     INSERT INTO restoration_plans(id,organization_id,district_id,title,objective,incident_id,priority,
         coordinator_id,author_id,starts_at,deadline,budget)
