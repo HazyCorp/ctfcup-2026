@@ -71,7 +71,9 @@
   [ds member id body]
   (org/require-role! member #{"senior_dispatcher"})
   (db/with-transaction [tx ds]
-    (let [row (d/entity! tx member "switching_programs" id true)]
+    (let [row (db/execute-one! tx
+                ["SELECT * FROM switching_programs WHERE id=?" (d/uuid id)])]
+      (when-not row (d/fail! 404 :not-found "Объект не найден"))
       (d/require-version! row (:version body))
       (when (= (:author-id row) (:user-id member))
         (d/fail! 403 :same-author "Автор не может согласовать свою программу"))
@@ -85,7 +87,7 @@
            (:user-id member) (:id row)])]
         (d/audit-event! tx
                         member
-                        (:district-id row)
+                        (when (= (:organization-id member) (:organization-id row)) (:district-id row))
                         "switching" (:id row)
                         "approved" {:version (:version row)})
         updated))))
