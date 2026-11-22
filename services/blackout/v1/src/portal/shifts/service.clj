@@ -43,7 +43,9 @@
   [ds member id body]
   (org/require-role! member #{"senior_dispatcher"})
   (db/with-transaction [tx ds]
-    (let [row (d/entity! tx member "shifts" id true)]
+    (let [row (db/execute-one! tx
+                ["SELECT * FROM shifts WHERE id=?" (d/uuid id)])]
+      (when-not row (d/fail! 404 :not-found "Объект не найден"))
       (d/require-version! row (:version body))
       (when (= (:user-id member) (:outgoing-user-id row))
         (d/fail! 403 :same-user "Смену должен принять другой диспетчер"))
@@ -54,5 +56,7 @@
           tx
           ["UPDATE shifts SET incoming_user_id=?,status='accepted',accepted_at=now(),version=version+1 WHERE id=? RETURNING *"
            (:user-id member) (:id row)])]
-        (d/audit-event! tx member (:district-id row) "shift" (:id row) "accepted" {})
+        (d/audit-event! tx member
+                        (when (= (:organization-id member) (:organization-id row)) (:district-id row))
+                        "shift" (:id row) "accepted" {})
         updated))))
