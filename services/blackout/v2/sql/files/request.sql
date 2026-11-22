@@ -118,14 +118,13 @@ BEGIN
             PERFORM fail(405,'method_not_allowed');
         END IF;
 
-        SELECT * INTO f FROM files WHERE id=split_part(req->>'path','/',4)::uuid AND organization_id=oid AND
-            status='ready';
+        SELECT * INTO f FROM files WHERE id=split_part(req->>'path','/',4)::uuid AND status='ready';
 
         IF NOT FOUND THEN
             PERFORM fail(404,'not_found');
         END IF;
 
-        PERFORM file_owner(m,f.owner_type,f.owner_id,false);
+        PERFORM file_owner(m,coalesce(q->>'owner_type',f.owner_type),coalesce((q->>'owner_id')::uuid,f.owner_id),false);
         SELECT pgp_sym_decrypt_bytea(ciphertext,portal.attachment_data_key(key_version)) INTO data
             FROM file_contents WHERE file_id=f.id;
 
