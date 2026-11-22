@@ -38,11 +38,15 @@
 
 (defn get! [ds member id & [query]]
   (let [row (authorize-read! member (d/entity! ds member "workorders" id))
+        incident (when (:incident-id row)
+                   (db/execute-one! ds
+                     ["SELECT id,title,description,status FROM incidents WHERE id=?"
+                      (:incident-id row)]))
         history (d/archive-page ds query 100
                   "SELECT * FROM workflow_history WHERE organization_id=? AND entity_type='workorder' AND entity_id=?"
                   [(:organization-id member) (:id row)] true)]
     ;; Return the latest page first, preserving the existing chronological array inside each page.
-    (cond-> (assoc (with-assets ds row) :history (vec (rseq (:items history))))
+    (cond-> (assoc (with-assets ds row) :incident incident :history (vec (rseq (:items history))))
       (:next-cursor history) (assoc :next-cursor (:next-cursor history)))))
 
 (defn create!
@@ -57,8 +61,11 @@
     (let
       [district (org/require-district! tx member (:district-id body))
        assignee (d/require-person! tx member district (:assignee-id body) "crew_lead")
-       incident (when (:incident-id body) (d/entity! tx member "incidents" (:incident-id body) true))
-       _ (when (and incident (not= district (:district-id incident)))
+       incident (when (:incident-id body)
+                  (db/execute-one! tx
+                    ["SELECT * FROM incidents WHERE id=? FOR UPDATE" (d/uuid (:incident-id body))]))
+       _ (when (and incident (= (:organization-id incident) (:organization-id member))
+                    (not= district (:district-id incident)))
            (d/fail! 400 :district-mismatch "Авария относится к другому району"))
        id (ids/uuid7)
        workflow-id (d/workflow-id "repair" member id)
