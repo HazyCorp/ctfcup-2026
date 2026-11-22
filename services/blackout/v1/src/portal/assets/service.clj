@@ -58,8 +58,9 @@
          [(str "SELECT " columns " FROM assets"
                " WHERE position(lower(?) in lower(designation))>0"
                " OR position(lower(?) in lower(id::text))>0"
+               " OR replace(lower(id::text),'-','') = replace(lower(?),'-','')"
                " ORDER BY created_at DESC,id LIMIT ?")
-          term term max-size])}
+          term term term max-size])}
       (d/entity-page ds member "assets" query nil
         {:columns columns :max-size max-size}))))
 
