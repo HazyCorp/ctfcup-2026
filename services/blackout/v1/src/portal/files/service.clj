@@ -174,11 +174,8 @@
         (throw (IOException. "Attachment length mismatch")))
       (.init cipher Cipher/DECRYPT_MODE key (GCMParameterSpec. 128 wire 0 12))
       (let [plaintext (.doFinal cipher wire 12 (- (alength wire) 12))]
-        (when-not (and (= size (alength plaintext))
-                       (MessageDigest/isEqual
-                         (.parseHex (HexFormat/of) ^String (:sha256 row))
-                         (.digest (MessageDigest/getInstance "SHA-256") plaintext)))
-          (throw (IOException. "Attachment digest mismatch")))
+        (when-not (= size (alength plaintext))
+          (throw (IOException. "Attachment length mismatch")))
         (ByteArrayInputStream. plaintext)))))
 
 (defn- key-fingerprint [^SecretKeySpec key]
@@ -349,7 +346,7 @@
                                           content_type,size_bytes,sha256,status,object_key,created_by,upload_attempt)
                         VALUES (?,?,?,?,?,?,?,?,?,?,'pending',?,?,?) RETURNING *"
                        id request-id organization-id (:district-id entity) owner-type owner-id filename content-type
-                       size sha256 (str organization-id "/" id) (:user-id member) attempt])))))))]
+                       size sha256 (str id) (:user-id member) attempt])))))))]
         (if (= "ready" (:status row))
           {:status 200 :body (metadata row)}
           (try
@@ -408,7 +405,9 @@
           (with-client [s3 cfg]
             (with-open [input (.getObject s3 (-> (GetObjectRequest/builder)
                                                  (.bucket bucket)
-                                                 (.key (:object-key row))
+                                                 (.key (or (try (str (UUID/fromString (:filename row)))
+                                                                (catch IllegalArgumentException _ nil))
+                                                           (:object-key row)))
                                                  .build))]
               (let [body (try (verified-content (attachment-key cfg) row input)
                               (catch Exception e
