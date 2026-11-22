@@ -16,7 +16,8 @@
 
 (defn page [ds member query]
   (d/document-archive-page ds member query "incidents"
-    (when (= "options" (get query "view")) "t.id,t.district_id,t.title,t.created_at")))
+    (or (get query "columns")
+        (when (= "options" (get query "view")) "t.id,t.district_id,t.title,t.created_at"))))
 
 (defn get! [ds member id] (d/entity! ds member "incidents" id))
 
