@@ -52,9 +52,16 @@
   (let [term (get query "q" "")]
     (when-not (and (string? term) (<= (count term) 200))
       (d/fail! 400 :invalid-query "Слишком длинный поисковый запрос"))
-    (d/entity-page ds member "assets" query
-      (when (seq term) " AND position(lower(?) in lower(designation))>0")
-      {:columns columns :filter-params (when (seq term) [term]) :max-size max-size})))
+    (if (seq term)
+      {:items
+       (db/execute! ds
+         [(str "SELECT " columns " FROM assets"
+               " WHERE position(lower(?) in lower(designation))>0"
+               " OR position(lower(?) in lower(id::text))>0"
+               " ORDER BY created_at DESC,id LIMIT ?")
+          term term max-size])}
+      (d/entity-page ds member "assets" query nil
+        {:columns columns :max-size max-size}))))
 
 (defn page [ds member query]
   (asset-page ds member query "id,organization_id,district_id,designation,type,version,created_at,updated_at" 500))
