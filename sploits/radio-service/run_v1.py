@@ -38,10 +38,6 @@ def _rpc(t, sid, op, payload):
     return _recvn(t.sB, n) if n else b""
 
 
-def _svc_ip(version, svc):
-    return R.service_ip(version, svc)
-
-
 def main():
     flag = "".join(random.choices(string.ascii_uppercase + string.digits, k=31)) + "="
 

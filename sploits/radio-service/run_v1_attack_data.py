@@ -40,10 +40,6 @@ def _rpc(t, sid, op, payload):
     return _recvn(t.sB, n) if n else b""
 
 
-def _svc_ip(version, svc):
-    return R.service_ip(version, svc)
-
-
 def main():
     loc = json.loads(os.environ["ATTACK_DATA"])
     host = os.environ.get("RADIO_HOST", "127.0.0.1")

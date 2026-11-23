@@ -42,10 +42,6 @@ def _rpc(t, sid, op, payload):
     return _recvn(t.sB, n) if n else b""
 
 
-def _svc_ip(version, svc):
-    return R.service_ip(version, svc)
-
-
 def _tok(uid):
     return ("%016x" % uid + "0" * 20).encode()
 
