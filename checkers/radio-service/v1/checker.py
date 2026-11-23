@@ -24,6 +24,22 @@ from flags import (TIMEOUT, check_baseline, _create_playlist, _rand_user,
 
 checker = NewChecker()
 
+PORT = 8080
+
+
+def _base_url(hostname: str) -> str:
+    """Base URL for the published HTTP front.
+
+    The checksystem passes only the host/IP in ``hostname`` (the service
+    ``tcp_port`` is not appended), so default to the published port 8080. An
+    explicit ``host:port`` (used in local testing) is kept as is.
+    """
+    host = hostname.strip()
+    if ":" not in host:
+        host = f"{host}:{PORT}"
+    return f"http://{host}"
+
+
 
 def extra_check(base_url):
     check_baseline(base_url)
@@ -31,7 +47,7 @@ def extra_check(base_url):
 
 @checker.define_check
 def check_service(request: CheckRequest) -> Verdict:
-    base_url = f"http://{request.hostname}"
+    base_url = _base_url(request.hostname)
     try:
         flags.check_baseline(base_url)
         extra_check(base_url)
@@ -44,7 +60,7 @@ def check_service(request: CheckRequest) -> Verdict:
 class PlaylistDescriptionChecker(VulnChecker):
     @staticmethod
     def put(request: PutRequest) -> Verdict:
-        base_url = f"http://{request.hostname}"
+        base_url = _base_url(request.hostname)
         state = flags.put_flag1(base_url, request.flag)
         # attack_data (public): where the flag lives, no secrets
         locator = {"vuln": 1, "username": state["username"], "playlist_id": state["playlist_id"]}
@@ -52,7 +68,7 @@ class PlaylistDescriptionChecker(VulnChecker):
 
     @staticmethod
     def get(request: GetRequest) -> Verdict:
-        base_url = f"http://{request.hostname}"
+        base_url = _base_url(request.hostname)
         state = json.loads(request.flag_id)
         try:
             found = flags.get_flag1(base_url, state, request.flag)
@@ -65,14 +81,14 @@ class PlaylistDescriptionChecker(VulnChecker):
 class CommentChecker(VulnChecker):
     @staticmethod
     def put(request: PutRequest) -> Verdict:
-        base_url = f"http://{request.hostname}"
+        base_url = _base_url(request.hostname)
         state = flags.put_flag2(base_url, request.flag)
         locator = {"vuln": 2, "username": state["user_a"]["username"], "playlist_id": state["playlist_id"]}
         return Verdict.OK_WITH_FLAG_ID(json.dumps(locator), json.dumps(state))
 
     @staticmethod
     def get(request: GetRequest) -> Verdict:
-        base_url = f"http://{request.hostname}"
+        base_url = _base_url(request.hostname)
         state = json.loads(request.flag_id)
         try:
             found = flags.get_flag2(base_url, state, request.flag)
@@ -85,14 +101,14 @@ class CommentChecker(VulnChecker):
 class ProfileChecker(VulnChecker):
     @staticmethod
     def put(request: PutRequest) -> Verdict:
-        base_url = f"http://{request.hostname}"
+        base_url = _base_url(request.hostname)
         state = flags.put_flag3(base_url, request.flag)
         locator = {"vuln": 3, "username": state["username"]}
         return Verdict.OK_WITH_FLAG_ID(json.dumps(locator), json.dumps(state))
 
     @staticmethod
     def get(request: GetRequest) -> Verdict:
-        base_url = f"http://{request.hostname}"
+        base_url = _base_url(request.hostname)
         state = json.loads(request.flag_id)
         try:
             found = flags.get_flag3(base_url, state, request.flag)
