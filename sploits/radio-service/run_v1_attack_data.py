@@ -41,8 +41,7 @@ def _rpc(t, sid, op, payload):
 
 
 def _svc_ip(version, svc):
-    names = subprocess.check_output(["docker", "ps", "--format", "{{.Names}}"]).decode().split()
-    return R.auth_ip([n for n in names if n.endswith("-v%d-%s-1" % (version, svc))][0])
+    return R.service_ip(version, svc)
 
 
 def main():
