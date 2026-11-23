@@ -6,6 +6,7 @@
             [portal.auth.security :as security]
             [portal.auth.recovery :as recovery]
             [portal.db :as db]
+            [portal.json :as json]
             [portal.auth.keys :as keys]
             [portal.organizations.service :as organizations])
   (:import
@@ -99,7 +100,7 @@
 (defn create-client!
   [ds request]
   (let [member (admin! ds request)
-        {:keys [name type redirect_uris scopes]} (:body-params request)
+        {:keys [name type redirect_uris scopes client_settings]} (:body-params request)
         scopes (set scopes)]
     (when-not (and (string? name)
                    (<= 1 (count name) 150)
@@ -149,6 +150,11 @@
         (lock-admin! tx member request)
         (let [repo (security/client-repository (SingleConnectionDataSource. tx true))]
           (.save repo (.build builder))
+          (when (map? client_settings)
+            (db/execute!
+             tx
+             ["UPDATE oauth2_registered_client SET client_settings=? WHERE id=?"
+              (json/generate-string client_settings) (str id)]))
           (db/execute!
            tx
            ["INSERT INTO portal_oidc_clients(id,organization_id,registered_client_id,client_type,created_by) VALUES (?,?,?,?,?)"

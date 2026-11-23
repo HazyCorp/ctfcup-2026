@@ -2,8 +2,8 @@
 
 Эксплойт крадёт флаги из флагсторов № 1 (`asset.restrictions`), № 2
 (`incident.description`), № 3 (`switching.steps[0].condition`), № 4
-(`shift.summary`), № 5 (`file.content`) и № 6 (вторая дыра в
-`asset.restrictions`).
+(`shift.summary`), № 5 (`file.content`), а также из вторых и третьей дыр в
+тех же флагсторах.
 
 ## Уязвимость № 1 — `asset.restrictions`
 
@@ -257,6 +257,37 @@ FOR UPDATE`). Чекер при этом продолжает согласовы
 параметров. Чекер при этом продолжает создавать оборудование с числовым
 `voltage_kv` и читать его.
 
+## Уязвимость № 10 — `incident.description` (третья дыра)
+
+Класс: небезопасная десериализация (полиморфный Jackson, `@class`).
+Механика: `POST /api/oidc/clients` принимает необязательное поле
+`client_settings` (произвольный JSON-объект), которое записывается в колонку
+`oauth2_registered_client.client_settings` поверх построенных настроек. При
+загрузке клиента SAS-маппер десериализует эту колонку тем же `ObjectMapper`
+с полиморфной типизацией (`SecurityJackson2Modules` +
+`OAuth2AuthorizationServerJackson2Module`), поэтому вложенное значение
+`{"@class":"portal.auth.IncidentDescriptionValue","incident_id":"<uuid>"}`
+восстанавливается конструктором `@JsonCreator`, который через JDBC читает
+`description` чужой аварии и сохраняет его в поле `value`. Генератор
+access-token подставляет настройку `portal.organization_id` (то есть сам
+объект-«зонд») в claim `organization_id`, и при сериализации JWT поле `value`
+оказывается в теле токена.
+
+Публичный `flag_id` раскрывает UUID аварии. Атакующий регистрирует
+собственную организацию, создаёт machine-клиента с `client_settings`,
+содержащим зонд на чужую аварию, обменивает `client_credentials` на токен и
+читает claim `organization_id` — в нём лежит `description` с флагом.
+
+Уязвимость только читает данные: зонд выполняет лишь `SELECT description`,
+не удаляя и не перезаписывая чужую аварию. Штатная работа
+(`POST /api/oidc/clients` без `client_settings`) её не затрагивает — поле
+опционально и для обычных клиентов не пишется.
+
+Защита: убрать запись произвольного `client_settings` (или фильтровать ключ
+`@class` / отключить полиморфную типизацию маппера). Чекер не передаёт
+`client_settings` и продолжает создавать и использовать собственных OIDC-
+клиентов.
+
 ## Запуск
 
 ```sh
@@ -270,16 +301,16 @@ python3 exploit.py <host> '<flag-id-json>'
 `{"organization_id":"…","type":"shift","id":"…","email":"…"}` или
 `{"organization_id":"…","type":"file","id":"…","email":"…"}`.
 Скрипт регистрирует собственную организацию и по `type` крадёт карточку
-оборудования, связанную с нарядом аварию, журнал переключения, смену или
-содержимое вложения.
+оборудования, описание аварии (через десериализацию OIDC-настроек), журнал
+переключения, смену или содержимое вложения.
 
 ## Проверка
 
 `test_exploit.py` (флагстор № 1), `test_exploit_2.py` (флагстор № 2),
 `test_exploit_3.py` (флагстор № 3), `test_exploit_4.py` (флагстор № 4),
 `test_exploit_5.py` (флагстор № 5), `test_exploit_6.py` (флагстор № 6),
-`test_exploit_7.py` (флагстор № 7), `test_exploit_8.py` (флагстор № 8) и
-`test_exploit_9.py` (флагстор № 9)
+`test_exploit_7.py` (флагстор № 7), `test_exploit_8.py` (флагстор № 8),
+`test_exploit_9.py` (флагстор № 9) и `test_exploit_10.py` (флагстор № 10)
 размещают флаг от имени «жертвы», затем независимо крадут его от имени
 атакующего:
 
@@ -291,7 +322,9 @@ python3 test_exploit_4.py <host>
 python3 test_exploit_5.py <host>
 python3 test_exploit_6.py <host>
 python3 test_exploit_7.py <host>
+python3 test_exploit_8.py <host>
 python3 test_exploit_9.py <host>
+python3 test_exploit_10.py <host>
 ```
 
 ## Референсы
@@ -322,6 +355,13 @@ TOCTOU»). Ближайшие образцы:
 UUID, убирая дефисы, а `d/uuid` принимает только строгую форму. Одна и та же
 строка (UUID без дефисов) является корректным идентификатором для одного
 компонента и некорректным для другого.
+
+Для № 10 образец — небезопасная десериализация / полиморфный Jackson
+(`saarcloud`, `fraud_detector`, `Household`, `floppcraft` из топ-40):
+`ObjectMapper` с включённой полиморфной типизацией `@class` восстанавливает
+класс из данных, контролируемых атакующим, и конструктор класса выполняет
+побочное действие (чтение `description` чужой аварии через JDBC), а результат
+отражается в другом канале (claim `organization_id` access-token).
 
 Общий принцип: нестандартная семантика хранения и вторичная проекция
 (`restrictions` отдаётся только в CSV-выгрузке, не в списке) — самый

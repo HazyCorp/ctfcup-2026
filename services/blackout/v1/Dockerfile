@@ -17,6 +17,7 @@ ADD --checksum=sha256:e03899f5cc33de706b5059a62107b5a3262dd2816d4295d998f0fb843d
 ADD --checksum=sha256:94e92977ee52af1f50cf6744684c214f300e668ee6e1793be1802b209543dc9f https://repo.maven.apache.org/maven2/software/amazon/cryptools/AmazonCorrettoCryptoProvider/2.5.0/AmazonCorrettoCryptoProvider-2.5.0-linux-x86_64.jar /build/crypto-amd64.jar
 RUN cp "/build/crypto-${TARGETARCH}.jar" /build/crypto.jar
 COPY src/ src/
+COPY java/ java/
 COPY resources/ resources/
 COPY --from=frontend /build/frontend/dist/ resources/public/
 RUN --mount=type=cache,target=/root/.m2 clojure -T:build uber

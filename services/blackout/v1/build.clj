@@ -6,6 +6,7 @@
   [_]
   (b/delete {:path "target"})
   (b/copy-dir {:src-dirs ["src" "resources"] :target-dir class-dir})
+  (b/javac {:src-dirs ["java"] :class-dir class-dir :basis @basis})
   (b/compile-clj {:basis @basis :src-dirs ["src"] :class-dir class-dir
                   :ns-compile '[portal.main portal.bootstrap portal.http
                     portal.auth.management portal.auth.integrations portal.files.service
