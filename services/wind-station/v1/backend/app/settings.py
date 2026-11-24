@@ -8,3 +8,6 @@ WS_DSN = os.environ.get(
 TTL_SECONDS = int(os.environ.get("WS_TTL", str(60 * 40)))
 
 CLEAN_INTERVAL = 60
+
+ADMIN_USER = os.environ.get("WS_ADMIN_USER", "")
+ADMIN_PASSWORD = os.environ.get("WS_ADMIN_PASSWORD", "")

@@ -29,11 +29,25 @@ services:
     stop_grace_period: 3s
     environment:
       WS_DSN: "postgresql+asyncpg://wind:wind@wind-station-db:5432/windstation"
+      WS_ADMIN_USER: admin
+      WS_ADMIN_PASSWORD: wind-admin-42
     depends_on:
       wind-station-db:
         condition: service_healthy
     ports:
       - "8081:8080"
+  wind-station-admin:
+    build: admin
+    cpus: 0.5
+    pids_limit: 256
+    mem_limit: 64M
+    memswap_limit: 64M
+    restart: unless-stopped
+    stop_grace_period: 3s
+    depends_on:
+      - wind-station-api
+    ports:
+      - "8082:8080"
   wind-station-db:
     image: postgres:17-alpine
     cpus: 1

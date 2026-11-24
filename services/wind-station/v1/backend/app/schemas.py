@@ -8,11 +8,13 @@ class Credentials(BaseModel):
 
 class TokenOut(BaseModel):
     token: str
+    is_admin: bool = False
 
 
 class ContextOut(BaseModel):
     username: str
     context: str
+    is_admin: bool = False
 
 
 class ContextIn(BaseModel):
@@ -34,6 +36,35 @@ class ObservationIn(BaseModel):
 
 class ObservationOut(ObservationIn):
     id: int
+    created: float
+
+
+class TicketIn(BaseModel):
+    text: str = Field(min_length=3, max_length=4096)
+
+
+class TicketOut(BaseModel):
+    id: int
+    text: str
+    created: float
+
+
+class AdminTicketOut(BaseModel):
+    id: int
+    username: str
+    text: str
+    created: float
+
+
+class AdminObservationOut(BaseModel):
+    id: int
+    username: str
+    city: str
+    temperature: float
+    wind_speed: float
+    pressure: float
+    humidity: float
+    precipitation: float
     created: float
 
 

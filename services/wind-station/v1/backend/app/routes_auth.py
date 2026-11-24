@@ -35,7 +35,7 @@ async def register(
         raise HTTPException(409, "username taken")
     session.add(AuthSession(token=token, user_id=user.id))
     await session.commit()
-    return TokenOut(token=token)
+    return TokenOut(token=token, is_admin=False)
 
 
 @router.post("/login", response_model=TokenOut)
@@ -54,4 +54,4 @@ async def login(
     token = new_token()
     session.add(AuthSession(token=token, user_id=user.id))
     await session.commit()
-    return TokenOut(token=token)
+    return TokenOut(token=token, is_admin=bool(user.is_admin))
