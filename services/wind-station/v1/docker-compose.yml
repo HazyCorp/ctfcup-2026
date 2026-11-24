@@ -13,10 +13,15 @@ services:
         hard: 8192
     restart: unless-stopped
     stop_grace_period: 3s
+    environment:
+      WS_BACKEND: wind-station-api:8080
+    depends_on:
+      - wind-station-api
     ports:
       - "8080:8080"
   wind-station-api:
     build: backend
+    platform: linux/amd64
     cpus: 1
     pids_limit: 512
     mem_limit: 256M
@@ -28,12 +33,28 @@ services:
     restart: unless-stopped
     stop_grace_period: 3s
     environment:
-      WS_DSN: "postgresql+asyncpg://wind:wind@wind-station-db:5432/windstation"
+      WS_DSN: "postgresql+asyncpg://wind_app:wind_app@wind-station-db:5432/windstation"
+      WS_TICKETS_DSN: "postgresql+asyncpg://wind_tickets:wind_tickets@wind-station-db:5432/windstation"
+      WS_SETUP_DSN: "postgresql+asyncpg://wind:wind@wind-station-db:5432/windstation"
+      WS_ADMIN_USER: admin
+      WS_ADMIN_PASSWORD: wind-admin-42
     depends_on:
       wind-station-db:
         condition: service_healthy
     ports:
       - "8081:8080"
+  wind-station-admin:
+    build: admin
+    cpus: 0.5
+    pids_limit: 256
+    mem_limit: 64M
+    memswap_limit: 64M
+    restart: unless-stopped
+    stop_grace_period: 3s
+    depends_on:
+      - wind-station-api
+    ports:
+      - "8082:8080"
   wind-station-db:
     image: postgres:17-alpine
     cpus: 1

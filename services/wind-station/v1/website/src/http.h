@@ -22,9 +22,13 @@ typedef struct { char k[KV_KEY]; char v[KV_VAL]; } kv;
 typedef struct {
     char method[8];
     char path[512];
+    char target[600];
+    char ctype[128];
+    char auth[320];
     kv   q[MAXKV]; int nq;
     kv   f[MAXKV]; int nf;
     char sid[128];
+    char *body; size_t body_len;
 } request;
 
 const char *req_query(const request *r, const char *k);

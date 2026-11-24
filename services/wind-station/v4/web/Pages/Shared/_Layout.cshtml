@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@(ViewData["Title"] ?? "Wind Station — сеть наблюдателей за погодой")</title>
+    <link rel="stylesheet" href="/css/site.css" />
+</head>
+<body>
+    <header class="top">
+        <div class="wrap">
+            <nav>
+                <a class="brand" href="/">&#127788; Wind Station</a>
+                <a href="/feed">Лента</a>
+                <a href="/cities">Города</a>
+                <a href="/map">Карта</a>
+                <a href="/tariffs">Тарифы</a>
+                <span class="auth">
+                    <a href="/chat" data-auth hidden>Чат</a>
+                    <a href="/cabinet" data-auth hidden>Кабинет</a>
+                    <a href="/billing" data-auth hidden>Оплата</a>
+                    <a href="/admin" id="admin-link" hidden>Админка</a>
+                    <a href="/login" data-guest>Войти</a>
+                    <a class="cta" href="/register" data-guest>Регистрация</a>
+                    <a href="/login" id="logout-btn" data-auth hidden>Выйти</a>
+                </span>
+            </nav>
+        </div>
+    </header>
+    <main>@RenderBody()</main>
+    <footer class="foot">
+        <div class="wrap foot-cols">
+            <div>
+                <h4>Wind Station</h4>
+                <p>Сеть наблюдателей за погодой с 2011 года.</p>
+            </div>
+            <div>
+                <h4>Сервис</h4>
+                <ul>
+                    <li><a href="/feed">Лента наблюдений</a></li>
+                    <li><a href="/cities">Города</a></li>
+                    <li><a href="/map">Карта станций</a></li>
+                    <li><a href="/chat">Чат поддержки</a></li>
+                </ul>
+            </div>
+            <div>
+                <h4>Компания</h4>
+                <ul>
+                    <li><a href="/about">О компании</a></li>
+                    <li><a href="/career">Карьера</a></li>
+                    <li><a href="/tariffs">Тарифы</a></li>
+                    <li><a href="/billing">Оплата услуг</a></li>
+                </ul>
+            </div>
+        </div>
+    </footer>
+    <script src="/js/app.js"></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

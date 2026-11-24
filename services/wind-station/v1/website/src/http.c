@@ -133,6 +133,16 @@ static void parse_qs(char *s, kv *arr, int *n)
         add_kv(arr, n, t);
 }
 
+static void copy_header_value(char *dst, size_t dst_sz, const char *v)
+{
+    size_t i = 0;
+    while (v[i] && v[i] != '\r' && v[i] != '\n' && i + 1 < dst_sz) {
+        dst[i] = v[i];
+        i++;
+    }
+    dst[i] = 0;
+}
+
 const char *req_query(const request *r, const char *k)
 {
     for (int i = 0; i < r->nq; i++)
@@ -176,6 +186,7 @@ int http_parse(int fd, request *r)
         free(hdr);
         return -1;
     }
+    strncpy(r->target, r->path, sizeof(r->target) - 1);
     char *qmark = strchr(r->path, '?');
     if (qmark) {
         char qs[2048];
@@ -193,7 +204,15 @@ int http_parse(int fd, request *r)
         if (!eol) break;
         if (!strncasecmp(p, "Content-Length:", 15))
             clen = atol(p + 15);
-        else if (!strncasecmp(p, "Cookie:", 7)) {
+        else if (!strncasecmp(p, "Content-Type:", 13)) {
+            const char *v = p + 13;
+            while (*v == ' ') v++;
+            copy_header_value(r->ctype, sizeof(r->ctype), v);
+        } else if (!strncasecmp(p, "Authorization:", 14)) {
+            const char *v = p + 14;
+            while (*v == ' ') v++;
+            copy_header_value(r->auth, sizeof(r->auth), v);
+        } else if (!strncasecmp(p, "Cookie:", 7)) {
             char *s = strstr(p, "sid=");
             if (s && s < eol) {
                 s += 4;
@@ -211,18 +230,24 @@ int http_parse(int fd, request *r)
 
     if (clen > 0) {
         if (clen > 65536) { free(hdr); return -1; }
-        char *body = malloc((size_t)clen + 1);
-        if (!body) { free(hdr); return -1; }
+        r->body = malloc((size_t)clen + 1);
+        if (!r->body) { free(hdr); return -1; }
         size_t got = 0;
         while (got < (size_t)clen) {
-            ssize_t n = recv(fd, body + got, (size_t)clen - got, 0);
-            if (n <= 0) { free(body); free(hdr); return -1; }
+            ssize_t n = recv(fd, r->body + got, (size_t)clen - got, 0);
+            if (n <= 0) { free(r->body); r->body = NULL; free(hdr); return -1; }
             got += (size_t)n;
         }
-        body[clen] = 0;
-        if (!strcmp(r->method, "POST"))
-            parse_qs(body, r->f, &r->nf);
-        free(body);
+        r->body[clen] = 0;
+        r->body_len = (size_t)clen;
+        if (!strcmp(r->method, "POST")) {
+            char *copy = malloc((size_t)clen + 1);
+            if (copy) {
+                memcpy(copy, r->body, (size_t)clen + 1);
+                parse_qs(copy, r->f, &r->nf);
+                free(copy);
+            }
+        }
     }
     free(hdr);
     return 0;
@@ -233,12 +258,17 @@ static const char *status_text(int c)
 {
     switch (c) {
     case 200: return "OK";
+    case 201: return "Created";
+    case 204: return "No Content";
     case 302: return "Found";
     case 400: return "Bad Request";
     case 401: return "Unauthorized";
     case 403: return "Forbidden";
     case 404: return "Not Found";
+    case 409: return "Conflict";
+    case 422: return "Unprocessable Entity";
     case 500: return "Internal Server Error";
+    case 502: return "Bad Gateway";
     default:  return "OK";
     }
 }

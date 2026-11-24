@@ -1,5 +1,7 @@
 #include "http.h"
+#include "files.h"
 #include "pages.h"
+#include "proxy.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,8 +21,10 @@ static void handle(int fd)
     if (http_parse(fd, r) != 0) { free(r); return; }
 
     const char *p = r->path;
-    if (!strcmp(p, "/"))
-        p_home(fd, r);
+    if (!strncmp(p, "/api", 4) && (p[4] == '/' || p[4] == 0))
+        p_api(fd, r);
+    else if (!strcmp(p, "/"))
+        p_home(fd);
     else if (!strcmp(p, "/login"))
         p_login(fd);
     else if (!strcmp(p, "/register"))
@@ -29,13 +33,20 @@ static void handle(int fd)
         p_cabinet(fd);
     else if (!strcmp(p, "/feed"))
         p_feed(fd);
-    else if (!strcmp(p, "/healthz"))
+    else if (!strncmp(p, "/upload/", 8))
+        p_upload(fd, r, p + 8);
+    else if (!strcmp(p, "/download"))
+        p_download(fd, r);
+    else if (!strcmp(p, "/providers"))
+        p_providers(fd, r);
+    else if (!strcmp(p, "/health"))
         p_health(fd);
     else if (!strncmp(p, "/static/", 8))
         p_static(fd, p + 8);
     else
         p_404(fd);
 
+    free(r->body);
     free(r);
 }
 

@@ -1,0 +1,85 @@
+@page
+<section class="pagehead">
+    <div class="wrap">
+        <h1>Тарифы</h1>
+        <p class="sub">
+            Публиковать наблюдения бесплатно всегда. Платные только услуги,
+            которые кто-то проверяет руками.
+        </p>
+    </div>
+</section>
+<section class="how">
+    <div class="wrap planlist">
+        <article class="card">
+            <div class="plan">
+                <div>
+                    <h3>Наблюдатель</h3>
+                    <p>Станция, лента, до 100 наблюдений в сутки.</p>
+                </div>
+                <span class="price">0 ₽</span>
+            </div>
+        </article>
+        <article class="card">
+            <div class="plan">
+                <div>
+                    <h3>Сообщение в чат поддержки</h3>
+                    <p>
+                        Каждый абзац читает дежурный по станции, поэтому он не
+                        бесплатный. История переписки и вложения включены.
+                    </p>
+                </div>
+                <span class="price" id="chat-cost">1,50 ₽</span>
+            </div>
+        </article>
+        <article class="card">
+            <div class="plan">
+                <div>
+                    <h3>Заявка в проверку данных</h3>
+                    <p>
+                        Разбор спорного наблюдения с ответом в кабинете. Пока заявок
+                        мало — бесплатно.
+                    </p>
+                </div>
+                <span class="price">0 ₽</span>
+            </div>
+        </article>
+        <article class="card">
+            <div class="plan">
+                <div>
+                    <h3>Архив глубже 40 минут</h3>
+                    <p>
+                        Старые показания и сообщения станции автоматически вычищаются,
+                        чтобы не раздувать хранилище. Долгое хранение — по договору.
+                    </p>
+                </div>
+                <span class="price">по договору</span>
+            </div>
+        </article>
+    </div>
+    <div class="wrap" style="margin-top:24px">
+        <p class="actions">
+            <a class="btn primary" href="/billing">Пополнить баланс</a>
+            <a class="btn" href="/cabinet">История операций</a>
+        </p>
+    </div>
+</section>
+@section Scripts {
+    <script>
+        wsWhenReady(function () {
+            function fmtPrice(kopecks) {
+                const n = Number(kopecks || 0);
+                const rub = Math.floor(Math.abs(n) / 100);
+                const kop = Math.abs(n) % 100;
+                const grouped = String(rub).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+                return (n < 0 ? "−" : "") + grouped + "," + String(kop).padStart(2, "0") + " ₽";
+            }
+            fetch("/api/balance").then(function (r) {
+                return r.ok ? r.json() : null;
+            }).then(function (body) {
+                if (body && typeof body.chat_cost === "number") {
+                    document.getElementById("chat-cost").textContent = fmtPrice(body.chat_cost);
+                }
+            }).catch(function () {});
+        });
+    </script>
+}

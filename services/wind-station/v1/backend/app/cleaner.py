@@ -16,7 +16,9 @@ async def _sweep_once() -> None:
     async with SessionFactory() as session:
         stale_ids = (
             await session.execute(
-                select(User.id).where(User.created < bound)
+                select(User.id).where(
+                    User.created < bound, User.is_admin.is_(False)
+                )
             )
         ).scalars().all()
         if stale_ids:

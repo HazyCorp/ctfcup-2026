@@ -25,3 +25,9 @@ async def current_user(
     if row is None:
         raise HTTPException(401, "auth required")
     return row
+
+
+async def current_admin(user: User = Depends(current_user)) -> User:
+    if not user.is_admin:
+        raise HTTPException(403, "admin required")
+    return user

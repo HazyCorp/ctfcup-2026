@@ -11,17 +11,23 @@ static const char *static_dir(void)
 }
 
 
-static void api_base_script(strbuf *b)
+static void inject_env_script(strbuf *b, const char *env, const char *name)
 {
-    const char *s = getenv("WS_API");
+    const char *s = getenv(env);
     if (!s || !*s) return;
     for (const char *p = s; *p; p++)
         if (!isalnum((unsigned char)*p) && !strchr(":/.-_", *p)) return;
-    sb_addf(b, "<script>window.WS_API=\"%s\";</script>\n", s);
+    sb_addf(b, "<script>window.%s=\"%s\";</script>\n", name, s);
+}
+
+static void api_base_script(strbuf *b)
+{
+    inject_env_script(b, "WS_API", "WS_API");
+    inject_env_script(b, "WS_ADMIN_URL", "WS_ADMIN_URL");
 }
 
 
-static void layout(strbuf *b, const char *title, int home)
+void layout(strbuf *b, const char *title, int home)
 {
     sb_addf(b,
         "<!DOCTYPE html>\n"
@@ -46,6 +52,7 @@ static void layout(strbuf *b, const char *title, int home)
         "<a href=\"/feed\">Наблюдения</a>\n"
         "<span class=\"auth\">\n"
         "<a href=\"/cabinet\" id=\"nav-cabinet\" hidden>Кабинет</a>\n"
+        "<a href=\"/admin/\" id=\"nav-admin\" hidden>Админка</a>\n"
         "<a href=\"/login\" id=\"nav-login\">Войти</a>\n"
         "<a class=\"cta\" href=\"/register\" id=\"nav-register\">Регистрация</a>\n"
         "<a href=\"/login\" id=\"nav-logout\" hidden>Выйти</a>\n"
@@ -54,12 +61,13 @@ static void layout(strbuf *b, const char *title, int home)
         "<main>\n");
 }
 
-static void layout_end(strbuf *b)
+void layout_end(strbuf *b)
 {
     sb_add(b,
         "</main>\n"
         "<footer class=\"foot\"><div class=\"wrap\">\n"
-        "Wind Station — сеть наблюдателей за погодой\n"
+        "Wind Station — сеть наблюдателей за погодой · "
+        "<a href=\"/providers\">Провайдеры данных</a>\n"
         "</div></footer>\n"
         "<script src=\"/static/auth-nav.js\"></script>\n"
         "</body>\n"
@@ -67,11 +75,9 @@ static void layout_end(strbuf *b)
 }
 
 
-static void hero(strbuf *b, const char *flash)
+static void hero(strbuf *b)
 {
     sb_add(b, "<section class=\"hero\"><div class=\"wrap\">");
-    if (flash)
-        sb_addf(b, "<div class=\"flash\">%s</div>", flash);
     sb_add(b,
         "<h1>Погода начинается здесь</h1>\n"
         "<p class=\"sub\">Wind Station — сообщество метеонаблюдателей: заводи свою "
@@ -124,12 +130,6 @@ static void how(strbuf *b)
         "<li><b>Сообщество.</b> Данные попадают в <a href=\"/feed\">общую "
         "ленту</a>, обсуждение — в чат.</li>\n"
         "</ol>\n"
-        "<form class=\"subscribe\" method=\"post\" action=\"/\">"
-        "<label for=\"email\">Хочешь узнавать о запуске первым</label>"
-        "<input id=\"email\" name=\"email\" type=\"email\" "
-        "placeholder=\"you@example.com\" required>"
-        "<button class=\"btn primary\" type=\"submit\">Подписаться</button>"
-        "</form>\n"
         "</div></section>\n");
 }
 
@@ -139,7 +139,7 @@ static void js_head(strbuf *b, const char *mode)
     sb_add(b,
 "<script>\n"
 "(function () {\n"
-"var API = window.WS_API || (location.protocol + '//' + location.hostname + ':8081');\n"
+"var API = window.WS_API || '';\n"
 "var KEY = 'ws_token';\n"
 "function $(id) { return document.getElementById(id); }\n");
     if (mode)
@@ -207,12 +207,14 @@ static void cabinet_script(strbuf *b)
     js_head(b, NULL);
     sb_add(b,
 "function toLogin() { localStorage.removeItem(KEY); location.replace('/login'); }\n"
-"function obsmsg(text, ok) {\n"
-"  var m = $('obsmsg');\n"
+"function setMsg(id, text, ok) {\n"
+"  var m = $(id);\n"
 "  m.textContent = text || '';\n"
 "  m.className = ok ? 'ok' : 'err';\n"
 "  m.hidden = !text;\n"
 "}\n"
+"function obsmsg(text, ok) { setMsg('obsmsg', text, ok); }\n"
+"function tmsg(text, ok) { setMsg('ticketmsg', text, ok); }\n"
 "if (!localStorage.getItem(KEY)) { location.replace('/login'); return; }\n"
 "async function loadObservations() {\n"
 "  var r = await api('/api/observations');\n"
@@ -251,6 +253,48 @@ static void cabinet_script(strbuf *b)
 "    else obsmsg(r.status === 422 ? 'Проверь значения: нужны числа в допустимых пределах.' : 'Бэкенд недоступен. Попробуйте позже.', false);\n"
 "  }).catch(function () { obsmsg('Бэкенд недоступен. Попробуйте позже.', false); });\n"
 "});\n"
+"function renderTickets(rows, emptyText) {\n"
+"  var ul = $('tresults');\n"
+"  ul.textContent = '';\n"
+"  rows.forEach(function (t) {\n"
+"    var li = document.createElement('li');\n"
+"    li.textContent = '#' + t.id + ' · ' + new Date(t.created * 1000).toLocaleString('ru-RU') + ' · ' + t.text;\n"
+"    ul.appendChild(li);\n"
+"  });\n"
+"  ul.hidden = rows.length === 0;\n"
+"  var em = $('t-empty');\n"
+"  em.textContent = emptyText;\n"
+"  em.hidden = rows.length > 0;\n"
+"}\n"
+"async function loadTickets() {\n"
+"  var r = await api('/api/tickets');\n"
+"  if (r.status === 401) { toLogin(); return; }\n"
+"  if (r.status !== 200 || !Array.isArray(r.body)) return;\n"
+"  var has = r.body.length > 0;\n"
+"  $('tlist-card').hidden = !has;\n"
+"  if (has) { $('tq').value = ''; renderTickets(r.body, 'Ничего не найдено'); }\n"
+"}\n"
+"$('tsearchform').addEventListener('submit', function (ev) {\n"
+"  ev.preventDefault();\n"
+"  var v = $('tq').value.trim();\n"
+"  if (!v) { loadTickets(); return; }\n"
+"  api('/api/tickets?q=' + encodeURIComponent(v)).then(function (r) {\n"
+"    if (r.status === 401) { toLogin(); return; }\n"
+"    if (r.status !== 200 || !Array.isArray(r.body)) { tmsg('Ничего не найдено.', false); return; }\n"
+"    renderTickets(r.body, 'Ничего не найдено');\n"
+"  }).catch(function () { tmsg('Бэкенд недоступен.', false); });\n"
+"});\n"
+"$('ticketform').addEventListener('submit', function (ev) {\n"
+"  ev.preventDefault();\n"
+"  var f = new FormData(ev.target);\n"
+"  tmsg('', true);\n"
+"  api('/api/tickets', { method: 'POST', body: JSON.stringify({ text: f.get('text') }) })\n"
+"  .then(function (r) {\n"
+"    if (r.status === 200) { ev.target.reset(); tmsg('Заявка отправлена.', true); loadTickets(); }\n"
+"    else if (r.status === 401) toLogin();\n"
+"    else tmsg(r.status === 422 ? 'Опишите проблему подробнее (от 3 символов).' : 'Бэкенд недоступен. Попробуйте позже.', false);\n"
+"  }).catch(function () { tmsg('Бэкенд недоступен. Попробуйте позже.', false); });\n"
+"});\n"
 "api('/api/context').then(function (r) {\n"
 "  if (r.status === 401) { toLogin(); return; }\n"
 "  if (r.status !== 200 || !r.body) {\n"
@@ -262,6 +306,7 @@ static void cabinet_script(strbuf *b)
 "  $('ctx').textContent = r.body.context;\n"
 "  $('cabinet').hidden = false;\n"
 "  loadObservations();\n"
+"  loadTickets();\n"
 "}).catch(function () {\n"
 "  obsmsg('Бэкенд недоступен. Попробуйте позже.', false);\n"
 "  $('cabinet').hidden = false;\n"
@@ -377,7 +422,8 @@ void p_cabinet(int fd)
     layout(&b, "Личный кабинет — Wind Station", 0);
     sb_add(&b,
         "<section class=\"authpage\"><div class=\"wrap\">\n"
-        "<div class=\"card auth-card\" id=\"cabinet\" hidden>\n"
+        "<div id=\"cabinet\" hidden>\n"
+        "<div class=\"card auth-card\">\n"
         "<h2>Личный кабинет</h2>\n"
         "<p class=\"sub\">Наблюдатель: <b id=\"who\"></b></p>\n"
         "<h3>Новые наблюдения</h3>\n"
@@ -397,9 +443,29 @@ void p_cabinet(int fd)
         "<tbody id=\"obs-rows\"></tbody>\n"
         "</table>\n"
         "<p class=\"sub\" id=\"obs-empty\">Пока пусто — занесите первые показания.</p>\n"
-        "<h3>Контекст станции</h3>\n"
+        "</div>\n"
+        "<div class=\"card auth-card\">\n"
+        "<h2>Заявка о проблеме</h2>\n"
+        "<form id=\"ticketform\" class=\"ticketform\">\n"
+        "<textarea name=\"text\" minlength=\"3\" maxlength=\"4096\" rows=\"4\" placeholder=\"Опишите проблему\" required></textarea>\n"
+        "<button class=\"btn primary\" type=\"submit\">Отправить</button>\n"
+        "</form>\n"
+        "<div id=\"ticketmsg\" hidden></div>\n"
+        "</div>\n"
+        "<div class=\"card auth-card\" id=\"tlist-card\" hidden>\n"
+        "<h2>Мои заявки</h2>\n"
+        "<form id=\"tsearchform\" class=\"ticketsearch\">\n"
+        "<input id=\"tq\" type=\"text\" maxlength=\"200\" placeholder=\"Текст запроса\">\n"
+        "<button class=\"btn\" type=\"submit\">Найти</button>\n"
+        "</form>\n"
+        "<ul id=\"tresults\" class=\"tresults\"></ul>\n"
+        "<p class=\"sub\" id=\"t-empty\" hidden>Ничего не найдено</p>\n"
+        "</div>\n"
+        "<div class=\"card auth-card\">\n"
+        "<h2>Контекст станции</h2>\n"
         "<pre id=\"ctx\"></pre>\n"
         "<button class=\"btn\" id=\"logout\" type=\"button\">Выйти</button>\n"
+        "</div>\n"
         "</div>\n"
         "</div></section>\n");
     cabinet_script(&b);
@@ -408,28 +474,17 @@ void p_cabinet(int fd)
     sb_free(&b);
 }
 
-void p_home(int fd, const request *r)
+void p_home(int fd)
 {
-    strbuf flash;
-    sb_init(&flash);
-    if (!strcmp(r->method, "POST")) {
-        const char *email = req_form(r, "email");
-        if (email && *email) {
-            sb_add(&flash, "Спасибо! Мы напишем на ");
-            sb_escape(&flash, email);
-            sb_add(&flash, ", как только запустимся.");
-        }
-    }
     strbuf b;
     sb_init(&b);
     layout(&b, "Wind Station — сеть наблюдателей за погодой", 1);
-    hero(&b, flash.len ? flash.buf : NULL);
+    hero(&b);
     features(&b);
     how(&b);
     layout_end(&b);
     resp_html(fd, &b);
     sb_free(&b);
-    sb_free(&flash);
 }
 
 void p_404(int fd)

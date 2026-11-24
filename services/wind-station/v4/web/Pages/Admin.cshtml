@@ -1,0 +1,43 @@
+@page
+@{
+    ViewData["Title"] = "Админка";
+}
+<section class="section">
+  <div class="card">
+    <h1>Панель администратора</h1>
+    <nav class="tabs" id="admin-tabs">
+      <button class="tab active" data-tab="logins">Входы</button>
+      <button class="tab" data-tab="observations">Наблюдения</button>
+      <button class="tab" data-tab="tickets">Заявки</button>
+      <button class="tab" data-tab="chats">Чаты</button>
+    </nav>
+    <div id="tab-logins">
+      <table class="table" id="logins-table">
+        <thead><tr><th>Пользователь</th><th>Успех</th><th>IP</th><th>Клиент</th><th>Время</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div id="tab-observations" hidden>
+      <table class="table" id="admin-obs-table">
+        <thead><tr><th>Наблюдатель</th><th>Город</th><th>T</th><th>Ветер</th><th>Давл.</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div id="tab-tickets" hidden>
+      <div id="admin-tickets"></div>
+      <form id="reply-form">
+        <label class="field"><span>ID заявки</span><input name="id" required></label>
+        <label class="field"><span>Ответ</span><textarea name="text" required rows="3"></textarea></label>
+        <button class="btn" type="submit">Ответить</button>
+      </form>
+      <p id="reply-note" class="muted"></p>
+    </div>
+    <div id="tab-chats" hidden>
+      <ul id="rooms-list" class="messages"></ul>
+      <ul id="room-messages" class="messages"></ul>
+    </div>
+  </div>
+</section>
+@section Scripts {
+  <script src="/js/admin.js"></script>
+}

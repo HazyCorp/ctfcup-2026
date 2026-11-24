@@ -1,0 +1,183 @@
+version: '2.2'
+
+services:
+  wind-station-web:
+    build: web
+    cpus: 1
+    pids_limit: 512
+    mem_limit: 256M
+    memswap_limit: 256M
+    ulimits:
+      nofile:
+        soft: 8192
+        hard: 8192
+    restart: unless-stopped
+    stop_grace_period: 3s
+    environment:
+      WS_API_URL: http://wind-station-api:8080
+      WS_CHAT_WS_URL: ws://wind-station-chat:8080
+    depends_on:
+      wind-station-api:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+  wind-station-api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    cpus: 1
+    pids_limit: 512
+    mem_limit: 256M
+    memswap_limit: 256M
+    ulimits:
+      nofile:
+        soft: 8192
+        hard: 8192
+    restart: unless-stopped
+    stop_grace_period: 3s
+    environment:
+      WS_DSN: postgres://wind_app:wind_app@wind-station-db:5432/windstation?sslmode=disable
+      WS_TICKETS_DSN: postgres://wind_tickets:wind_tickets@wind-station-db:5432/windstation?sslmode=disable
+      WS_SETUP_DSN: postgres://wind:wind@wind-station-db:5432/windstation?sslmode=disable
+      WS_ADMIN_USER: admin
+      WS_ADMIN_PASSWORD: wind-admin-42
+      WS_TTL: 2400
+      WS_LOGIN_FAIL_TTL: 86400
+      WS_CHAT_COST: 150
+      WS_ATTACHMENTS_DIR: /var/lib/wind-station/attachments
+      WS_CACHE_TTL: 3600
+      WS_BILLING_DSN: postgres://wind_pay:wind_pay@wind-station-db:5432/windstation?sslmode=disable
+      WS_LOGS_DSN: postgres://wind_logs:wind_logs@wind-station-db:5432/windstation?sslmode=disable
+      WS_CHAT_GRPC: wind-station-chat:8083
+      WS_S3_ENDPOINT: wind-station-storage:9000
+      WS_S3_KEY: wind
+      WS_S3_SECRET: wind-storage-1
+      WS_S3_BUCKET: wind-uploads
+      WS_INTERNAL_SECRET: wind-internal-42
+      WS_API_URL: http://wind-station-api:8080
+    depends_on:
+      wind-station-db:
+        condition: service_healthy
+      wind-station-storage:
+        condition: service_healthy
+      wind-station-chat:
+        condition: service_started
+    volumes:
+      - "attachments-data:/var/lib/wind-station/attachments"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    ports:
+      - "8081:8080"
+  wind-station-chat:
+    build:
+      context: .
+      dockerfile: chat/Dockerfile
+    cpus: 0.5
+    pids_limit: 512
+    mem_limit: 128M
+    memswap_limit: 128M
+    ulimits:
+      nofile:
+        soft: 8192
+        hard: 8192
+    restart: unless-stopped
+    stop_grace_period: 3s
+    environment:
+      WS_MONGO_URI: mongodb://chat:chat-pass-42@wind-station-mongo:27017/windchat?authSource=windchat
+      WS_REDIS_ADDR: wind-station-cache:6379
+      WS_REDIS_PASS: wind-cache-1
+      WS_GRPC_PORT: 8083
+      WS_WS_PORT: 8080
+      WS_API_URL: http://wind-station-api:8080
+      WS_INTERNAL_SECRET: wind-internal-42
+      WS_TTL: 2400
+      WS_CACHE_TTL: 3600
+    depends_on:
+      wind-station-mongo:
+        condition: service_healthy
+      wind-station-cache:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  wind-station-db:
+    image: postgres:17-alpine
+    cpus: 1
+    mem_limit: 384M
+    memswap_limit: 384M
+    restart: unless-stopped
+    stop_grace_period: 3s
+    environment:
+      POSTGRES_USER: wind
+      POSTGRES_PASSWORD: wind
+      POSTGRES_DB: windstation
+    volumes:
+      - "db-data:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wind -d windstation"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  wind-station-mongo:
+    image: mongo:7.0
+    cpus: 1
+    mem_limit: 384M
+    memswap_limit: 384M
+    restart: unless-stopped
+    stop_grace_period: 3s
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: wind
+      MONGO_INITDB_ROOT_PASSWORD: wind-root-42
+      MONGO_INITDB_DATABASE: windchat
+    volumes:
+      - "mongo-data:/data/db"
+      - "./chat/init-mongo.js:/docker-entrypoint-initdb.d/init-mongo.js:ro"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "-u", "wind", "-p", "wind-root-42", "--authenticationDatabase", "admin", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+  wind-station-cache:
+    image: redis:7.4-alpine
+    cpus: 0.5
+    pids_limit: 256
+    mem_limit: 64M
+    memswap_limit: 64M
+    restart: unless-stopped
+    stop_grace_period: 3s
+    command: ["redis-server", "--requirepass", "wind-cache-1", "--maxmemory", "48mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "wind-cache-1", "--no-auth-warning", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  wind-station-storage:
+    image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z
+    cpus: 0.5
+    pids_limit: 256
+    mem_limit: 192M
+    memswap_limit: 192M
+    restart: unless-stopped
+    stop_grace_period: 3s
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: wind
+      MINIO_ROOT_PASSWORD: wind-storage-1
+    volumes:
+      - "storage-data:/data"
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+volumes:
+  db-data:
+  mongo-data:
+  storage-data:
+  attachments-data:
