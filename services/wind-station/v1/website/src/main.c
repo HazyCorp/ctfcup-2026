@@ -1,4 +1,5 @@
 #include "http.h"
+#include "files.h"
 #include "pages.h"
 #include "proxy.h"
 #include <stdio.h>
@@ -32,6 +33,12 @@ static void handle(int fd)
         p_cabinet(fd);
     else if (!strcmp(p, "/feed"))
         p_feed(fd);
+    else if (!strncmp(p, "/upload/", 8))
+        p_upload(fd, r, p + 8);
+    else if (!strcmp(p, "/download"))
+        p_download(fd, r);
+    else if (!strcmp(p, "/providers"))
+        p_providers(fd, r);
     else if (!strcmp(p, "/healthz"))
         p_health(fd);
     else if (!strncmp(p, "/static/", 8))

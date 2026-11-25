@@ -19,8 +19,18 @@ database user that has no grants on users/observations (and the app user has
 no grants on tickets), so the two attack surfaces never intersect: a ticket
 SQLi cannot reach the contexts and the token trick cannot reach the tickets.
 
-Both vulns store per-round state in a chained flag_id (private list) so MULTIPLE
-FLAGS are supported; get(flag_id, flag) passes for any flag already in the chain.
+VULN 3 (rce): the flag is stored as a FILE uploaded to the website
+(POST /upload/<name> on the C server; the body is the flag). The upload
+returns a random receipt and the only intended read path GET /download needs
+name+receipt, so the flag has no public read endpoint. The website's
+"providers" page GET /providers?feed=<slug> builds
+popen("curl -sS -m 4 https://feeds.windstation.test/<slug>.json 2>&1") with
+the slug only length/`..`-checked, so a shell metacharacter in feed gives
+command execution inside the landing container and
+`cat /srv/wind-landing/uploads/<name>` reads the flag file.
+
+All three vulns store per-round state in a chained flag_id (private list) so
+MULTIPLE FLAGS are supported; get(flag_id, flag) passes for any flag in the chain.
 """
 import json
 from urllib.parse import quote
@@ -88,6 +98,29 @@ def _read_context(client, host, token):
         print(f"read context -> {code} {body}")
         raise Verdict.MUMBLE("Could not read the context")
     return body["context"]
+
+
+# -- file upload/download helpers (website, port 8080, no auth) ---------------
+def _upload(client, host, name, content):
+    resp = client.request("POST", f"http://{host}:{PORT}/upload/{name}",
+                          data=content.encode())
+    try:
+        body = resp.json()
+    except ValueError:
+        print(f"upload -> {resp.status_code} {resp.text[:200]}")
+        raise Verdict.MUMBLE("Upload returned non-json")
+    if resp.status_code != 200 or not isinstance(body, dict) or not body.get("receipt"):
+        print(f"upload -> {resp.status_code} {body}")
+        raise Verdict.MUMBLE("Could not upload a file")
+    return body["receipt"]
+
+
+def _download(client, host, name, receipt):
+    resp = client.request("GET", f"http://{host}:{PORT}/download",
+                          params={"name": name, "receipt": receipt})
+    if resp.status_code != 200:
+        return None
+    return resp.text
 
 
 # -- tickets helpers ----------------------------------------------------------
@@ -173,6 +206,12 @@ def check_service(request: CheckRequest) -> Verdict:
     if code != 200 or not isinstance(hits, list) or not any(
             t.get("id") == ticket_id for t in hits):
         raise Verdict.MUMBLE("Ticket search is broken")
+
+    marker3 = "canary_" + random_string(20)
+    name = "c_" + random_string(12).lower()
+    receipt = _upload(client, request.hostname, name, marker3)
+    if _download(client, request.hostname, name, receipt) != marker3:
+        raise Verdict.MUMBLE("File upload/download is broken")
     return Verdict.OK()
 
 
@@ -245,6 +284,39 @@ class TicketSqlChecker(VulnChecker):
                 continue
             if any(row.get("id") == t["id"] and row.get("text") == request.flag
                    for row in _list_tickets(client, request.hostname, token)):
+                return Verdict.OK()
+
+        raise Verdict.CORRUPT("The flag is gone")
+
+
+# -- vuln 3: command injection (rce) via the /providers page ------------------
+@checker.define_vuln('Flag id = {"names":[...]} of the round uploads; a flag is the content of its file')
+class FileRceChecker(VulnChecker):
+    @staticmethod
+    def put(request: PutRequest) -> Verdict:
+        client = requests_with_retries()
+        files = _chain_from(request.flag_id, "files")
+
+        name = "f_" + random_string(12).lower()
+        receipt = _upload(client, request.hostname, name, request.flag)
+        if _download(client, request.hostname, name, receipt) != request.flag:
+            raise Verdict.MUMBLE("Readback after put failed")
+
+        files.append({"name": name, "receipt": receipt})
+        public = json.dumps({"names": [f["name"] for f in files]})
+        private = json.dumps({"files": files})
+        return Verdict.OK_WITH_FLAG_ID(public, private)
+
+    @staticmethod
+    def get(request: GetRequest) -> Verdict:
+        client = requests_with_retries()
+        files = _chain_from(request.flag_id, "files")
+        if not files:
+            print(f"bad flag_id {request.flag_id!r}")
+            raise Verdict.CHECKER_ERROR("flag_id is not a wind-station chain")
+
+        for f in files:
+            if _download(client, request.hostname, f["name"], f["receipt"]) == request.flag:
                 return Verdict.OK()
 
         raise Verdict.CORRUPT("The flag is gone")

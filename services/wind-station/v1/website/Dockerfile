@@ -8,10 +8,15 @@ RUN make
 
 
 FROM debian:bookworm-slim
-RUN useradd -m -u 1000 ctf
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/*
+RUN useradd -m -u 1000 wind-station
 COPY --from=build /src/wind-landing /usr/local/bin/wind-landing
 COPY --from=build /src/static /srv/wind-landing/static
-USER ctf
-ENV WS_STATIC=/srv/wind-landing/static PORT=8080
+RUN mkdir -p /srv/wind-landing/uploads && chown -R wind-station:wind-station /srv/wind-landing
+WORKDIR /srv/wind-landing
+USER wind-station
+ENV WS_STATIC=/srv/wind-landing/static WS_UPLOADS=/srv/wind-landing/uploads PORT=8080
 EXPOSE 8080
 CMD ["/usr/local/bin/wind-landing"]

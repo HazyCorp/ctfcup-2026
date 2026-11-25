@@ -2,6 +2,9 @@
 #define PAGES_H
 #include "http.h"
 
+void layout(strbuf *b, const char *title, int home);
+void layout_end(strbuf *b);
+
 void p_home(int fd);
 void p_login(int fd);
 void p_register(int fd);

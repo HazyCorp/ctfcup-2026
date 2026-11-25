@@ -27,7 +27,7 @@ static void api_base_script(strbuf *b)
 }
 
 
-static void layout(strbuf *b, const char *title, int home)
+void layout(strbuf *b, const char *title, int home)
 {
     sb_addf(b,
         "<!DOCTYPE html>\n"
@@ -61,12 +61,13 @@ static void layout(strbuf *b, const char *title, int home)
         "<main>\n");
 }
 
-static void layout_end(strbuf *b)
+void layout_end(strbuf *b)
 {
     sb_add(b,
         "</main>\n"
         "<footer class=\"foot\"><div class=\"wrap\">\n"
-        "Wind Station — сеть наблюдателей за погодой\n"
+        "Wind Station — сеть наблюдателей за погодой · "
+        "<a href=\"/providers\">Провайдеры данных</a>\n"
         "</div></footer>\n"
         "<script src=\"/static/auth-nav.js\"></script>\n"
         "</body>\n"
