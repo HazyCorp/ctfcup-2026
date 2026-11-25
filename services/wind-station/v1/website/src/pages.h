@@ -2,7 +2,7 @@
 #define PAGES_H
 #include "http.h"
 
-void p_home(int fd, const request *r);
+void p_home(int fd);
 void p_login(int fd);
 void p_register(int fd);
 void p_cabinet(int fd);

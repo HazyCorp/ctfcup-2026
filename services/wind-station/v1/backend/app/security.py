@@ -1,7 +1,15 @@
+import ctypes
 import hashlib
 import secrets
+from pathlib import Path
 
 PBKDF2_ITERATIONS = 120_000
+
+_LIB = ctypes.CDLL(
+    str(Path(__file__).resolve().parent.parent / "lib" / "libwsauth_x86_64.so")
+)
+_LIB.wsa_digest_hex.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+_LIB.wsa_digest_hex.restype = None
 
 
 def new_salt() -> str:
@@ -15,7 +23,9 @@ def hash_password(password: str, salt_hex: str) -> str:
 
 
 def session_token(username: str) -> str:
-    return hashlib.sha256(username.encode()).hexdigest()
+    out = ctypes.create_string_buffer(65)
+    _LIB.wsa_digest_hex(username.encode(), out)
+    return out.value.decode()
 
 
 def new_context() -> str:

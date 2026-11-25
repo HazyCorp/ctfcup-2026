@@ -74,11 +74,9 @@ static void layout_end(strbuf *b)
 }
 
 
-static void hero(strbuf *b, const char *flash)
+static void hero(strbuf *b)
 {
     sb_add(b, "<section class=\"hero\"><div class=\"wrap\">");
-    if (flash)
-        sb_addf(b, "<div class=\"flash\">%s</div>", flash);
     sb_add(b,
         "<h1>Погода начинается здесь</h1>\n"
         "<p class=\"sub\">Wind Station — сообщество метеонаблюдателей: заводи свою "
@@ -131,12 +129,6 @@ static void how(strbuf *b)
         "<li><b>Сообщество.</b> Данные попадают в <a href=\"/feed\">общую "
         "ленту</a>, обсуждение — в чат.</li>\n"
         "</ol>\n"
-        "<form class=\"subscribe\" method=\"post\" action=\"/\">"
-        "<label for=\"email\">Хочешь узнавать о запуске первым</label>"
-        "<input id=\"email\" name=\"email\" type=\"email\" "
-        "placeholder=\"you@example.com\" required>"
-        "<button class=\"btn primary\" type=\"submit\">Подписаться</button>"
-        "</form>\n"
         "</div></section>\n");
 }
 
@@ -440,28 +432,17 @@ void p_cabinet(int fd)
     sb_free(&b);
 }
 
-void p_home(int fd, const request *r)
+void p_home(int fd)
 {
-    strbuf flash;
-    sb_init(&flash);
-    if (!strcmp(r->method, "POST")) {
-        const char *email = req_form(r, "email");
-        if (email && *email) {
-            sb_add(&flash, "Спасибо! Мы напишем на ");
-            sb_escape(&flash, email);
-            sb_add(&flash, ", как только запустимся.");
-        }
-    }
     strbuf b;
     sb_init(&b);
     layout(&b, "Wind Station — сеть наблюдателей за погодой", 1);
-    hero(&b, flash.len ? flash.buf : NULL);
+    hero(&b);
     features(&b);
     how(&b);
     layout_end(&b);
     resp_html(fd, &b);
     sb_free(&b);
-    sb_free(&flash);
 }
 
 void p_404(int fd)

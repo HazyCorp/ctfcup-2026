@@ -12,6 +12,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen
 COPY app/ ./app/
+COPY lib/ ./lib/
 
 RUN useradd -m -u 10001 app \
  && mkdir -p /var/wind-station/data \

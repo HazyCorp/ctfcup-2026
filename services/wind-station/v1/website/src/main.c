@@ -23,7 +23,7 @@ static void handle(int fd)
     if (!strncmp(p, "/api", 4) && (p[4] == '/' || p[4] == 0))
         p_api(fd, r);
     else if (!strcmp(p, "/"))
-        p_home(fd, r);
+        p_home(fd);
     else if (!strcmp(p, "/login"))
         p_login(fd);
     else if (!strcmp(p, "/register"))
