@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .db import get_session
+from .db import get_session, get_tickets_session
 from .deps import current_admin
 from .models import Observation, Ticket, User
 from .schemas import AdminObservationOut, AdminTicketOut
@@ -45,21 +45,28 @@ async def admin_observations(
 async def admin_tickets(
     _: User = Depends(current_admin),
     session: AsyncSession = Depends(get_session),
+    tickets_session: AsyncSession = Depends(get_tickets_session),
 ) -> list[AdminTicketOut]:
-    rows = (
-        await session.execute(
-            select(Ticket, User.username)
-            .join(User, User.id == Ticket.user_id)
-            .order_by(Ticket.id.desc())
-            .limit(MAX_LIST)
+    tickets = (
+        await tickets_session.execute(
+            select(Ticket).order_by(Ticket.id.desc()).limit(MAX_LIST)
         )
-    ).all()
+    ).scalars().all()
+
+    ids = {t.user_id for t in tickets}
+    names: dict[int, str] = {}
+    if ids:
+        users = (
+            await session.execute(select(User.id, User.username).where(User.id.in_(ids)))
+        ).all()
+        names = {u.id: u.username for u in users}
+
     return [
         AdminTicketOut(
             id=t.id,
-            username=username,
+            username=names.get(t.user_id, "?"),
             text=t.text,
             created=t.created,
         )
-        for t, username in rows
+        for t in tickets
     ]

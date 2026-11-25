@@ -33,7 +33,9 @@ services:
     restart: unless-stopped
     stop_grace_period: 3s
     environment:
-      WS_DSN: "postgresql+asyncpg://wind:wind@wind-station-db:5432/windstation"
+      WS_DSN: "postgresql+asyncpg://wind_app:wind_app@wind-station-db:5432/windstation"
+      WS_TICKETS_DSN: "postgresql+asyncpg://wind_tickets:wind_tickets@wind-station-db:5432/windstation"
+      WS_SETUP_DSN: "postgresql+asyncpg://wind:wind@wind-station-db:5432/windstation"
       WS_ADMIN_USER: admin
       WS_ADMIN_PASSWORD: wind-admin-42
     depends_on:

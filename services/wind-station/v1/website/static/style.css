@@ -177,6 +177,27 @@ table.obs { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
 }
 .ticketform textarea:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .ticketform .btn { width: 100%; }
+.ticketsearch { display: flex; gap: 10px; align-items: stretch; }
+.ticketsearch input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-soft);
+  border: 1px solid #2a5b7d;
+  border-radius: var(--radius);
+  color: var(--text);
+  padding: 10px 14px;
+  font-size: 1rem;
+}
+.ticketsearch .btn { width: auto; margin: 0; flex: none; padding: 10px 22px; }
+.ticketsearch input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.tresults { list-style: none; margin-top: 14px; }
+#t-empty { margin-top: 14px; }
+.tresults li {
+  border-bottom: 1px solid #1d4a68;
+  padding: 8px 2px;
+  color: var(--muted);
+  word-break: break-word;
+}
 table.obs th, table.obs td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #1d4a68; }
 table.obs th { color: var(--muted); font-weight: 600; white-space: nowrap; }
 #obs-empty { margin: 4px 0; }

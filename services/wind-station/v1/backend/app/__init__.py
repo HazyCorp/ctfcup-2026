@@ -4,10 +4,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from . import models
 from .cleaner import cleaner_loop
-from .db import Base, SessionFactory, engine
+from .db import Base, SessionFactory, engine, tickets_engine
 from .routes_admin import router as admin_router
 from .routes_auth import router as auth_router
 from .routes_context import router as context_router
@@ -16,12 +17,24 @@ from .routes_health import router as health_router
 from .routes_observations import router as observations_router
 from .routes_tickets import router as tickets_router
 from .security import hash_password, new_context, new_salt
-from .settings import ADMIN_PASSWORD, ADMIN_USER
+from .settings import ADMIN_PASSWORD, ADMIN_USER, WS_SETUP_DSN
 
 
 MIGRATIONS = [
     "ALTER TABLE observations ADD COLUMN IF NOT EXISTS city text NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false",
+]
+
+ROLE_SETUP = [
+    "DO $$ BEGIN CREATE ROLE wind_app LOGIN PASSWORD 'wind_app'; "
+    "EXCEPTION WHEN duplicate_object THEN NULL; END $$",
+    "DO $$ BEGIN CREATE ROLE wind_tickets LOGIN PASSWORD 'wind_tickets'; "
+    "EXCEPTION WHEN duplicate_object THEN NULL; END $$",
+    "GRANT SELECT, INSERT, UPDATE, DELETE ON users, sessions, observations "
+    "TO wind_app",
+    "GRANT USAGE, SELECT ON SEQUENCE users_id_seq, observations_id_seq TO wind_app",
+    "GRANT SELECT, INSERT ON tickets TO wind_tickets",
+    "GRANT USAGE, SELECT ON SEQUENCE tickets_id_seq TO wind_tickets",
 ]
 
 
@@ -55,10 +68,14 @@ async def seed_admin() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        for stmt in MIGRATIONS:
-            await conn.execute(text(stmt))
+    setup_engine = create_async_engine(WS_SETUP_DSN)
+    try:
+        async with setup_engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+            for stmt in MIGRATIONS + ROLE_SETUP:
+                await conn.execute(text(stmt))
+    finally:
+        await setup_engine.dispose()
     await seed_admin()
     task = asyncio.create_task(cleaner_loop())
     try:
@@ -67,6 +84,7 @@ async def lifespan(_: FastAPI):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await engine.dispose()
+        await tickets_engine.dispose()
 
 
 app = FastAPI(

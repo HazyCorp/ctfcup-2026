@@ -8,23 +8,22 @@ Protocol (gornilo translates it to exit codes and the checksystem interface):
 The service speaks only on tcp_port 8080 (a C landing that reverse-proxies
 /api/* to the FastAPI backend), which is the single published port.
 
-The flag is stored in the private context of a freshly registered observer.
-MULTIPLE FLAGS per round are supported through gornilo's flag_id chaining:
-`put` returns OK_WITH_FLAG_ID(public, private); the checksystem passes that
-blob back as `flag_id` into the next `put` of the round and into `get`. The
-private part accumulates every observer planted so far, so:
-  - put #k of a round plants flag #k and returns a chain over flags 1..k;
-  - get(flag_id_k, flag_j) succeeds for any j <= k (the flag is looked up
-    by the owner's password over the whole chain);
-  - the public part is {"users": [u_1..u_k]} -- all usernames of the round,
-    enough for the exploit to steal every planted flag in one pass.
-If a checksystem passes a fresh (uncorrelated) flag_id, parsing falls back to
-an empty chain and the checker degrades to one flag per put -- still correct.
+VULN 1 (token): the session token is derived from the username by the custom
+hash in the service's libwsauth .so, so anyone can recompute it and read the
+victim's context -- the flag lives in users.context.
 
-vuln (v1): the session token is sha256(username), so anyone can impersonate
-an observer from their username and read their context.
+VULN 2 (sqli): GET /api/tickets?q= interpolates q into the SQL string, so an
+authenticated attacker can UNION out every row of the tickets table -- the
+flag lives in tickets.text. The tickets data is read under a separate
+database user that has no grants on users/observations (and the app user has
+no grants on tickets), so the two attack surfaces never intersect: a ticket
+SQLi cannot reach the contexts and the token trick cannot reach the tickets.
+
+Both vulns store per-round state in a chained flag_id (private list) so MULTIPLE
+FLAGS are supported; get(flag_id, flag) passes for any flag already in the chain.
 """
 import json
+from urllib.parse import quote
 
 from gornilo import (
     CheckRequest,
@@ -91,9 +90,27 @@ def _read_context(client, host, token):
     return body["context"]
 
 
+# -- tickets helpers ----------------------------------------------------------
+def _create_ticket(client, host, token, text):
+    code, body = _req(client, host, "POST", "/api/tickets", token=token,
+                      body={"text": text})
+    if code != 200 or not isinstance(body, dict) or "id" not in body:
+        print(f"create ticket -> {code} {body}")
+        raise Verdict.MUMBLE("Could not create a ticket")
+    return body["id"]
+
+
+def _list_tickets(client, host, token):
+    code, body = _req(client, host, "GET", "/api/tickets", token=token)
+    if code != 200 or not isinstance(body, list):
+        print(f"list tickets -> {code} {body}")
+        raise Verdict.MUMBLE("Could not list own tickets")
+    return body
+
+
 # -- flag_id chain ----------------------------------------------------------
-def _chain_from(flag_id):
-    """Private observers list out of whatever the checksystem passed in:
+def _chain_from(flag_id, key):
+    """Private list under `key` out of whatever the checksystem passed in:
     the raw private blob or the full {public_flag_id, private_content} envelope."""
     try:
         obj = json.loads(flag_id)
@@ -107,16 +124,16 @@ def _chain_from(flag_id):
             obj = json.loads(private)
         except ValueError:
             return []
-    if isinstance(obj, dict) and isinstance(obj.get("observers"), list):
-        return obj["observers"]
+    if isinstance(obj, dict) and isinstance(obj.get(key), list):
+        return obj[key]
     return []
 
 
-def _chain_json(observers):
+def _observers_chain_json(observers):
     return json.dumps({"observers": observers})
 
 
-def _public_json(observers):
+def _observers_public_json(observers):
     return json.dumps({"users": [o["user"] for o in observers]})
 
 
@@ -145,6 +162,17 @@ def check_service(request: CheckRequest) -> Verdict:
     code, feed = _req(client, request.hostname, "GET", "/api/feed")
     if code != 200 or not isinstance(feed, list):
         raise Verdict.MUMBLE("The public feed is broken")
+
+    marker2 = "ticket_" + random_string(16)
+    ticket_id = _create_ticket(client, request.hostname, token2, marker2)
+    if not any(t.get("id") == ticket_id and t.get("text") == marker2
+               for t in _list_tickets(client, request.hostname, token2)):
+        raise Verdict.MUMBLE("Own ticket missing from the list")
+    code, hits = _req(client, request.hostname, "GET",
+                      f"/api/tickets?q={quote(marker2)}", token=token2)
+    if code != 200 or not isinstance(hits, list) or not any(
+            t.get("id") == ticket_id for t in hits):
+        raise Verdict.MUMBLE("Ticket search is broken")
     return Verdict.OK()
 
 
@@ -154,7 +182,7 @@ class TokenChecker(VulnChecker):
     @staticmethod
     def put(request: PutRequest) -> Verdict:
         client = requests_with_retries()
-        observers = _chain_from(request.flag_id)
+        observers = _chain_from(request.flag_id, "observers")
 
         user, password, token = _register(client, request.hostname)
         _set_context(client, request.hostname, token, request.flag)
@@ -162,12 +190,14 @@ class TokenChecker(VulnChecker):
             raise Verdict.MUMBLE("Readback after put failed")
 
         observers.append({"user": user, "pass": password})
-        return Verdict.OK_WITH_FLAG_ID(_public_json(observers), _chain_json(observers))
+        return Verdict.OK_WITH_FLAG_ID(
+            _observers_public_json(observers), _observers_chain_json(observers)
+        )
 
     @staticmethod
     def get(request: GetRequest) -> Verdict:
         client = requests_with_retries()
-        observers = _chain_from(request.flag_id)
+        observers = _chain_from(request.flag_id, "observers")
         if not observers:
             print(f"bad flag_id {request.flag_id!r}")
             raise Verdict.CHECKER_ERROR("flag_id is not a wind-station chain")
@@ -177,6 +207,44 @@ class TokenChecker(VulnChecker):
             if token is None:
                 continue
             if _read_context(client, request.hostname, token) == request.flag:
+                return Verdict.OK()
+
+        raise Verdict.CORRUPT("The flag is gone")
+
+
+# -- vuln 2: SQL injection in the ticket search -------------------------------
+@checker.define_vuln('Flag id = {"ticket_ids":[...]} of the round tickets; a flag is the text of its ticket')
+class TicketSqlChecker(VulnChecker):
+    @staticmethod
+    def put(request: PutRequest) -> Verdict:
+        client = requests_with_retries()
+        tickets = _chain_from(request.flag_id, "tickets")
+
+        user, password, token = _register(client, request.hostname)
+        ticket_id = _create_ticket(client, request.hostname, token, request.flag)
+        if not any(t.get("id") == ticket_id and t.get("text") == request.flag
+                   for t in _list_tickets(client, request.hostname, token)):
+            raise Verdict.MUMBLE("Readback after put failed")
+
+        tickets.append({"id": ticket_id, "user": user, "pass": password})
+        public = json.dumps({"ticket_ids": [t["id"] for t in tickets]})
+        private = json.dumps({"tickets": tickets})
+        return Verdict.OK_WITH_FLAG_ID(public, private)
+
+    @staticmethod
+    def get(request: GetRequest) -> Verdict:
+        client = requests_with_retries()
+        tickets = _chain_from(request.flag_id, "tickets")
+        if not tickets:
+            print(f"bad flag_id {request.flag_id!r}")
+            raise Verdict.CHECKER_ERROR("flag_id is not a wind-station chain")
+
+        for t in tickets:
+            token = _login(client, request.hostname, t["user"], t["pass"])
+            if token is None:
+                continue
+            if any(row.get("id") == t["id"] and row.get("text") == request.flag
+                   for row in _list_tickets(client, request.hostname, token)):
                 return Verdict.OK()
 
         raise Verdict.CORRUPT("The flag is gone")

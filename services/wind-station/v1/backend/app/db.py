@@ -7,11 +7,13 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import DeclarativeBase
 
-from .settings import WS_DSN
+from .settings import WS_DSN, WS_TICKETS_DSN
 
 engine = create_async_engine(WS_DSN, pool_pre_ping=True)
+tickets_engine = create_async_engine(WS_TICKETS_DSN, pool_pre_ping=True)
 
 SessionFactory = async_sessionmaker(engine, expire_on_commit=False)
+TicketsSessionFactory = async_sessionmaker(tickets_engine, expire_on_commit=False)
 
 
 class Base(DeclarativeBase):
@@ -20,4 +22,9 @@ class Base(DeclarativeBase):
 
 async def get_session() -> AsyncIterator[AsyncSession]:
     async with SessionFactory() as session:
+        yield session
+
+
+async def get_tickets_session() -> AsyncIterator[AsyncSession]:
+    async with TicketsSessionFactory() as session:
         yield session

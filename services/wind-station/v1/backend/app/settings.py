@@ -2,6 +2,16 @@ import os
 
 WS_DSN = os.environ.get(
     "WS_DSN",
+    "postgresql+asyncpg://wind_app:wind_app@localhost:5432/windstation",
+)
+
+WS_TICKETS_DSN = os.environ.get(
+    "WS_TICKETS_DSN",
+    "postgresql+asyncpg://wind_tickets:wind_tickets@localhost:5432/windstation",
+)
+
+WS_SETUP_DSN = os.environ.get(
+    "WS_SETUP_DSN",
     "postgresql+asyncpg://wind:wind@localhost:5432/windstation",
 )
 
