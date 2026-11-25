@@ -146,7 +146,7 @@ static void js_head(strbuf *b, const char *mode)
     sb_add(b,
 "<script>\n"
 "(function () {\n"
-"var API = window.WS_API || (location.protocol + '//' + location.hostname + ':8081');\n"
+"var API = window.WS_API || '';\n"
 "var KEY = 'ws_token';\n"
 "function $(id) { return document.getElementById(id); }\n");
     if (mode)

@@ -1,5 +1,6 @@
 #include "http.h"
 #include "pages.h"
+#include "proxy.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,7 +20,9 @@ static void handle(int fd)
     if (http_parse(fd, r) != 0) { free(r); return; }
 
     const char *p = r->path;
-    if (!strcmp(p, "/"))
+    if (!strncmp(p, "/api", 4) && (p[4] == '/' || p[4] == 0))
+        p_api(fd, r);
+    else if (!strcmp(p, "/"))
         p_home(fd, r);
     else if (!strcmp(p, "/login"))
         p_login(fd);
@@ -36,6 +39,7 @@ static void handle(int fd)
     else
         p_404(fd);
 
+    free(r->body);
     free(r);
 }
 

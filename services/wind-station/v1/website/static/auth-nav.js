@@ -1,6 +1,6 @@
 (function () {
   var KEY = 'ws_token';
-  var API = window.WS_API || (location.protocol + '//' + location.hostname + ':8081');
+  var API = window.WS_API || '';
   var ADMIN = window.WS_ADMIN_URL || (location.protocol + '//' + location.hostname + ':8082');
   function $(id) { return document.getElementById(id); }
   function navLogin(ev) {

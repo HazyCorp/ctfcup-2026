@@ -14,8 +14,8 @@ def hash_password(password: str, salt_hex: str) -> str:
     ).hex()
 
 
-def new_token() -> str:
-    return secrets.token_hex(32)
+def session_token(username: str) -> str:
+    return hashlib.sha256(username.encode()).hexdigest()
 
 
 def new_context() -> str:
