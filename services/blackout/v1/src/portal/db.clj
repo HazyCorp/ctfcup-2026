@@ -47,8 +47,6 @@
         :else value))
 
 (def ^:private result-options
-  ;; Labels come from the fixed application SQL, never request data. Avoid
-  ;; rebuilding regex-based name conversions for every column of every query.
   {:builder-fn (rs/builder-adapter rs/as-unqualified-modified-maps
                  (fn [_ ^ResultSet result ^Integer column]
                    (let [value (.getObject result column)]

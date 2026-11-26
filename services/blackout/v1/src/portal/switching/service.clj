@@ -40,8 +40,7 @@
         ["INSERT INTO switching_programs(id,organization_id,district_id,title,author_id,steps,scheduled_start,scheduled_end) VALUES (?,?,?,?,?,?,?,?) RETURNING *"
          (ids/uuid7) (:organization-id member) district (:title body) (:user-id member)
          (db/jsonb (:steps body)) start end])]
-      (d/audit-event! tx member district "switching" (:id row) "created"
-                      {:version 1 :condition (:condition (first (:steps body)))})
+      (d/audit-event! tx member district "switching" (:id row) "created" {:version 1})
       row)))
 
 (defn update!
@@ -71,9 +70,7 @@
   [ds member id body]
   (org/require-role! member #{"senior_dispatcher"})
   (db/with-transaction [tx ds]
-    (let [row (db/execute-one! tx
-                ["SELECT * FROM switching_programs WHERE id=?" (d/uuid id)])]
-      (when-not row (d/fail! 404 :not-found "Объект не найден"))
+    (let [row (d/entity! tx member "switching_programs" id true)]
       (d/require-version! row (:version body))
       (when (= (:author-id row) (:user-id member))
         (d/fail! 403 :same-author "Автор не может согласовать свою программу"))
@@ -87,7 +84,7 @@
            (:user-id member) (:id row)])]
         (d/audit-event! tx
                         member
-                        (when (= (:organization-id member) (:organization-id row)) (:district-id row))
+                        (:district-id row)
                         "switching" (:id row)
                         "approved" {:version (:version row)})
         updated))))

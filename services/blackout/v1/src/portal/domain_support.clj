@@ -100,7 +100,6 @@
 
 (defn entity!
   [ds member table id & [lock?]]
-  ;; Identifiers are application constants, never request data.
   (checked-entity! member
     (db/execute-one! ds
       [(str "SELECT * FROM " table " WHERE organization_id=? AND id=?"
@@ -160,7 +159,7 @@
       (assoc :next-cursor (str (:created-at last-row) "|" (:id last-row))))))
 
 (defn archive-page
-  "Read a scoped, fixed projection in creation order. A JDBC cursor stops as soon
+  "Read a scoped projection in creation order. A JDBC cursor stops as soon
    as the next row would exceed the page budget; one large legacy row travels alone."
   [ds query max-size scoped-sql params & [descending-id?]]
   (let [size (page-size query max-size max-size)
