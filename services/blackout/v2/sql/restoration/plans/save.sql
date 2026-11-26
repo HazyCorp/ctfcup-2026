@@ -25,8 +25,6 @@ BEGIN
     ELSE
         did=district(m,(b->>'district_id')::uuid);
 
-        -- The incident that motivated the plan is chosen when the plan is
-        -- created. It must sit in the same district as the draft itself.
         IF incident_id IS NOT NULL THEN
             incident=entity(m,'incident',incident_id);
 

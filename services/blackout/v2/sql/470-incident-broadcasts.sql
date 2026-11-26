@@ -10,5 +10,5 @@ CREATE TABLE IF NOT EXISTS incident_broadcasts (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS incident_broadcasts_unclaimed_idx
+CREATE INDEX IF NOT EXISTS incident_broadcasts_created_at_idx
     ON incident_broadcasts (created_at) WHERE organization_id IS NULL;
