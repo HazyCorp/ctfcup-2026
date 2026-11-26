@@ -1,4 +1,4 @@
-name: blackout-v2
+name: blackout-v3
 
 x-logging: &bounded-logging
   driver: json-file
@@ -10,7 +10,7 @@ services:
   postgres:
     logging: *bounded-logging
     build: ./postgres
-    image: blackout-postgres:v2
+    image: blackout-postgres:v3
     environment:
       POSTGRES_DB: blackout
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
@@ -113,7 +113,7 @@ services:
   api:
     logging: *bounded-logging
     build: .
-    image: blackout-nginx:v2
+    image: blackout-nginx:v3
     ports: ["${PORTAL_BIND:-127.0.0.1}:${PORTAL_PORT:-8080}:8080"]
     volumes:
       - postgres-socket:/run/blackout-pg:ro
