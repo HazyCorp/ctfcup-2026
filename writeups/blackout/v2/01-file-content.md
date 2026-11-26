@@ -83,3 +83,10 @@ size sha256 (str organization-id "/" id) (:user-id member) attempt
 ```
 
 Чекер при этом продолжает загружать и скачивать собственные вложения.
+
+## Проверка
+
+```sh
+cd sploits/blackout/v2
+python3 test_exploit_1.py <host>
+```

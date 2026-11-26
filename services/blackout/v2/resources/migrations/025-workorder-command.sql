@@ -112,7 +112,7 @@ BEGIN
   END IF;
   payload := jsonb_build_object('workflow_type','RepairWorkflow','workflow_id',document.workflow_id,
     'organization_id',p_org,'entity_id',p_id,'command_id',p_command,'action',action,
-    'actor_id',p_user,'comment',comment,'file_id',file_id,'incident_id',p_body->'incident-id');
+    'actor_id',p_user,'comment',comment,'file_id',file_id);
   INSERT INTO workflow_commands(id,organization_id,entity_type,entity_id,action,actor_id,request_hash,payload)
     VALUES(p_command,p_org,'workorder',p_id,action,p_user,p_hash,payload);
   UPDATE workorders SET pending_command=p_command,version=version+1,updated_at=now()

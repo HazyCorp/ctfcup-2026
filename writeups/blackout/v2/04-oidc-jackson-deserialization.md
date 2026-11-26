@@ -1,4 +1,4 @@
-# Уязвимость №2 — `incident.description`: небезопасная десериализация OIDC-настроек
+# Уязвимость №4 — `incident.description`: небезопасная десериализация OIDC-настроек
 
 `POST /api/oidc/clients` принимает необязательное поле `client_settings` —
 произвольный JSON-объект, который записывается в колонку
@@ -64,9 +64,17 @@ public IncidentDescriptionValue(@JsonProperty("incident_id") String incidentId) 
 5. Декодирует JWT и читает claim `organization_id` — в нём описание жертвы
    (флаг).
 
+
 ## Защита
 
 Не записывать произвольный `client_settings`, либо фильтровать ключ `@class`,
 либо отключить полиморфную типизацию маппера. Чекер не передаёт
 `client_settings` и продолжает создавать и использовать собственных
 OIDC-клиентов.
+
+## Проверка
+
+```sh
+cd sploits/blackout/v2
+python3 test_exploit_4.py <host>
+```

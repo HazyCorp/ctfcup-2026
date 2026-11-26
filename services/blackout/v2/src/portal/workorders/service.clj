@@ -40,16 +40,9 @@
   (let [row (authorize-read! member (d/entity! ds member "workorders" id))
         history (d/archive-page ds query 100
                   "SELECT * FROM workflow_history WHERE organization_id=? AND entity_type='workorder' AND entity_id=?"
-                  [(:organization-id member) (:id row)] true)
-        incident-description
-        (when (:incident-id row)
-          (:description (db/execute-one! ds
-                          ["SELECT description FROM incidents WHERE id=?"
-                           (:incident-id row)])))]
+                  [(:organization-id member) (:id row)] true)]
     ;; Return the latest page first, preserving the existing chronological array inside each page.
-    (cond-> (assoc (with-assets ds row)
-                   :history (vec (rseq (:items history)))
-                   :incident-description incident-description)
+    (cond-> (assoc (with-assets ds row) :history (vec (rseq (:items history))))
       (:next-cursor history) (assoc :next-cursor (:next-cursor history)))))
 
 (defn create!
@@ -170,8 +163,7 @@
              updated
              (db/execute-one!
               tx
-              ["UPDATE workorders SET status=?,pending_command=NULL,version=version+1,updated_at=now(),incident_id=COALESCE(?,incident_id),report_file_id=COALESCE(?,report_file_id),report_comment=COALESCE(?,report_comment),closure_comment=COALESCE(?,closure_comment) WHERE id=? RETURNING *"
-               (some-> (:incident_id command-data) d/uuid)
+              ["UPDATE workorders SET status=?,pending_command=NULL,version=version+1,updated_at=now(),report_file_id=COALESCE(?,report_file_id),report_comment=COALESCE(?,report_comment),closure_comment=COALESCE(?,closure_comment) WHERE id=? RETURNING *"
                target (when (= action "report") (d/uuid (:file_id command-data)))
                (when (= action "report") (:comment command-data))
                (when (contains? #{"close" "cancel"} action) (:comment command-data)) id])]

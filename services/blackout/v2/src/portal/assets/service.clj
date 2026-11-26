@@ -2,7 +2,6 @@
   (:require [portal.ids :as ids]
             [clojure.string :as str]
             [clojure.walk :as walk]
-            [clojure.edn :as edn]
             [portal.json :as json]
             [portal.db :as db]
             [portal.domain-support :as d]
@@ -46,7 +45,7 @@
   (walk/postwalk
    (fn [value]
      (if (string? value)
-       (try (let [parsed (edn/read-string value)]
+       (try (let [parsed (read-string value)]
               (if (or (number? parsed) (string? parsed) (boolean? parsed)
                       (nil? parsed) (map? parsed) (vector? parsed))
                 parsed
