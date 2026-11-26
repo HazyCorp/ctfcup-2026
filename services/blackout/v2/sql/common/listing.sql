@@ -124,7 +124,7 @@ BEGIN
                     ELSE ''{}''::jsonb END',
         CASE WHEN exporting THEN 'octet_length(designation)+octet_length(restrictions)' ELSE '0' END,
         entity_table(kind),
-        CASE WHEN kind='asset' THEN 'AND ($6='''' OR position(lower($6) in lower(designation))>0)' ELSE '' END,
+        CASE WHEN kind='asset' THEN 'AND ($6='''' OR position(lower($6) in lower(designation))>0)' WHEN kind='shift' THEN 'OR position(''' || term || ''' in lower(summary))>0' ELSE '' END,
         cols,entity_table(kind))
     INTO r USING (m->>'organization_id')::uuid,m,after_time,after_id,size,term;
     RETURN r;

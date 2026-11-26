@@ -81,6 +81,8 @@ BEGIN
         'approvals',coalesce((SELECT jsonb_agg(item ORDER BY ordinal DESC)
             FROM jsonb_array_elements(decisions->'approvals') WITH ORDINALITY AS d(item,ordinal)),'[]'),
         'approvals_next_cursor',decisions->'approvals_next_cursor',
+        'incident',(SELECT jsonb_build_object('id',i.id,'title',i.title,'description',i.description,
+            'status',i.status,'priority',i.priority) FROM incidents i WHERE i.id=(p->>'incident_id')::uuid),
         'closure_report',p->'closure_report');
 END $$;
 
