@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Five independent flag stores; all access goes through the public HTTP API."""
 
 import csv
 import json
@@ -14,7 +13,7 @@ from identity import prepare, object_id
 from documents import store, read_payload
 
 checker = NewChecker()
-ACTION_TIMEOUT = 50  # Leave ten seconds of the one-minute round for scheduling.
+ACTION_TIMEOUT = 50
 FLAGPLACES = (
     ("asset", "restrictions"),
     ("incident", "description"),
@@ -33,7 +32,6 @@ def guarded(operation):
     try:
         return operation()
     except (KeyError, IndexError, TypeError, ValueError, UnicodeError, csv.Error):
-        # Only protocol parsing is done here; private state is validated separately.
         raise Verdict.MUMBLE("Unexpected response structure")
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
@@ -76,7 +74,6 @@ def put_flag(request: PutRequest) -> Verdict:
             state.update(
                 version=1, place=request.vuln_id, object_id=identifier, prefix=prefix, suffix=suffix
             )
-            # Public routing identifiers only. Neither flag nor password is public.
             public = {
                 "organization_id": client.organization,
                 "type": FLAGPLACES[request.vuln_id - 1][0],

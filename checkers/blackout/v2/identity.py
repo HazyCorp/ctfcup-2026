@@ -1,4 +1,3 @@
-"""Fresh accounts and domain fixtures, isolated for every checker action."""
 
 import secrets
 import time

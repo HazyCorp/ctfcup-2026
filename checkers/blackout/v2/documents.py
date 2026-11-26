@@ -1,4 +1,3 @@
-"""Public API document storage and reads, shared by CHECK and flag actions."""
 
 import hashlib
 import secrets

@@ -1,4 +1,3 @@
-"""Work orders, planned outages, topology and binary attachments."""
 
 import hashlib
 from datetime import datetime, timedelta, timezone
@@ -70,7 +69,6 @@ def run(ctx):
     command(lead, path, row, "accept")
     row = wait_status(owner, path, "accepted")
 
-    # Cross the nginx in-memory request buffer and check exact bytes and digest.
     data = bytes(range(256)) * 600
     upload = str(uuid4())
     kwargs = {
@@ -108,7 +106,6 @@ def run(ctx):
         "Workorder did not resolve its incident",
     )
 
-    # Completed work must release its equipment reservation.
     outage = owner.post(
         "/api/planned-outages",
         {

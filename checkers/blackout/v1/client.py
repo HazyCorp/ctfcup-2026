@@ -1,4 +1,3 @@
-"""Bounded HTTP client for the portal's public API."""
 
 import json
 import os

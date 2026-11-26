@@ -1,4 +1,3 @@
-"""Public API storage and reads for the five document types."""
 
 import hashlib
 import secrets

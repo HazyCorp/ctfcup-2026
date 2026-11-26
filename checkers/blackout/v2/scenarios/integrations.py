@@ -1,4 +1,3 @@
-"""OAuth PKCE/RS256, machine scopes, telemetry ordering, history and revocation."""
 
 import base64
 import hashlib
@@ -18,7 +17,6 @@ def decode(value):
 
 
 def verify_id_token(token, keys):
-    """Verify RSASSA-PKCS1-v1_5 SHA-256 by comparing the entire encoded message."""
     parts = token.split(".")
     require(len(parts) == 3, "Malformed ID token")
     header = json.loads(decode(parts[0]))

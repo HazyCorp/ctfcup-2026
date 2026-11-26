@@ -1,4 +1,3 @@
-"""Five persistent flag stores and backward-compatible private state."""
 
 import json
 import secrets
@@ -52,7 +51,6 @@ def put_flag(request: PutRequest) -> Verdict:
                 version=1, place=request.vuln_id, object_id=identifier, prefix=prefix, suffix=suffix
             )
 
-            # Public routing identifiers only. Neither flag nor password is public.
             public = {
                 "organization_id": client.organization,
                 "type": FLAGPLACES[request.vuln_id - 1][0],

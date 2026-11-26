@@ -1,4 +1,3 @@
-"""Small restoration fixtures shared by the plan and resource checks."""
 
 from copy import copy
 from uuid import uuid4
@@ -53,8 +52,6 @@ class Restoration:
             )
             self.resources[kind] = updated
 
-        # Mutations share the service's organization lock. Parallelize only the
-        # independent reads so queued writes do not occupy all database workers.
         def check_resource(item):
             kind, updated = item
             with self.owner.fork() as client:
@@ -70,8 +67,6 @@ class Restoration:
         self.stock("receipt", 20)
 
     def fork(self):
-        # Resource definitions are immutable after setup. Only the authenticated
-        # HTTP client is independent; the finishing branch owns its lifetime.
         clone = copy(self)
         clone.owner = self.owner.fork()
         return clone
@@ -92,8 +87,6 @@ class Restoration:
         )
         if all(200 <= status < 300 for status in expected) and path != "/stock":
             kind = "plans" if path.endswith("/instantiate") else path.split("/")[1]
-            # Compare every mutation field using the same representation. Full
-            # history is independently checked by restoration_checks.check_ready.
             actor.persisted(
                 ROOT + "/" + kind + "/" + result["id"], result, params={"view": "compact"}
             )

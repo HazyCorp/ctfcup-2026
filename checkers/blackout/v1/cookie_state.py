@@ -1,4 +1,3 @@
-"""Cache request cookies within one fixed origin; keep CookieJar's policy."""
 
 import copy
 from http.cookiejar import CookieJar
@@ -26,8 +25,6 @@ class CookieState:
             if time.time() >= self.expires:
                 self.jar.clear_expired_cookies()
                 self._invalidate()
-            # The transport is bound to one origin. Root cookies do not depend
-            # on its request path; scoped cookies use an exact-URL cache instead.
             key = None if self.root_only else url
             if key not in self.cache:
                 request = Request(url)

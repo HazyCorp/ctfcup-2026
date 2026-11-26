@@ -1,4 +1,3 @@
-"""Lightweight failures shared by HTTP scenarios and the Gornilo adapter."""
 
 
 class Failure(Exception):

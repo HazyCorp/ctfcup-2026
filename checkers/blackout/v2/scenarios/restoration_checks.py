@@ -1,4 +1,3 @@
-"""Independent reads of stable restoration states, with all assertions retained."""
 
 from client import require
 from datetime import datetime

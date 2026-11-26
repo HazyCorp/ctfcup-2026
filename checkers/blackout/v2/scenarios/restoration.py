@@ -1,4 +1,3 @@
-"""Plans, DAGs, approvals, stock reservations, execution, templates and reports."""
 
 from client import require
 from scenarios.restoration_data import ROOT, Restoration
@@ -19,7 +18,6 @@ def run(ctx):
     )
     plan = owner.get(ROOT + path)
 
-    # Editing tasks is versioned by the plan. Cycles must roll back atomically.
     first = plan["tasks"][0]
     task_path = path + "/tasks/" + first["id"]
     plan = r.mutate(
@@ -39,7 +37,6 @@ def run(ctx):
         path + "/tasks/" + plan["tasks"][2]["id"], {"version": plan["version"]}, method="DELETE"
     )
     require(len(plan["tasks"]) == 2, "Task deletion failed")
-    # A non-empty plan alone is not ready: the budget must cover materials.
     plan = r.mutate(path, {**plan, "budget": 1}, method="PUT")
     analysis = owner.get(ROOT + path + "/analysis")
     require(
@@ -111,8 +108,6 @@ def run(ctx):
     plan = r.action(plan, "complete", comment="Питание восстановлено")
     check_completed(r, path, plan)
 
-    # Neither branch uses the crew-lead session again. Keep their own clients
-    # alive while the caller checks revoked district access and final lists.
     ctx.plan = plan
     ctx.restoration_done = [
         ctx.read_pool.submit(check_template, r.fork(), plan),

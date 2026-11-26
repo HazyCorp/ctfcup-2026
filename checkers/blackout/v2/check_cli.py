@@ -1,4 +1,3 @@
-"""CHECK uses the same scenarios without importing unused Gornilo test machinery."""
 
 import csv
 import signal

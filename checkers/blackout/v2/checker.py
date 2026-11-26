@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""V2 public-API checker: all business domains and five independent flag stores."""
 
 import sys
 

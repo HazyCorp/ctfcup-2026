@@ -1,4 +1,3 @@
-"""Deterministic check scenarios; no service sources or database access required."""
 
 from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor
@@ -37,7 +36,6 @@ def run_all(host):
 
         def grant_member(values):
             client, roles, name, account, user = values
-            # An unrelated organization must not see the owner's district.
             require(not client.items("/api/districts"), "Organization isolation failed")
             client.get("/api/assets/" + probe["id"], expected=(404,))
             with owner.fork() as granting:
@@ -60,13 +58,10 @@ def run_all(host):
         ]
         list(setup_pool.map(grant_member, members))
 
-        # Initialize each session's CSRF token before parallel forks perform their
-        # first mutation. Otherwise they can generate competing initial tokens.
         for actor in (senior, lead):
             actor.csrf = actor.get("/api/auth/csrf")["token"]
             require(isinstance(actor.csrf, str) and bool(actor.csrf), "Invalid CSRF token")
 
-        # A different district keeps concurrent topology publications independent.
         workflow_district = owner.post("/api/districts", {"name": "Район нарядов"})["id"]
 
         def run_scenario(scenario):
@@ -86,8 +81,6 @@ def run_all(host):
             )
         )
         ctx.asset = results[0].asset
-        # These reads use only the owner's membership; restricting the crew lead
-        # cannot change their result. Both still run after all domain scenarios.
         lists = setup_pool.submit(workflows.check_lists, ctx)
         accounts.run(ctx)
         lists.result()

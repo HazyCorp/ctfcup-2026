@@ -1,4 +1,3 @@
-"""V1 account fixtures and workflow reads."""
 
 import secrets
 import time

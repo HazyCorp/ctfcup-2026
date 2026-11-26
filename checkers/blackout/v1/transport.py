@@ -1,4 +1,3 @@
-"""Bounded per-origin keepalive pool, isolated cookies and no request replay."""
 
 import atexit
 import base64
@@ -51,7 +50,6 @@ class ConnectionPool:
 
 
 def _close_pools():
-    # Called after checker threads finish. Watchdog exits close sockets in the OS.
     with _pools_lock:
         for pool in _pools.values():
             pool.close()
@@ -76,8 +74,6 @@ class Response:
         self.close()
 
     def close(self):
-        # Only a fully consumed response permits connection reuse. Never resend
-        # a mutation after a broken connection or incomplete response.
         if self.connection is None:
             return
         connection, self.connection = self.connection, None
@@ -169,8 +165,6 @@ class Transport:
             self.cookies.receive(response, url)
             return Response(response, connection, self.pool)
         except BaseException:
-            # A failed mutation may already have committed. Discard its socket,
-            # propagate the failure, and never send this request again.
             connection.close()
             raise
 

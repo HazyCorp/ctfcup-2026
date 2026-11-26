@@ -1,4 +1,3 @@
-"""Bounded HTTP client for the portal's public API."""
 
 import json
 import os
@@ -50,7 +49,6 @@ class Client(AbstractContextManager):
         self.organization = None
 
     def fork(self):
-        """Independent cookies and CSRF state, preserving this authenticated session."""
         clone = Client(self.base)
         clone.session = self.session.fork()
         clone.csrf = self.csrf
@@ -61,8 +59,6 @@ class Client(AbstractContextManager):
         self.session.close()
 
     def _send(self, method, path, expected, **kwargs):
-        # nginx rejects these requests before invoking SQL; auth's own 429 also
-        # happens before a mutation. Never replay a timeout or another error.
         deadline = time.monotonic() + 6
         while True:
             response = self.session.request(method, self.base + path, **kwargs)
@@ -126,8 +122,6 @@ class Client(AbstractContextManager):
                 stream=True,
             ) as response:
                 if response.status_code == 401:
-                    # Another session may have revoked this one. The next
-                    # authenticated mutation must obtain a fresh anonymous token.
                     self.csrf = None
                 if missing and response.status_code in (401, 403, 404):
                     raise Verdict.CORRUPT("Stored account or object is unavailable")
@@ -199,7 +193,6 @@ class Client(AbstractContextManager):
         return result
 
     def persisted(self, path, expected, *, params=None):
-        """Read independently and compare every field returned by the mutation."""
         actual = self.get(path, params=params)
         require(
             all(key in actual and actual[key] == value for key, value in expected.items()),

@@ -1,4 +1,3 @@
-"""Authorization boundaries and the complete password/session lifecycle."""
 
 import secrets
 
@@ -47,8 +46,6 @@ def run(ctx):
 
 
 def check_lifecycle(host):
-    # Credential rotation revokes sessions. Give it its own organization so it
-    # can run concurrently without invalidating the domain scenarios' sessions.
     with Client(host) as owner:
         state = prepare(owner)
         asset = new_asset(owner, state["district_id"], secrets.token_hex(16))

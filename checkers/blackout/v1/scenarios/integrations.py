@@ -1,4 +1,3 @@
-"""OAuth PKCE/RS256, machine scopes, telemetry ordering, history and revocation."""
 
 import base64
 import hashlib
@@ -18,7 +17,6 @@ def decode(value):
 
 
 def verify_id_token(token, keys):
-    """Verify RSASSA-PKCS1-v1_5 SHA-256 by comparing the entire encoded message."""
     parts = token.split(".")
     require(len(parts) == 3, "Malformed ID token")
     header = json.loads(decode(parts[0]))
@@ -39,7 +37,6 @@ def verify_id_token(token, keys):
 
 
 def oidc(ctx):
-    # Logout must not invalidate the session shared by other CHECK scenarios.
     with Client(ctx.owner.base) as owner:
         owner.post(
             "/api/auth/login", {"email": ctx.state["email"], "password": ctx.state["password"]}
@@ -112,7 +109,6 @@ def oidc(ctx):
         owner.request(
             "POST", "/oauth2/token", data={**wrong, "code_verifier": "Z" * 64}, expected=(400,)
         )
-        # Spring invalidates a code after a bad verifier: use an independent grant.
         body = authorize(client["client_id"], redirect, method="POST")
         token = owner.request("POST", "/oauth2/token", data=body)
         claims = verify_id_token(token["id_token"], owner.get("/oauth2/jwks")["keys"])
@@ -138,7 +134,6 @@ def oidc(ctx):
             expected=(401,),
         )
         owner.request("POST", "/oauth2/token", data=body, expected=(400,))
-        # The bootstrap client registers a post-logout redirect; custom clients do not.
         for method in ("GET", "POST"):
             body = authorize("portal-test", discovery["issuer"] + "/oidc/callback")
             logout_token = owner.request("POST", "/oauth2/token", data=body)
@@ -229,8 +224,6 @@ def telemetry(ctx):
     deadline = time.monotonic() + 12
     while True:
         history = owner.items(path, params=params)
-        # History and the current projection live in different databases. History
-        # commits first; seeing it does not imply that projection has committed.
         current = next(
             (row for row in owner.items("/api/telemetry") if row["asset_id"] == asset["id"]), None
         )
@@ -274,7 +267,6 @@ def telemetry(ctx):
         auth=basic,
     )["access_token"]
     headers = {"Authorization": "Bearer " + token}
-    # No managed client enables the device-code grant advertised by Spring.
     owner.request(
         "POST",
         "/oauth2/device_authorization",

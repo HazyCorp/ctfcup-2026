@@ -1,4 +1,3 @@
-"""HTTP headers without the email/MIME parser; stdlib handles body framing."""
 
 from http.client import HTTPException, HTTPMessage, HTTPResponse, LineTooLong, UnknownProtocol
 import re
@@ -36,9 +35,6 @@ class PortalResponse(HTTPResponse):
         if self.headers is not None:
             return
 
-        # Match HTTPResponse's framing rules. Only header parsing is different;
-        # reads, chunk decoding, incomplete-body detection and socket ownership
-        # continue to use the standard library implementation.
         for _ in range(20):
             version, status, reason = self._read_status()
             headers = read_headers(self.fp)

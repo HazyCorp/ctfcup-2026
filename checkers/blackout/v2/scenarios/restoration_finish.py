@@ -1,4 +1,3 @@
-"""Independent template and stock checks after plan execution has completed."""
 
 from uuid import uuid4
 

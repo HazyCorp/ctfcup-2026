@@ -1,4 +1,3 @@
-"""Original flag stores, assets, switching, shifts, topology and audit."""
 
 import csv
 import io
@@ -95,7 +94,7 @@ def run(ctx):
         "observed_state": "open",
     }
     client.post(path + "/actions", command)
-    client.post(path + "/actions", command)  # Idempotent replay of a command.
+    client.post(path + "/actions", command)
     wait_status(client, path, "completed")
     shift = senior.post(
         "/api/shifts/" + object_id(rows[4]) + "/accept", {"version": rows[4]["version"]}
