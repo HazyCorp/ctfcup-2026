@@ -2,8 +2,11 @@
   (:require [portal.ids :as ids]
             [portal.db :as db]
             [portal.domain-support :as d]
-            [portal.organizations.service :as org]
-            [portal.workorders.service :as workorders]))
+            [portal.organizations.service :as org]))
+
+(defn- crew-only? [member]
+  (and (contains? (:roles member) "crew_lead")
+       (not-any? (:roles member) #{"dispatcher" "senior_dispatcher" "engineer" "org_admin"})))
 
 (defn page [ds member query]
   (d/entity-page ds member "shifts" query nil
@@ -14,13 +17,13 @@
   (let [shift (d/entity! ds member "shifts" id)
         limit (d/page-size query 50 100)
         cursor (get query "cursor")
-        [_ kind position] (when (string? cursor) (re-matches #"(incidents|switching|workorders)\|([0-9]{1,10})" cursor))]
+        [_ kind position] (when (string? cursor) (re-matches #"(incidents)\|([0-9]{1,10})" cursor))]
     (when (and cursor (nil? position)) (d/fail! 400 :invalid-cursor "Некорректный курсор снимка"))
     (merge shift
            (:page (db/execute-one! ds
                     ["SELECT shift_snapshot_page(?,?,?,?,?,?,?::integer) AS page"
                      (:id shift) (:organization-id member) (:district-id shift)
-                     (when (workorders/crew-only? member) (:user-id member))
+                     (when (crew-only? member) (:user-id member))
                      (or kind "") (if position (parse-long position) 0) limit])))))
 
 (defn create!

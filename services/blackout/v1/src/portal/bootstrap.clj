@@ -117,26 +117,13 @@
     (throw (ex-info "Unsafe database identifier" {:code :invalid-database-identifier})))
   (str "\"" s "\""))
 
-(defn- bundled-historian? [config]
-  (let [endpoint (fn [url]
-                   (let [props (org.postgresql.Driver/parseURL url nil)]
-                     (mapv #(.getProperty props %) ["PGHOST" "PGPORT"])))
-        admin-url (or (System/getenv "POSTGRES_ADMIN_URL") "jdbc:postgresql://postgres:5432/postgres")]
-    (= (endpoint admin-url) (endpoint (:telemetry-database-url config)))))
-
 (defn migrate!
   [config]
   (with-open [ds (db/datasource config)]
     (retry-bounded "Application database" #(db/execute-one! ds ["SELECT 1"]))
     (db/migrate! ds)
-    (with-open [history-ds ((requiring-resolve 'portal.telemetry.store/datasource) config)]
-      (retry-bounded "Telemetry history database" #(db/execute-one! history-ds ["SELECT 1"]))
-      ((requiring-resolve 'portal.telemetry.store/migrate-history!) history-ds)
-      ((requiring-resolve 'portal.telemetry.store/migrate-legacy-history!) ds history-ds config)
-      (when (.isFile (io/file (:secrets-dir config) "runtime-api-db-password"))
-        (let [local-history? (bundled-historian? config)]
-          (roles/grant! ds false local-history?)
-          (roles/grant! history-ds true local-history?)))))
+    (when (.isFile (io/file (:secrets-dir config) "runtime-api-db-password"))
+      (roles/grant! ds false false)))
   (event! "migrate" "ready"))
 
 (defn database!
@@ -147,7 +134,6 @@
                          (System/getenv "POSTGRES_SECRETS_DIR")
                          "/run/postgres-secrets")
         admin-password (read-secret pg-directory "postgres-password")
-        local-history? (bundled-historian? config)
         app-user (:database-user config)
         app-password (read-secret (:secrets-dir config) "database-password")
         app-db (or (System/getenv "POSTGRES_APP_DB") "portal")]
@@ -172,36 +158,7 @@
             (.execute statement
                       (str "CREATE DATABASE " (quoted-identifier app-db)
                            " OWNER " (quoted-identifier app-user))))
-          (when local-history?
-            (let [history-user (:telemetry-database-user config)
-                  history-password (:telemetry-database-password config)]
-              (when-not (db/execute-one! connection
-                                         ["SELECT 1 FROM pg_roles WHERE rolname=?" history-user])
-                (.execute statement
-                          (str "CREATE ROLE "
-                               (quoted-identifier history-user)
-                               " LOGIN PASSWORD '"
-                               (str/replace history-password "'" "''")
-                               "'")))
-              (when-not (db/execute-one! connection
-                                         ["SELECT 1 FROM pg_database WHERE datname='portal_history'"])
-                (.execute statement
-                          (str "CREATE DATABASE portal_history OWNER "
-                               (quoted-identifier history-user))))))
-          (let [temporal-password
-                (read-secret ((requiring-resolve 'portal.bootstrap.infrastructure/infra-dir) config)
-                             "temporal-password")]
-            (when-not (db/execute-one! connection
-                                       ["SELECT 1 FROM pg_roles WHERE rolname='portal_temporal'"])
-              (.execute statement
-                        (str "CREATE ROLE portal_temporal LOGIN PASSWORD '" temporal-password "'")))
-            (doseq [name ["temporal" "temporal_visibility"]]
-              (when-not (db/execute-one! connection
-                                         ["SELECT 1 FROM pg_database WHERE datname=?" name])
-                (.execute
-                 statement
-                 (str "CREATE DATABASE " (quoted-identifier name) " OWNER portal_temporal")))))
-          (roles/provision! connection config local-history?)
+          (roles/provision! connection config false)
           (finally (.execute statement "SELECT pg_advisory_unlock(27102701)")))))
     (migrate! (assoc config :database-password app-password))
     (event! "database" "ready")))
@@ -231,16 +188,6 @@
 
 (defn infrastructure!
   [config]
-  (with-open [ds (db/datasource config)]
-    (jdbc/with-transaction [tx ds]
-      (db/execute! tx ["SELECT pg_advisory_xact_lock(27102702)"])
-      (let [initialized (db/execute-one! tx ["SELECT phase FROM bootstrap_state WHERE phase='infrastructure-ready'"])]
-        (retry-bounded "Garage" #(infra/garage! (assoc config :first-storage-bootstrap? (nil? initialized)))))
-      (retry-bounded "NATS" #((requiring-resolve 'portal.messaging.nats/bootstrap!) config))
-      (retry-bounded "Storage roundtrip" #((requiring-resolve 'portal.files.service/probe!) config))
-      (db/execute!
-       tx
-       ["INSERT INTO bootstrap_state(phase) VALUES ('infrastructure-ready') ON CONFLICT(phase) DO NOTHING"])))
   (event! "infrastructure" "ready"))
 
 (defn run!
@@ -251,10 +198,6 @@
     "migrate" (migrate! config)
     "seed" (seed! config)
     "infrastructure" (infrastructure! config)
-    "temporal" (do (retry-bounded "Temporal"
-                                  #((requiring-resolve 'portal.workflows.client/ensure-namespace!)
-                                     config))
-                   (event! "temporal" "ready"))
     "rotate-oidc" ((requiring-resolve 'portal.auth.keys/rotate!) config)
     "all"
     (do (secrets! config)
@@ -262,12 +205,8 @@
                             :infra-secrets-dir (:secrets-dir config)
                             :postgres-secrets-dir (:secrets-dir config)
                             :database-password (read-secret (:secrets-dir config)
-                                                            "database-password")
-                            :telemetry-database-password
-                            (read-secret (:secrets-dir config) "telemetry-database-password"))]
+                                                            "database-password"))]
           (database! config)
           (infrastructure! config)
-          (retry-bounded "Temporal"
-                         #((requiring-resolve 'portal.workflows.client/ensure-namespace!) config))
           (seed! config)))
     (throw (ex-info "Unknown bootstrap phase" {:code :unknown-bootstrap-phase}))))

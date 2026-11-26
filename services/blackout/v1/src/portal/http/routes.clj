@@ -12,12 +12,8 @@
   [ds config]
   (mapcat (fn [[resource symbol]]
             (if (io/resource resource) ((requiring-resolve symbol) ds config) []))
-   [["portal/auth/integrations.clj" 'portal.auth.integrations/routes]
-    ["portal/observability.clj" 'portal.observability/routes]
-    ["portal/auth/management.clj" 'portal.auth.management/routes]
-    ["portal/domain.clj" 'portal.domain/routes]
-    ["portal/messaging/service.clj" 'portal.messaging.service/routes]
-    ["portal/files/service.clj" 'portal.files.service/routes]]))
+   [["portal/auth/management.clj" 'portal.auth.management/routes]
+    ["portal/domain.clj" 'portal.domain/routes]]))
 
 (defn handler
   [ds config]

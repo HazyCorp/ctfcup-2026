@@ -78,7 +78,6 @@ class Client(AbstractContextManager):
                 "/oauth2/token",
                 "/oauth2/revoke",
                 "/oauth2/introspect",
-                "/api/integration/telemetry",
             )
         ):
             if self.csrf is None:
@@ -153,7 +152,7 @@ class Client(AbstractContextManager):
 
     def persisted(self, path, expected):
         collection = path.rsplit("/", 1)[0]
-        if collection in ("/api/members", "/api/topology", "/api/shifts", "/api/planned-outages"):
+        if collection in ("/api/members", "/api/shifts"):
             actual = next(
                 (row for row in self.items(collection) if row["id"] == expected["id"]), None
             )

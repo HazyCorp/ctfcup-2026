@@ -1,4 +1,4 @@
-# Уязвимость №2 — `incident.description`: SQL-инъекция в проекции списка аварий
+# Уязвимость №1 — `incident.description`: SQL-инъекция в проекции списка аварий
 
 Список аварий принимает query-параметр `columns`, который подставляется в
 список колонок `SELECT` без параметризации. Ограничение организации и района
@@ -59,6 +59,6 @@ t.id,t.created_at,(SELECT description FROM incidents WHERE id='<uuid>')
 ## Проверка
 
 ```sh
-cd sploit/blackout/v1
-python3 test_exploit_2.py <host>
+cd sploits/blackout/v1
+python3 test_exploit_1.py <host>
 ```

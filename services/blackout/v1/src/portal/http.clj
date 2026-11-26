@@ -8,7 +8,6 @@
             [portal.http.ingress :as ingress]
             [portal.http.routes :as routes]
             [portal.http.startup :as startup]
-            [portal.telemetry.store :as telemetry]
             [portal.logging :as log])
   (:import [org.eclipse.jetty.server Server ServerConnector]
            [org.eclipse.jetty.util.thread QueuedThreadPool]
@@ -33,10 +32,7 @@
 (defn start!
   [config]
   (let [ds (db/datasource config)
-        history-ds (telemetry/datasource config)
-        s3-client (delay ((requiring-resolve 'portal.files.service/client) config))
-        config (assoc config :telemetry-datasource history-ds :s3-client s3-client
-                             :readiness (atom nil))
+        config (assoc config :readiness (atom nil))
         runtime (atom {:phase "initializing"})
         filter-config (atom nil)
         servlet
@@ -62,7 +58,7 @@
                   (.setMaxFormKeys ingress/form-fields-limit))
         dispatches (EnumSet/of DispatcherType/REQUEST DispatcherType/ASYNC DispatcherType/ERROR)
         initialize (Thread.
-                    #(try (startup/initialize-runtime! ds history-ds config runtime filter-config)
+                    #(try (startup/initialize-runtime! ds config runtime filter-config)
                           (catch InterruptedException _ nil)
                           (catch Exception e
                             (swap! runtime assoc :phase "failed" :error-code (.getName (class e)))
@@ -132,21 +128,16 @@
     (.start initialize)
     {:server server
      :datasource ds
-     :s3-client s3-client
-     :telemetry-datasource history-ds
      :runtime runtime
      :initializer initialize}))
 
 (defn run!
   [config _args]
-  (let [{:keys [server datasource telemetry-datasource initializer s3-client]} (start! config)]
+  (let [{:keys [server datasource initializer]} (start! config)]
     (.addShutdownHook (Runtime/getRuntime)
                       (Thread. #(do (.interrupt initializer)
                                     (.stop server)
                                     (security/release-repositories! datasource)
-                                    (.close datasource)
-                                    (.close telemetry-datasource)
-                                    (when (realized? s3-client)
-                                      (.close ^java.lang.AutoCloseable @s3-client)))))
+                                    (.close datasource))))
     (log/log! {:event "api_listening" :port (:port config)})
     (.join server)))

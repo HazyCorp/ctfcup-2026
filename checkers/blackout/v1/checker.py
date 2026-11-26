@@ -15,11 +15,8 @@ from documents import store, read_payload
 checker = NewChecker()
 ACTION_TIMEOUT = 50
 FLAGPLACES = (
-    ("asset", "restrictions"),
     ("incident", "description"),
-    ("switching", "steps[0].condition"),
     ("shift", "summary"),
-    ("file", "content"),
 )
 
 

@@ -1,6 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import { useApi } from '../api';
-import { Attachments } from '../components/attachments';
 import { AssetSelect, District, MemberSelect } from '../components/forms';
 import { ArchivePages, heading, Loading } from '../components/page';
 import { Table } from '../components/table';
@@ -163,7 +162,6 @@ export function Incidents({ can }: { can: (r: string) => boolean }) {
               </button>
             )}
           </form>
-          {editing && <Attachments owner="incident" id={editing.id} />}
         </Modal>
       )}
     </>

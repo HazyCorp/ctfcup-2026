@@ -11,10 +11,8 @@
   (:import [jakarta.servlet Filter]))
 
 (def startup-labels
-  [[:postgres "База приложения и миграции"] [:telemetry-history "История телеметрии и миграции"]
-   [:seed "Демонстрационные данные и OIDC-клиент"] [:bootstrap "Подготовка хранилища и очередей"]
-   [:garage "Хранилище вложений"] [:nats "Очереди событий"]
-   [:temporal-worker "Обработчик длительных процессов"]])
+  [[:postgres "База приложения и миграции"]
+   [:seed "Демонстрационные данные и OIDC-клиент"]])
 
 (defn startup-response
   [request state]
@@ -37,7 +35,7 @@
          (str
           "<!doctype html><html lang=ru><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><meta http-equiv=refresh content=3>"
           "<title>Запуск диспетчерской</title><style>body{font:18px system-ui;background:#edf2ef;color:#16342d;margin:8vh auto;padding:24px;max-width:680px}h1{font-size:32px}p{line-height:1.6}ul{padding:0;list-style:none}li{display:flex;justify-content:space-between;gap:18px;border-bottom:1px solid #ccd8d2;padding:10px 0}span{white-space:nowrap;font-size:15px}</style>"
-          "<h1>Диспетчерская запускается</h1><p>Подготавливаем данные, хранилище файлов и обработчики процессов. Страница обновится автоматически.</p><ul>"
+          "<h1>Диспетчерская запускается</h1><p>Подготавливаем данные. Страница обновится автоматически.</p><ul>"
           (apply str
                  (for [[key label] startup-labels]
                    (str "<li>"
@@ -52,34 +50,32 @@
           "</html>")}))))
 
 (defn- startup-checks
-  [ds history-ds config]
+  [ds config]
   (let [app-schema? (db/migrations-current? ds)
-        history-schema? (db/migrations-current? history-ds "history-migrations/index.edn")
         seed? (and app-schema?
                    (try (boolean (db/execute-one!
                                   ds
                                   ["SELECT phase FROM bootstrap_state WHERE phase='seed-ready'"]))
                         (catch Exception _ false)))
-        prerequisites? (and app-schema? history-schema? seed?)
+        prerequisites? (and app-schema? seed?)
         dependencies (when prerequisites?
                        (health/refresh! ds config)
                        (health/check ds config))
         checks (merge (zipmap (map first startup-labels) (repeat "waiting"))
                       {:postgres (if app-schema? "ready" "waiting")
-                       :telemetry-history (if history-schema? "ready" "waiting")
                        :seed (if seed? "ready" "waiting")}
                       (get-in dependencies [:body :dependencies]))]
     {:ready? (and prerequisites? (= 200 (:status dependencies))) :checks checks}))
 
 (defn initialize-runtime!
-  [ds history-ds config runtime filter-config]
+  [ds config runtime filter-config]
   (let [deadline (+ (System/currentTimeMillis)
                     (long (or (:startup-timeout-ms config)
                               (* 1000
                                  (Long/parseLong (or (System/getenv "STARTUP_TIMEOUT_SECONDS")
                                                      "900"))))))]
     (loop []
-      (let [{:keys [ready? checks]} (startup-checks ds history-ds config)
+      (let [{:keys [ready? checks]} (startup-checks ds config)
             _ (swap! runtime assoc :checks checks :phase (if ready? "security" "initializing"))
             initialized?
             (when (and ready? (< (System/currentTimeMillis) deadline))

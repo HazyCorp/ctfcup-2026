@@ -4,19 +4,12 @@ import { ApiError, useApi } from './api';
 import { Login } from './auth/login';
 import { Profile, Sessions } from './auth/profile';
 import { Brand } from './components/brand';
-import { LiveUpdates } from './components/live-updates';
 import { pages } from './constants';
 import { Assets } from './pages/assets';
-import { Clients, Sources } from './pages/clients';
-import { Diagnostics } from './pages/diagnostics';
 import { Incidents } from './pages/incidents';
 import { Members } from './pages/members';
 import { Overview } from './pages/overview';
-import { PlannedOutages } from './pages/planned-outages';
 import { Shifts } from './pages/shifts';
-import { Switching } from './pages/switching';
-import { Topology } from './pages/topology';
-import { Workorders } from './pages/workorders';
 import { ErrorMessage } from './ui';
 import {
   accessKey,
@@ -133,29 +126,14 @@ function Workspace({
   const content =
     currentPage === 'overview' ? (
       <Overview navigate={navigate} />
-    ) : currentPage === 'topology' ? (
-      <Topology can={can} />
     ) : currentPage === 'assets' ? (
       <Assets can={can} />
     ) : currentPage === 'incidents' ? (
       <Incidents can={can} />
-    ) : currentPage === 'workorders' || currentPage === 'crew' ? (
-      <Workorders can={can} userId={userId} crew={currentPage === 'crew'} />
-    ) : currentPage === 'switching' ? (
-      <Switching can={can} userId={userId} />
-    ) : currentPage === 'planned-outages' ? (
-      <PlannedOutages can={can} />
     ) : currentPage === 'shifts' ? (
       <Shifts can={can} userId={userId} />
     ) : currentPage === 'members' ? (
       <Members can={can} userId={userId} allDistricts={!!membership?.all_districts} />
-    ) : currentPage === 'clients' ? (
-      <>
-        <Clients can={can} />
-        <Sources />
-      </>
-    ) : currentPage === 'diagnostics' ? (
-      <Diagnostics />
     ) : (
       <>
         <Profile user={current.user} />
@@ -180,8 +158,6 @@ function Workspace({
           {pages
             .filter(
               ([id]) =>
-                (!['clients', 'diagnostics'].includes(id) || can('org_admin')) &&
-                (id !== 'clients' || membership?.all_districts) &&
                 (!current.user.must_change_password || id === 'profile'),
             )
             .map(([id, title]) => (
@@ -209,7 +185,6 @@ function Workspace({
             </select>
           </label>
           <div className="account">
-            <LiveUpdates organization={selected} />
             <span>{current.user.display_name || current.user.name || current.user.email}</span>
             <button onClick={logout}>Выйти</button>
           </div>

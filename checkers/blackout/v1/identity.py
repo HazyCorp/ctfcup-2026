@@ -1,6 +1,5 @@
 
 import secrets
-import time
 from uuid import UUID
 from client import require
 
@@ -63,24 +62,3 @@ def new_asset(client, district, restrictions="Проверить заземле�
             "restrictions": restrictions,
         },
     )
-
-
-def wait_status(client, path, expected):
-    deadline = time.monotonic() + 12
-    while True:
-        if path.startswith("/api/planned-outages/"):
-            row = next(
-                (
-                    r
-                    for r in client.items("/api/planned-outages")
-                    if r["id"] == path.rsplit("/", 1)[1]
-                ),
-                None,
-            )
-            require(row is not None, "Planned outage missing from list")
-        else:
-            row = client.get(path)
-        if row["status"] == expected and not row.get("pending_command"):
-            return row
-        require(time.monotonic() < deadline, "Workflow did not reach " + expected)
-        time.sleep(0.025)

@@ -78,7 +78,6 @@
                   (map (fn [k] [(str/lower-case k) (.getHeader request k)]))
                   (enumeration-seq (.getHeaderNames request)))
    :content-type (.getContentType request)
-   :upload-content-type (.getAttribute request ingress/upload-content-type)
    :on-complete (fn [finish]
                   (Request/addCompletionListener
                     (ServletContextRequest/getServletContextRequest request)

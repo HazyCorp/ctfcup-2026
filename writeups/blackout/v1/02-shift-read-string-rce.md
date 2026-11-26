@@ -1,4 +1,4 @@
-# Уязвимость №3 — `shift.summary`: RCE через `read-string` в параметрах оборудования
+# Уязвимость №2 — `shift.summary`: RCE через `read-string` в параметрах оборудования
 
 При создании и обновлении оборудования строковые значения карты `parameters`
 разворачиваются ридером Clojure через `read-string`:
@@ -62,6 +62,6 @@
 ## Проверка
 
 ```sh
-cd sploit/blackout/v1
-python3 test_exploit_3.py <host>
+cd sploits/blackout/v1
+python3 test_exploit_2.py <host>
 ```

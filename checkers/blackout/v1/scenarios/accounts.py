@@ -64,7 +64,6 @@ def check_lifecycle(host):
                 headers={"Origin": "https://invalid.example"},
                 expected=(403,),
             )
-            guest.get("/internal/metrics", expected=(401,))
             guest.post("/api/auth/login", {"email": state["email"], "password": state["password"]})
             guest.organization = owner.organization
             added_sessions = {row["id"] for row in guest.items("/api/sessions")} - existing_sessions

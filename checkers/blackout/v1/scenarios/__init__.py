@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from client import Client, require
 from identity import credentials, prepare, register, new_asset
-from scenarios import portal, workflows, integrations, accounts
+from scenarios import portal, accounts
 
 
 def run_all(host):
@@ -62,26 +62,15 @@ def run_all(host):
             actor.csrf = actor.get("/api/auth/csrf")["token"]
             require(isinstance(actor.csrf, str) and bool(actor.csrf), "Invalid CSRF token")
 
-        workflow_district = owner.post("/api/districts", {"name": "Район нарядов"})["id"]
-
         def run_scenario(scenario):
             with ExitStack() as clients:
                 local = SimpleNamespace(**vars(ctx))
                 for name in ("owner", "senior", "lead"):
                     setattr(local, name, clients.enter_context(getattr(ctx, name).fork()))
-                if scenario in (workflows, workflows.cancellation_checks):
-                    local.district = workflow_district
                 (scenario.run if hasattr(scenario, "run") else scenario)(local)
                 return local
 
-        results = list(
-            setup_pool.map(
-                run_scenario,
-                (portal, workflows, integrations, workflows.cancellation_checks),
-            )
-        )
+        results = list(setup_pool.map(run_scenario, (portal,)))
         ctx.asset = results[0].asset
-        lists = setup_pool.submit(workflows.check_lists, ctx)
         accounts.run(ctx)
-        lists.result()
         lifecycle.result()

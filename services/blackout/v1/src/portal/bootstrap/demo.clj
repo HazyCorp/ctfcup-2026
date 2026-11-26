@@ -9,21 +9,15 @@
   [ds]
   (jdbc/with-transaction [tx ds]
     (db/execute! tx ["SELECT pg_advisory_xact_lock(734967204)"])
-    (db/execute!
-     tx
-     ["INSERT INTO telemetry_sources(organization_id,district_id,source_id) SELECT organization_id,id,'simulator' FROM districts WHERE id=? ON CONFLICT DO NOTHING"
-      (:district-id org/demo-ids)])
     (if (db/execute-one! tx ["SELECT phase FROM bootstrap_state WHERE phase='demo-domain'"])
       {:created? false}
       (let [{:keys [user-id organization-id district-id]} org/demo-ids
             member {:user-id user-id :organization-id organization-id}
-            asset-data [["00000000-0000-4000-8000-000000000101" "ПС Северная" "substation" 0 100]
-                        ["00000000-0000-4000-8000-000000000102" "QF-101" "switch" 250 100]
-                        ["00000000-0000-4000-8000-000000000103" "Т-1" "transformer" 500 100]
-                        ["00000000-0000-4000-8000-000000000104" "Фидер 10 кВ" "line" 750 100]
-                        ["00000000-0000-4000-8000-000000000105" "Жилой квартал" "consumer" 1000
-                         100]]
-            topology-id (UUID/fromString "00000000-0000-4000-8000-000000000110")
+            asset-data [["00000000-0000-4000-8000-000000000101" "ПС Северная" "substation"]
+                        ["00000000-0000-4000-8000-000000000102" "QF-101" "switch"]
+                        ["00000000-0000-4000-8000-000000000103" "Т-1" "transformer"]
+                        ["00000000-0000-4000-8000-000000000104" "Фидер 10 кВ" "line"]
+                        ["00000000-0000-4000-8000-000000000105" "Жилой квартал" "consumer"]]
             incident-id (UUID/fromString "00000000-0000-4000-8000-000000000120")]
         (when-not (db/execute-one! tx ["SELECT id FROM organizations WHERE id=?" organization-id])
           (throw (ex-info "Demo identity must be seeded before domain" {})))
@@ -38,13 +32,6 @@
                           district-id
                           "asset" (UUID/fromString id)
                           "created" {:source "demo"}))
-        (db/execute!
-         tx
-         ["INSERT INTO topology_versions(id,organization_id,district_id,author_id,status,nodes,edges,published_at) VALUES (?,?,?,?,'published',?,?,now())"
-          topology-id organization-id district-id user-id
-          (db/jsonb (mapv (fn [[id _ _ x y]] {:id id :x x :y y}) asset-data))
-          (db/jsonb (mapv (fn [[[a] [b]]] {:id (str a "/" b) :source a :target b})
-                          (partition 2 1 asset-data)))])
         (db/execute!
          tx
          ["INSERT INTO incidents(id,organization_id,district_id,asset_id,title,description,priority,author_id,affected_consumers) VALUES (?,?,?,?,?,?,'high',?,120)"

@@ -21,9 +21,6 @@ x-app: &app
     SECRETS_DIR: /run/portal-secrets
     DATABASE_URL: jdbc:postgresql://postgres:5432/portal
     DATABASE_USER: portal
-    TELEMETRY_RAW_RETENTION_DAYS: ${TELEMETRY_RAW_RETENTION_DAYS:-7}
-    TELEMETRY_MINUTE_RETENTION_DAYS: ${TELEMETRY_MINUTE_RETENTION_DAYS:-90}
-    TELEMETRY_HOUR_RETENTION_DAYS: ${TELEMETRY_HOUR_RETENTION_DAYS:-365}
     PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
     # Enable instrumentation with PORTAL_JAVA_AGENT=-javaagent:/app/opentelemetry-javaagent.jar.
     JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=50.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 ${PORTAL_JAVA_AGENT:-}'
@@ -101,13 +98,6 @@ services:
     command: [bootstrap-database]
     environment:
       <<: *app-env
-      TELEMETRY_DATABASE_URL: ${TELEMETRY_DATABASE_URL:-jdbc:postgresql://postgres:5432/portal_history}
-      TELEMETRY_DATABASE_USER: ${TELEMETRY_DATABASE_USER:-portal_history}
-      TELEMETRY_DATABASE_PASSWORD: ${TELEMETRY_DATABASE_PASSWORD:-}
-      TELEMETRY_API_DATABASE_USER: ${TELEMETRY_API_DATABASE_USER:-portal_history_api}
-      TELEMETRY_INGEST_DATABASE_USER: ${TELEMETRY_INGEST_DATABASE_USER:-portal_history_ingest}
-      TELEMETRY_API_DATABASE_PASSWORD: ${TELEMETRY_API_DATABASE_PASSWORD:-}
-      TELEMETRY_INGEST_DATABASE_PASSWORD: ${TELEMETRY_INGEST_DATABASE_PASSWORD:-}
       POSTGRES_SECRETS_DIR: /run/portal-secrets
       INFRA_SECRETS_DIR: /run/portal-secrets
       OTEL_SDK_DISABLED: 'true'
@@ -137,7 +127,7 @@ services:
         volume: {subpath: operator, nocopy: true}
     restart: 'no'
     depends_on:
-      bootstrap-infrastructure:
+      bootstrap-database:
         condition: service_completed_successfully
 
   api:
@@ -148,15 +138,11 @@ services:
     environment:
       <<: *app-env
       DATABASE_USER: portal_api
-      TELEMETRY_DATABASE_URL: ${TELEMETRY_DATABASE_URL:-jdbc:postgresql://postgres:5432/portal_history}
-      TELEMETRY_DATABASE_USER: ${TELEMETRY_API_DATABASE_USER:-portal_history_api}
-      TELEMETRY_DATABASE_PASSWORD: ${TELEMETRY_API_DATABASE_PASSWORD:-}
       OIDC_SECRETS_DIR: /run/portal-signing
       PORTAL_LOG_DIR: /var/log/portal
       OTEL_SERVICE_NAME: portal-api
       JAVA_TOOL_OPTIONS: '-Xmx384m -Xss512k -XX:ReservedCodeCacheSize=192m -XX:CompileThresholdScaling=0.03 -XX:CICompilerCount=2 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 ${PORTAL_JAVA_AGENT:-}'
       DATABASE_POOL_SIZE: ${PORTAL_API_DB_POOL_SIZE:-16}
-      PORTAL_STREAM_WORKFLOWS: ${PORTAL_STREAM_WORKFLOWS:-true}
     volumes:
       - api-logs:/var/log/portal
       - <<: *secret-view
@@ -178,319 +164,12 @@ services:
       start_period: 15m
       start_interval: 10s
 
-  nats:
-    logging: *bounded-logging
-    image: nats:2.11.8-alpine@sha256:71092f77d707a4a81b12aca5096d6b2d2e07ad16aa57c84066940a17af74f61a
-    command: [-c, /run/infra-secrets/nats.conf]
-    restart: unless-stopped
-    depends_on:
-      bootstrap-secrets:
-        condition: service_completed_successfully
-    volumes:
-      - <<: *secret-view
-        target: /run/infra-secrets
-        volume: {subpath: views/nats, nocopy: true}
-      - nats-data:/data
-    networks: [portal]
-    mem_limit: 512m
-    cpus: 0.75
-    healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8222/healthz']
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  garage:
-    logging: *bounded-logging
-    image: dxflrs/garage:v2.1.0@sha256:4c9b34c113e61358466e83fd6e7d66e6d18657ede14b776eb78a93ee8da7cf6a
-    command: [/garage, -c, /run/infra-secrets/garage.toml, server]
-    restart: unless-stopped
-    depends_on:
-      bootstrap-secrets:
-        condition: service_completed_successfully
-    volumes:
-      - <<: *secret-view
-        target: /run/infra-secrets
-        volume: {subpath: views/garage, nocopy: true}
-      - garage-data:/var/lib/garage
-    networks: [portal]
-    mem_limit: 512m
-    cpus: 0.75
-
-  bootstrap-infrastructure:
-    <<: *app
-    command: [bootstrap-infrastructure]
-    environment:
-      <<: *app-env
-      INFRA_SECRETS_DIR: /run/portal-secrets
-      OTEL_SDK_DISABLED: 'true'
-      JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8'
-    restart: 'no'
-    depends_on:
-      bootstrap-database:
-        condition: service_completed_successfully
-      nats:
-        condition: service_healthy
-      garage:
-        condition: service_started
-    volumes:
-      - <<: *secret-view
-        volume: {subpath: views/infrastructure, nocopy: true}
-
-  temporal:
-    logging: *bounded-logging
-    image: temporalio/auto-setup:1.28.1@sha256:607d68caa111338d754771efb876c92dfcdae06d056e4530bb31cd0f37406e6a
-    entrypoint: [/bin/sh, /bootstrap/entrypoint.sh]
-    restart: unless-stopped
-    depends_on:
-      bootstrap-database:
-        condition: service_completed_successfully
-    environment:
-      BIND_ON_IP: 0.0.0.0
-      DB: postgres12
-      DB_PORT: '5432'
-      POSTGRES_USER: portal_temporal
-      POSTGRES_SEEDS: postgres
-      DBNAME: temporal
-      VISIBILITY_DBNAME: temporal_visibility
-      SKIP_DB_CREATE: 'true'
-      SKIP_DEFAULT_NAMESPACE_CREATION: 'true'
-      DYNAMIC_CONFIG_FILE_PATH: /etc/temporal/dynamic.yaml
-      TEMPORAL_ADDRESS: temporal:7233
-      TEMPORAL_CLI_ADDRESS: temporal:7233
-      PROMETHEUS_ENDPOINT: 0.0.0.0:8000
-    volumes:
-      - <<: *secret-view
-        target: /run/infra-secrets
-        volume: {subpath: views/temporal, nocopy: true}
-      - ./infra/temporal/entrypoint.sh:/bootstrap/entrypoint.sh:ro
-      - ./infra/temporal/dynamic.yaml:/etc/temporal/dynamic.yaml:ro
-    networks: [portal]
-    mem_limit: 1536m
-    cpus: 1.5
-    healthcheck:
-      test: [CMD, temporal, operator, cluster, health, --address, '127.0.0.1:7233']
-      interval: 10s
-      timeout: 5s
-      retries: 30
-      start_period: 30s
-
-  bootstrap-temporal:
-    <<: *app
-    command: [bootstrap-temporal]
-    environment:
-      <<: *app-env
-      OTEL_SDK_DISABLED: 'true'
-      JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8'
-    restart: 'no'
-    depends_on:
-      temporal:
-        condition: service_healthy
-
-  worker:
-    <<: *app
-    command: [run-worker]
-    environment:
-      <<: *app-env
-      DATABASE_USER: portal_worker
-      PORTAL_LOG_DIR: /var/log/portal
-      OTEL_SERVICE_NAME: portal-worker
-      PORTAL_STREAM_WORKFLOWS: ${PORTAL_STREAM_WORKFLOWS:-true}
-    volumes:
-      - worker-logs:/var/log/portal
-      - <<: *secret-view
-        volume: {subpath: views/worker, nocopy: true}
-    restart: unless-stopped
-    depends_on:
-      bootstrap-temporal:
-        condition: service_completed_successfully
-      bootstrap-seed:
-        condition: service_completed_successfully
-
-  outbox:
-    <<: *app
-    command: [run-outbox]
-    environment:
-      <<: *app-env
-      DATABASE_USER: portal_outbox
-      PORTAL_LOG_DIR: /var/log/portal
-      OTEL_SERVICE_NAME: portal-outbox
-    volumes:
-      - outbox-logs:/var/log/portal
-      - <<: *secret-view
-        volume: {subpath: views/outbox, nocopy: true}
-    restart: unless-stopped
-    depends_on:
-      bootstrap-temporal:
-        condition: service_completed_successfully
-      bootstrap-seed:
-        condition: service_completed_successfully
-
-  ingest:
-    <<: *app
-    command: [run-ingest]
-    environment:
-      <<: *app-env
-      DATABASE_USER: portal_ingest
-      TELEMETRY_DATABASE_URL: ${TELEMETRY_DATABASE_URL:-jdbc:postgresql://postgres:5432/portal_history}
-      TELEMETRY_DATABASE_USER: ${TELEMETRY_INGEST_DATABASE_USER:-portal_history_ingest}
-      TELEMETRY_DATABASE_PASSWORD: ${TELEMETRY_INGEST_DATABASE_PASSWORD:-}
-      PORTAL_LOG_DIR: /var/log/portal
-      OTEL_SERVICE_NAME: portal-ingest
-    volumes:
-      - ingest-logs:/var/log/portal
-      - <<: *secret-view
-        volume: {subpath: views/ingest, nocopy: true}
-    restart: unless-stopped
-    depends_on:
-      bootstrap-seed:
-        condition: service_completed_successfully
-
-  simulator:
-    <<: *app
-    command: [run-simulator]
-    volumes:
-      - simulator-logs:/var/log/portal
-      - <<: *secret-view
-        volume: {subpath: views/simulator, nocopy: true}
-    restart: unless-stopped
-    environment:
-      <<: *app-env
-      DATABASE_USER: portal_simulator
-      SIMULATOR_INTERVAL_MS: '2000'
-      PORTAL_LOG_DIR: /var/log/portal
-      OTEL_SERVICE_NAME: portal-simulator
-    depends_on:
-      bootstrap-seed:
-        condition: service_completed_successfully
-
-  # Optional monitoring stack: docker compose --profile observability up -d
-  prometheus:
-    profiles: [observability]
-    logging: *bounded-logging
-    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
-    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=7d, --storage.tsdb.retention.size=2GB]
-    restart: unless-stopped
-    depends_on:
-      bootstrap-secrets: {condition: service_completed_successfully}
-    volumes:
-      - ./infra/prometheus:/etc/prometheus:ro
-      - <<: *secret-view
-        target: /run/infra-secrets
-        volume: {subpath: views/prometheus, nocopy: true}
-      - prometheus-data:/prometheus
-    networks: [portal]
-    mem_limit: 512m
-    cpus: 0.5
-
-  alertmanager:
-    profiles: [observability]
-    logging: *bounded-logging
-    image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
-    command: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager, --data.retention=120h]
-    restart: unless-stopped
-    volumes:
-      - ./infra/alertmanager:/etc/alertmanager:ro
-      - alertmanager-data:/alertmanager
-    networks: [portal]
-    mem_limit: 128m
-    cpus: 0.25
-
-  loki:
-    profiles: [observability]
-    logging: *bounded-logging
-    image: grafana/loki:3.5.3@sha256:3165cecce301ce5b9b6e3530284b080934a05cd5cafac3d3d82edcb887b45ecd
-    command: [-config.file=/etc/loki/loki.yml]
-    restart: unless-stopped
-    volumes:
-      - ./infra/loki:/etc/loki:ro
-      - loki-data:/loki
-    networks: [portal]
-    mem_limit: 512m
-    cpus: 0.5
-
-  tempo:
-    profiles: [observability]
-    logging: *bounded-logging
-    image: grafana/tempo:2.8.2@sha256:0ef775495967cd5d7a6b2e146b6ea695d624803c8db8349fb8ce4164f719f9b7
-    command: [-config.file=/etc/tempo/tempo.yml]
-    environment:
-      GOMEMLIMIT: 768MiB
-    restart: unless-stopped
-    volumes:
-      - ./infra/tempo:/etc/tempo:ro
-      - tempo-data:/var/tempo
-    networks: [portal]
-    mem_limit: 1g
-    cpus: 0.5
-
-  alloy:
-    profiles: [observability]
-    logging: *bounded-logging
-    image: grafana/alloy:v1.10.2@sha256:bcf27f18c4402869af112fb39e35e1db3804a404686f4caa20bdf77814219223
-    command: [run, --server.http.listen-addr=0.0.0.0:12345, --storage.path=/var/lib/alloy, /etc/alloy/config.alloy]
-    restart: unless-stopped
-    volumes:
-      - ./infra/alloy:/etc/alloy:ro
-      - api-logs:/var/log/portal/api:ro
-      - worker-logs:/var/log/portal/worker:ro
-      - outbox-logs:/var/log/portal/outbox:ro
-      - ingest-logs:/var/log/portal/ingest:ro
-      - simulator-logs:/var/log/portal/simulator:ro
-      - alloy-data:/var/lib/alloy
-    networks: [portal]
-    mem_limit: 256m
-    cpus: 0.5
-
-  grafana:
-    profiles: [observability]
-    logging: *bounded-logging
-    image: grafana/grafana:12.1.1@sha256:a1701c2180249361737a99a01bc770db39381640e4d631825d38ff4535efa47d
-    restart: unless-stopped
-    depends_on:
-      bootstrap-secrets: {condition: service_completed_successfully}
-    environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/infra-secrets/grafana-password
-      GF_USERS_ALLOW_SIGN_UP: 'false'
-      GF_PLUGINS_PREINSTALL_DISABLED: 'true'
-      GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: 'true'
-      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: 'false'
-      GF_ANALYTICS_REPORTING_ENABLED: 'false'
-      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
-      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: 'false'
-      GF_NEWS_NEWS_FEED_ENABLED: 'false'
-    ports:
-      - '${PORTAL_BIND:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000'
-    volumes:
-      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
-      - <<: *secret-view
-        target: /run/infra-secrets
-        volume: {subpath: views/grafana, nocopy: true}
-      - grafana-data:/var/lib/grafana
-    networks: [portal]
-    mem_limit: 384m
-    cpus: 0.5
-
 volumes:
   app-secrets:
   postgres-secrets:
   postgres-data:
   infra-secrets:
-  nats-data:
-  garage-data:
-  prometheus-data:
-  alertmanager-data:
-  loki-data:
-  tempo-data:
-  alloy-data:
   api-logs:
-  worker-logs:
-  outbox-logs:
-  ingest-logs:
-  simulator-logs:
-  grafana-data:
 
 networks:
   portal:
