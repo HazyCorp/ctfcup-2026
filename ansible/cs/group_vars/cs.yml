@@ -41,6 +41,11 @@ cs_teams:
 cs_services:
   - { id: 3, name: example, vm: 3, tcp_port: 8080, timeout: 15, path: checkers/example/v1/checker.py }
   - { id: 4, name: example2, vm: 4, tcp_port: 8080, timeout: 15, path: checkers/example/v1/checker.py }
+  # wind-station: switch the path to another vN when the game moves versions
+  # (see README, "New version of a service X"); the VM is rebuilt from the
+  # matching <service>-<version> snapshot. timeout is larger than for the
+  # one-container example: eight containers behind one game port.
+  - { id: 5, name: wind-station, vm: 5, tcp_port: 8080, timeout: 30, path: checkers/wind-station/v2/checker.py }
 
 # Scoring: the formula before checksystem fef8a83 (patch cs_image/files/patches/old-scoring.patch), see doc/scoring.md:
 # flag price = number of teams, flag points start from 1. The phases don't affect the price any more, they only
