@@ -10,7 +10,7 @@
 
 (defn- response [status value] {:status status :body value})
 
-(defn- list-handler [ds f] (fn [request] (response 200 {:items (f ds (d/context! ds request))}))
+(defn- list-handler [ds f] (fn [request] (response 200 {:items (f ds (d/context! ds request))})))
 
 (defn- page-handler [ds f]
   (fn [request] (response 200 (f ds (d/context! ds request) (:query-params request)))))

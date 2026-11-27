@@ -5,7 +5,8 @@
            [java.util Locale]
            [org.eclipse.jetty.http HttpFields HttpHeader]
            [org.eclipse.jetty.io Content$Source]
-           [org.eclipse.jetty.server Handler Handler$Wrapper Request Request$Wrapper Response]))
+           [org.eclipse.jetty.server Handler Handler$Wrapper Request Request$Wrapper Response]
+           [org.eclipse.jetty.util Callback]))
 
 (def body-limit 1048576)
 (def form-limit 65536)
