@@ -134,7 +134,10 @@ def vm_user_data(pass_hash):
 
 
 ROUTER_ETH1 = """
-# eth1: the subnet of the VMs (10.6X.Y.3), no default route through it
+# eth1: the subnet of the VMs (10.6X.Y.3), no default route through it. cloud-init of Yandex Cloud also sends all
+# that goes from the address of eth1 to the gateway of the subnet (a rule "from 10.6X.Y.3 lookup 101"): the answers
+# of the router itself to the game (ping, ssh of the players to 10.6X.Y.3) would loop back through the route table of
+# the subnet and be dropped. The main table is looked up before that rule.
 cat > /etc/netplan/60-ctf-eth1.yaml <<'EOF'
 network:
   version: 2
@@ -144,6 +147,10 @@ network:
       dhcp4-overrides:
         use-routes: false
         use-dns: false
+      routing-policy:
+        - to: 0.0.0.0/0
+          table: 254
+          priority: 100
 EOF
 chmod 600 /etc/netplan/60-ctf-eth1.yaml
 netplan apply

@@ -182,8 +182,8 @@ def get_instance(instance_id, full=False):
 
 def create_instance(name, cores, memory_gb, disk_gb, interfaces, user_data, image_id=None, snapshot_id=None,
                     labels=None, core_fraction=100, platform="standard-v3", disk_type="network-ssd"):
-    """Creates an instance and waits for it. interfaces: [{"subnet_id", "address" (or None), "nat" (bool),
-    "security_group_ids"}]. Returns the instance."""
+    """Creates an instance and waits for it. interfaces: [{"subnet_id", "address" (or None), "nat" (True: a public
+    address, or a reserved static public address itself), "security_group_ids"}]. Returns the instance."""
     if bool(image_id) == bool(snapshot_id):
         raise ValueError("create_instance needs exactly one of image_id, snapshot_id")
     disk_spec = {"typeId": disk_type, "size": str(disk_gb * 2**30)}
@@ -196,6 +196,8 @@ def create_instance(name, cores, memory_gb, disk_gb, interfaces, user_data, imag
             addr["address"] = iface["address"]
         if iface.get("nat"):
             addr["oneToOneNatSpec"] = {"ipVersion": "IPV4"}
+            if isinstance(iface["nat"], str):
+                addr["oneToOneNatSpec"]["address"] = iface["nat"]
         nics.append({"subnetId": iface["subnet_id"], "primaryV4AddressSpec": addr,
                      "securityGroupIds": list(iface["security_group_ids"])})
 
@@ -261,6 +263,11 @@ def get_image(image_id):
 
 def list_images():
     return list_all(COMPUTE + "/images", "images", _folder())
+
+
+def latest_image(family, folder_id="standard-images"):
+    """The newest image of a family, by default of the public images of Yandex Cloud (ubuntu-2204-lts, ...)."""
+    return call("GET", COMPUTE + "/images:latestByFamily", params={"folderId": folder_id, "family": family})
 
 
 def list_snapshots():
@@ -377,3 +384,16 @@ def create_gateway(name):
     """A NAT gateway (shared egress): it belongs to the folder, route tables of any network can use it."""
     return wait(call("POST", VPC + "/gateways", {"folderId": FOLDER_ID, "name": name,
                                                  "sharedEgressGatewaySpec": {}}))
+
+
+def find_address(name):
+    found = _by_name(list_all(VPC + "/addresses", "addresses", _folder()), name)
+    return found[0] if found else None
+
+
+def create_address(name, description="", deletion_protection=True):
+    """A static public address of the zone (it stays when its VM is deleted). Returns it; the address itself is
+    ["externalIpv4Address"]["address"]."""
+    return wait(call("POST", VPC + "/addresses", {"folderId": FOLDER_ID, "name": name, "description": description,
+                                                  "deletionProtection": deletion_protection,
+                                                  "externalIpv4AddressSpec": {"zoneId": ZONE}}))

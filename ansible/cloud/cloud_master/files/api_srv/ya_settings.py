@@ -17,7 +17,7 @@ PLATFORM = "standard-v3"
 DISK_TYPE = "network-ssd"
 KEY_FILE = "ya_key.json"       # authorized key of the cloud's service account
 
-ROUTER_IMAGE = "CHANGE_ME"     # image of the team router (vuln_images/router/)
+ROUTER_IMAGE = "fd8va0491q389bqa03ls"   # image of the team router (vuln_images/router/): ctf-router-1795872911
 NAT_GATEWAY = "ctf-nat"        # the NAT gateway (folder level) the service VMs go to the internet through
 
 # resources: "default" for service VMs, a service name to override it, "router" for the team router
