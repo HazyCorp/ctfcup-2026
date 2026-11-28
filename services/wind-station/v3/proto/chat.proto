@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package windstation.chat.v1;
+
+option go_package = "windstation/gen/chatpb;chatpb";
+
+service ChatService {
+  rpc SendMessage(SendMessageRequest) returns (SendMessageReply);
+  rpc ListMessages(ListMessagesRequest) returns (ListMessagesReply);
+  rpc GetRoom(GetRoomRequest) returns (GetRoomReply);
+  rpc ListRooms(ListRoomsRequest) returns (ListRoomsReply);
+  rpc SearchMessages(SearchMessagesRequest) returns (SearchMessagesReply);
+}
+
+message SearchMessagesRequest {
+  string room = 1;
+  string user = 2;
+  string query = 3;
+}
+
+message SearchMessagesReply {
+  repeated ChatMessage messages = 1;
+}
+
+message SendMessageRequest {
+  string room = 1;
+  string user = 2;
+  string text = 3;
+  string attachment = 4;
+}
+
+message SendMessageReply {
+  string id = 1;
+}
+
+message ListMessagesRequest {
+  string room = 1;
+}
+
+message ChatMessage {
+  string id = 1;
+  string room = 2;
+  string user = 3;
+  string text = 4;
+  double created = 5;
+  string attachment = 6;
+}
+
+message ListMessagesReply {
+  repeated ChatMessage messages = 1;
+}
+
+message GetRoomRequest {
+  string room = 1;
+}
+
+message Room {
+  string id = 1;
+  string user = 2;
+  double created = 3;
+}
+
+message GetRoomReply {
+  Room room = 1;
+}
+
+message ListRoomsRequest {
+}
+
+message ListRoomsReply {
+  repeated Room rooms = 1;
+}
