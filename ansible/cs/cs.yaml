@@ -1,4 +1,4 @@
-# Deploys the checksystem hosts: image, database, nginx, routes. Doesn't start the game processes.
+# Deploys the checksystem hosts: image, database, nginx. Doesn't start the game processes.
 # First deployment:
 #   ansible-playbook cs.yaml
 #   ansible-playbook cs-init.yaml -e cs_init_confirm=yes   # creates the database schema (DROPS ALL DATA)
@@ -27,7 +27,4 @@
   roles:
     - cs_web
 
-- hosts: master:checkers
-  gather_facts: no
-  roles:
-    - cs_routes
+# no cs_routes: in Yandex Cloud the route table of the jury subnet sends 10.60.0.0/14, 10.80.0.0/14 to the VPN host
