@@ -107,6 +107,8 @@ Some useful commands, for team 10 and the service VM 4 (to use them on other tea
 ./delete_team_instance_vm.py 10 4          # deletes the vm and its snapshots (not recovable)
 ./delete_team_instance_net.py 10           # deletes the team router and network (not recovable)
 ./reboot_vm.py 10 4                        # reboots the vm
+./change_router_ip.py 10                    # a new public address for the router (the old one is blocked
+                                           # somewhere: https://cheburcheck.ru/) and DNS team10 to it
 ./list_team_instances.py                   # get states of all VMs
 ./check_cloud_state.py                     # compare the state in local db and Yandex Cloud (DNS: DigitalOcean)
 ./list_snapshots.py 10 4                   # list snapshots for team

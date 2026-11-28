@@ -134,10 +134,7 @@ def vm_user_data(pass_hash):
 
 
 ROUTER_ETH1 = """
-# eth1: the subnet of the VMs (10.6X.Y.3), no default route through it. cloud-init of Yandex Cloud also sends all
-# that goes from the address of eth1 to the gateway of the subnet (a rule "from 10.6X.Y.3 lookup 101"): the answers
-# of the router itself to the game (ping, ssh of the players to 10.6X.Y.3) would loop back through the route table of
-# the subnet and be dropped. The main table is looked up before that rule.
+# eth1: the subnet of the VMs (10.6X.Y.3), no default route through it
 cat > /etc/netplan/60-ctf-eth1.yaml <<'EOF'
 network:
   version: 2
@@ -147,13 +144,29 @@ network:
       dhcp4-overrides:
         use-routes: false
         use-dns: false
-      routing-policy:
-        - to: 0.0.0.0/0
-          table: 254
-          priority: 100
 EOF
 chmod 600 /etc/netplan/60-ctf-eth1.yaml
+
+# cloud-init of Yandex Cloud routes what goes from the address of eth1 back through eth1 (policy routing of a second
+# NIC: "from 10.6X.Y.3 lookup 101", its priority is taken before any rule of ours): the answers of the router itself
+# to the game and to the players (ping, ssh to 10.6X.Y.3) would loop through the route table of the subnet. Drop it
+# from the config cloud-init wrote for this VM (it matches the interfaces by MAC) and keep that config: cloud-init
+# does not render the network again.
+python3 - <<'PY'
+import yaml
+path = "/etc/netplan/50-cloud-init.yaml"
+config = yaml.safe_load(open(path))
+for eth in config.get("network", {}).get("ethernets", {}).values():
+    eth.pop("routing-policy", None)
+    routes = [r for r in eth.pop("routes", []) if "table" not in r]
+    if routes:
+        eth["routes"] = routes
+with open(path, "w") as f:
+    yaml.safe_dump(config, f, default_flow_style=False)
+PY
+echo 'network: {config: disabled}' > /etc/cloud/cloud.cfg.d/99-ctf-network.cfg
 netplan apply
+while ip rule del table 101 2>/dev/null; do :; done
 """
 
 

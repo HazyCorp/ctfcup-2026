@@ -240,6 +240,22 @@ def set_security_groups(instance_id, interface_index, security_group_ids):
     wait(call("PATCH", "%s/instances/%s/updateNetworkInterface" % (COMPUTE, instance_id), body))
 
 
+def remove_one_to_one_nat(instance_id, interface_index, internal_address):
+    """Takes the public address off the interface (a dynamic one goes back to the pool)."""
+    wait(call("POST", "%s/instances/%s/removeOneToOneNat" % (COMPUTE, instance_id),
+              {"networkInterfaceIndex": str(interface_index), "internalAddress": internal_address}))
+
+
+def add_one_to_one_nat(instance_id, interface_index, internal_address, address=None):
+    """A public address for the interface: a new dynamic one, or the reserved static address given."""
+    spec = {"ipVersion": "IPV4"}
+    if address:
+        spec["address"] = address
+    wait(call("POST", "%s/instances/%s/addOneToOneNat" % (COMPUTE, instance_id),
+              {"networkInterfaceIndex": str(interface_index), "internalAddress": internal_address,
+               "oneToOneNatSpec": spec}))
+
+
 def internal_ip(instance, interface_index=0):
     try:
         return instance["networkInterfaces"][interface_index]["primaryV4Address"]["address"]

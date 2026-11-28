@@ -64,11 +64,24 @@ map $request_uri $do_not_cache {
   }
 {% endmacro %}
 
+# In Yandex Cloud a public address is 1:1 NAT to the private one: requests from the internet come to the private
+# address too. Only the game network and the jury (10.0.0.0/8) are inside.
+geo $cs_inside {
+  default 0;
+  10.0.0.0/8 1;
+  127.0.0.0/8 1;
+}
+
 # Inside: teams and the jury
 server {
   listen {{ private_ip }}:80 default_server;
   listen 127.0.0.1:80;
   server_name _;
+
+  # the internet: to the scoreboard over https, behind basic auth (no board, flags or flag ids here)
+  if ($cs_inside = 0) {
+    return 301 https://{{ cs_score_domain }}$request_uri;
+  }
 {{ scoreboard() }}
   location /flag_ids {
     proxy_pass http://cs;
