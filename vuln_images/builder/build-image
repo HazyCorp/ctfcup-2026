@@ -85,7 +85,7 @@ def extract(archive, dest):
 
 def run(cmd, cwd, env):
     """Run cmd with its stdout on our stderr. SIGINT/SIGTERM are forwarded once
-    as SIGINT, so packer gets to destroy its droplet before exiting."""
+    as SIGINT, so packer gets to destroy its build VM before exiting."""
     proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                             stdout=sys.stderr.fileno(), start_new_session=True)
     forwarded = False

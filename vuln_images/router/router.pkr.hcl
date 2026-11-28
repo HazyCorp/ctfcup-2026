@@ -7,11 +7,16 @@ packer {
   }
 }
 
-# The image of the team router in Yandex Cloud (the steps of ansible/cloud/README.md, "Deploy Router Host").
-# Built once, with the same key and folder as the service images (on the CI runner, as the builder user):
-#   cd /opt/ctf-builder/router && sudo -u builder packer init . && sudo -u builder packer build \
+# The image of the team router in Yandex Cloud (ansible/cloud/README.md, "Router and Service Images").
+# Built once, with the same key and folder as the service images (on the CI runner, as root, packer as the builder
+# user), from a copy in the builder's work dir as build-image does: packer writes manifest.json into the current dir,
+# /opt/ctf-builder is root-owned
+#   w=$(sudo -u builder mktemp -d /var/lib/ctf-builder/work/router.XXXXXX)
+#   sudo -u builder cp -r /opt/ctf-builder $w/vuln_images
+#   cd $w/vuln_images/router && sudo -u builder -H packer build \
 #     -var-file=../yandex.auto.pkrvars.hcl -var service_account_key_file=/etc/ctf-builder/ya_key.json .
-# Then its id goes to ROUTER_IMAGE in ansible/cloud/cloud_master/files/api_srv/ya_settings.py.
+#   cat manifest.json; cd /; rm -r $w
+# Then its id (artifact_id) goes to ROUTER_IMAGE in ansible/cloud/cloud_master/files/api_srv/ya_settings.py.
 # The router gets two interfaces from the cloud: eth0 with the public address, eth1 = 10.6X.Y.3 in the subnet of the
 # VMs (its netplan comes with the user-data of create_team_instance.py). Teams have root on it: nothing secret here.
 
@@ -28,6 +33,12 @@ variable "subnet_id" {
   type = string
 }
 
+# the security group of the build VM, in the network of subnet_id: ssh only from the CI runner (packer), all out
+# (the default group of a network lets in everything)
+variable "security_group_id" {
+  type = string
+}
+
 variable "zone" {
   type    = string
   default = "ru-central1-a"
@@ -39,6 +50,7 @@ source "yandex" "router" {
   zone                     = var.zone
   subnet_id                = var.subnet_id
   use_ipv4_nat             = true
+  security_group_ids       = [var.security_group_id]
 
   source_image_family = "ubuntu-2204-lts"
   image_name          = "ctf-router-{{timestamp}}"

@@ -24,6 +24,12 @@ variable "subnet_id" {
   type = string
 }
 
+# the security group of the build VM, in the network of subnet_id: ssh only from the CI runner (packer), all out
+# (the default group of a network lets in everything)
+variable "security_group_id" {
+  type = string
+}
+
 variable "zone" {
   type    = string
   default = "ru-central1-a"
@@ -61,6 +67,7 @@ source "yandex" "vuln_image" {
   zone                     = var.zone
   subnet_id                = var.subnet_id
   use_ipv4_nat             = true
+  security_group_ids       = [var.security_group_id]
 
   source_image_family = "ubuntu-2204-lts"
   image_name          = "${local.family}-${var.version}-{{timestamp}}"

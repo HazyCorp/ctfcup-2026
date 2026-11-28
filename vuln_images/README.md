@@ -8,7 +8,8 @@ public address and go out through a shared NAT); on boot `ctf-service@<service>`
 ## Build
 
 From this directory (packer 1.7+), with the authorized key of a service account (`compute.editor`, `vpc.user` in
-the folder) and `yandex.auto.pkrvars.hcl` filled in (folder, a subnet for the build VM):
+the folder) and `yandex.auto.pkrvars.hcl` filled in (folder, a subnet and a security group for the build VM). The group
+(`ctf-builder-sg`) lets ssh in only from the CI runner: build there (`builder/`), or add your address to it first:
 
 ```
 packer init image.pkr.hcl
