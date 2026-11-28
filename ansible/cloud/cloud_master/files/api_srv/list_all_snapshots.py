@@ -1,24 +1,23 @@
 #!/usr/bin/python3
 # Developed by Alexander Bersenev from Hackerdom team, bay@hackerdom.ru
 
-"""Lists all vm snapshots"""
+"""Lists all disk snapshots of the folder: id, status, name, team/vm labels, the team's name of it"""
 
-import do_api
+import os
+import sys
 
-from do_tokens import DO_TOKENS
+import ya_api
+
 
 def main():
-    for token_name, token in DO_TOKENS.items():
-        print(token_name)
-
-        snapshots = do_api.list_snapshots(token)
-        snapshots.sort(key=lambda v: v.get("created_at", 0))
-
-        for snapshot in snapshots:
-            print(snapshot["id"], snapshot["name"])
-
+    snapshots = sorted(ya_api.list_snapshots(), key=lambda s: s.get("createdAt", ""))
+    for s in snapshots:
+        labels = s.get("labels", {})
+        print(s["id"], s.get("status", "?"), s["name"], "team=%s vm=%s" % (labels.get("team", "-"), labels.get("vm", "-")),
+              s.get("description", ""))
     return 0
 
-    
+
 if __name__ == "__main__":
-    main()
+    os.chdir(os.path.dirname(os.path.realpath(__file__)))
+    sys.exit(main())

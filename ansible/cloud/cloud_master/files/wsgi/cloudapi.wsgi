@@ -281,7 +281,8 @@ def cmd_get_router_info(team, args):
     if net_state == "READY":
         info["state"] = "running"
         info["address"] = "team%d.%s" % (team, DOMAIN)
-        info["ip"] = "10.%d.%d.2" % (60 + team//256, team%256)
+        # Yandex Cloud takes .1 and .2 of a subnet: the router is .3, the service VMs .4 and up
+        info["ip"] = "10.%d.%d.3" % (60 + team//256, team%256)
         info["root passwd"] = open("%s/team%d/router_root_passwd.txt" % (DB_PATH, team)).read().strip()
 
     msglines = []

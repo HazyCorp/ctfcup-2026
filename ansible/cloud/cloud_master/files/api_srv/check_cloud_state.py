@@ -1,314 +1,189 @@
 #!/usr/bin/python3
 # Developed by Alexander Bersenev from Hackerdom team, bay@hackerdom.ru
 
-"""Cloud state checker. 
+"""Cloud state checker (Yandex Cloud, DNS in DigitalOcean).
 
-Checks if the vm state in db consistent with an actual state
+Checks if the vm state in db consistent with an actual state; prints only the problems.
+"ERROR" — a VM could be reachable from the internet or the game network is wrong.
 
 Recomended to be used by cloud administrators only
 """
 
-import sys
 import os
-import traceback
-import time
-import glob
 import re
-import subprocess
+import sys
+import time
+import traceback
 
-import do_api
+import do_dns
+import ya_api
+from cloud_common import (get_available_services, get_image_name, get_router_name, network_name,
+                          route_table_name, router_ip, sg_name, vm_ip)
 from do_tokens import DO_TOKENS
-from do_settings import CLOUDS, DOMAIN, CLOUD_FOR_DNS
+from ya_settings import CLOUD_FOR_DNS, DOMAIN, MAX_TEAM_SNAPSHOTS, NAT_GATEWAY
 
-from cloud_common import get_available_services, get_service_name_by_num, get_image_name
-
-
-DO_ROUTER_NAME_RE = r"team([0-9]+)-router"
-DO_ROUTER_DNS_NAME_FMT = "team%d"
-
-DO_IMAGE_NAME_RE = r"team([0-9]+)-(.+)"
-
-# YA_INTRAOPENVPN_RE = r"client_intracloud_team([0-9]+)\.conf"
-# YA_VBOXNAME_RE = r"test_team([0-9]+)"
+problems = 0
 
 
-def log_stderr(*params):
-    print(*params, file=sys.stderr)
+def say(team, *params):
+    global problems
+    problems += 1
+    print("team %s:" % team, *params)
 
 
-def log_team(team, *params):
-    log_stderr("team %d:" % team, *params)
-
-
-def get_vm_states():
-    net_states = {}
-    image_states = {}
-    team_states = {}
-
+def db_states():
+    states = {}
+    services = get_available_services()
     for filename in os.listdir("db"):
         m = re.fullmatch(r"team([0-9]+)", filename)
         if not m:
             continue
         team = int(m.group(1))
         try:
-            net_state = open("db/%s/net_deploy_state" % (filename)).read().strip()
-            net_states[team] = net_state
-            
-            try:
-                for vm, vmnum in get_available_services().items():
-                    image_state = open("db/%s/serv%d_image_deploy_state" %
-                                       (filename, vmnum)).read().strip()
-                    if team not in image_states:
-                        image_states[team] = {}
-                    image_states[team][vmnum] = image_state
-            except FileNotFoundError:
-                log_team(team, "failed to load states")
-
-            team_state = open("db/%s/team_state" % (filename)).read().strip()
-            team_states[team] = team_state
-        except FileNotFoundError: 
-            log_team(team, "failed to load states")
-    return net_states, image_states, team_states
-
-
-def get_cloud_names():
-    cloud_names = {}
-
-    for filename in os.listdir("db"):
-        m = re.fullmatch(r"team([0-9]+)", filename)
-        if not m:
-            continue
-        team = int(m.group(1))
-
-        try:
-            cloud_name = open("db/%s/cloud_name" % filename).read().strip()
-            cloud_names[team] = cloud_name
-
-        except FileNotFoundError:
-            # it is ok, for undeployed VMs
-            pass
-    return cloud_names
-
-
-def get_do_router_ips(cloud_names):
-    team2routerip = {}
-
-    for cloud_name in cloud_names:
-        token = DO_TOKENS.get(cloud_name)
-        if not token:
-            log_team(team, "warning no token for cloud", cloud_name)
-            continue
-
-        do_vms = do_api.get_all_vms(token)
-        for vm in do_vms:
-            m = re.fullmatch(DO_ROUTER_NAME_RE, vm["name"])
-            if not m:
-                continue
-            team = int(m.group(1))
-
-            try:
-                ip = vm["networks"]["v4"][0]["ip_address"]
-                if ip.startswith("10."):
-                    # take next
-                    ip = vm['networks']['v4'][1]['ip_address']
-
-                team2routerip[team] = ip
-            except (KeyError, IndexError):
-                log_team(team, "warning no ip in do router")
-    return team2routerip
-
-
-def get_do_image_local_ips_and_tags_by_cloud(cloud_names):
-    cloud2team2service2ip = {}
-    cloud2team2service2tag = {}
-
-    services2num = get_available_services()
-
-    for cloud_name in cloud_names:
-        if cloud_name not in cloud2team2service2ip:
-            cloud2team2service2ip[cloud_name] = {}
-        if cloud_name not in cloud2team2service2tag:
-            cloud2team2service2tag[cloud_name] = {}
-
-        token = DO_TOKENS.get(cloud_name)
-        if not token:
-            log_team(team, "warning no token for cloud", cloud_name)
-            continue
-
-        do_vms = do_api.get_all_vms(token)
-        for vm in do_vms:
-            m = re.fullmatch(DO_IMAGE_NAME_RE, vm["name"])
-            if not m:
-                continue
-            team = int(m.group(1))
-            service = m.group(2).replace("-", "_")
-            if service == "router":
-                continue
-
-            if team not in cloud2team2service2ip[cloud_name]:
-                cloud2team2service2ip[cloud_name][team] = {}
-            if team not in cloud2team2service2tag[cloud_name]:
-                cloud2team2service2tag[cloud_name][team] = {}
-
-
-            if service not in services2num:
-                log_team(team, "warning vm with unknown service exists on cloud %s: %s" %
-                         (cloud_name, vm["name"]))
-                continue
-
-            service_num = services2num[service]
-
-            if service not in cloud2team2service2ip[cloud_name][team]:
-                cloud2team2service2ip[cloud_name][team][service_num] = None
-            if service not in cloud2team2service2tag[cloud_name][team]:
-                cloud2team2service2tag[cloud_name][team][service_num] = None
-
-            try:
-                ip = vm["networks"]["v4"][0]["ip_address"]
-                if not ip.startswith("10.6"):
-                    # take next
-                    ip = vm['networks']['v4'][1]['ip_address']
-
-                last_octet = int(ip.split(".")[-1])
-                if last_octet != service_num:
-                    log_team(team, "warning bad ip address for", vm["name"],
-                             "service num", service_num, "ip", ip)
-
-                cloud2team2service2ip[cloud_name][team][service_num] = ip
-            except (KeyError, IndexError):
-                log_team(team, "warning no local ip for image", vm["name"])
-
-            try:
-                tags = vm["tags"]
-                if len(tags) != 1:
-                    log_team(team, "warning unexpected tags:", tags, "for image", vm["name"])
-                else:
-                    tag = tags[0]
-                    cloud2team2service2tag[cloud_name][team][service_num] = tag
-            except (KeyError, IndexError):
-                log_team(team, "warning no tags for image", vm["name"])
-
-    return cloud2team2service2ip, cloud2team2service2tag
-
-
-def check_do_domains(records, team, expected_ip):
-    success = True
-    team_record_name = DO_ROUTER_DNS_NAME_FMT % team
-    
-    found = 0
-    for record in records:
-        if not record["name"] == team_record_name:
-            continue
-        found += 1
-        if record["type"] != "A":
-            log_team(team, "unexpected dns record type")
-            success = False
-        if record["data"] != expected_ip:
-            log_team(team, "unexpected dns record ip: found %s, expected %s" % (record["data"], expected_ip))
-            success = False
-
-    if found == 0:
-        log_team(team, "no dns record found, expected %s" % expected_ip)
-        success = False
-    elif found == 2:
-        log_team(team, "multiple dns records found")
-        success = False
-    return success
-
+            read = lambda name: open("db/%s/%s" % (filename, name)).read().strip()
+            states[team] = {"net": read("net_deploy_state"), "team": read("team_state"),
+                            "images": {num: read("serv%d_image_deploy_state" % num) for num in services.values()}}
+        except FileNotFoundError as e:
+            say(team, "failed to load states: %s" % e)
+    return states
 
 
 def main():
-    net_states, image_states, team_states = get_vm_states()
-    team2cloud_name = get_cloud_names()
+    states = db_states()
+    visible = set(get_available_services(only="visible").values())
+    services = get_available_services()
 
-    assert net_states.keys() == image_states.keys() == team_states.keys()
-    teams = list(net_states.keys())
+    instances = {vm["name"]: vm for vm in ya_api.list_instances()}
+    folder = {"folderId": ya_api.FOLDER_ID}
+    groups = {sg["id"]: sg for sg in ya_api.list_all(ya_api.VPC + "/securityGroups", "securityGroups", folder)}
+    nets = {net["name"]: net for net in ya_api.list_all(ya_api.VPC + "/networks", "networks", folder)}
+    # names to print; the default group of a network is "<network>-default"
+    sgs = {gid: sg["name"] for gid, sg in groups.items()}
+    sgs.update({net["defaultSecurityGroupId"]: net["name"] + "-default" for net in nets.values()
+                if net.get("defaultSecurityGroupId")})
+    rts = {rt["name"]: rt for rt in ya_api.list_all(ya_api.VPC + "/routeTables", "routeTables", folder)}
+    gateway = ya_api.find_gateway(NAT_GATEWAY)
+    records = do_dns.get_all_domain_records(DO_TOKENS[CLOUD_FOR_DNS], DOMAIN) or []
+    known = set()
 
-    team2routerip = get_do_router_ips(list(set(team2cloud_name.values())))
+    # every interface of every VM must have its groups set: without them it gets the default group of its network,
+    # in a network that is not of a team (jury) it lets in everything
+    for name, vm in instances.items():
+        for i, iface in enumerate(vm.get("networkInterfaces", [])):
+            if not iface.get("securityGroupIds"):
+                say(vm.get("labels", {}).get("team", "-"), "ERROR %s interface %d has no security group (it gets "
+                    "the default group of the network)" % (name, i))
 
-    cloud2team2service2ip, cloud2team2service2tag = (
-        get_do_image_local_ips_and_tags_by_cloud(list(set(team2cloud_name.values()))))
+    for team in sorted(states):
+        st = states[team]
+        router = instances.get(get_router_name(team))
+        if router:
+            known.add(router["name"])
 
-    # print(cloud2team2service2tag)
+        if st["net"] in ("DO_LAUNCHED", "DNS_REGISTERED", "DO_DEPLOYED"):
+            say(team, "intermediate net state: %s" % st["net"])
 
-    dns_token = DO_TOKENS[CLOUD_FOR_DNS]
+        if st["net"] == "NOT_STARTED":
+            if router:
+                say(team, "net state is NOT_STARTED, but the router exists")
+        elif not router:
+            say(team, "net state is %s, but there is no router" % st["net"])
 
-    do_dns_records = do_api.get_all_domain_records(dns_token, DOMAIN)
-
-    visible_services = set(get_available_services(only="visible").values())
-    invisible_services = set(get_available_services(only="invisible").values())
-
-    for team in teams:
-        if net_states[team] in ["DO_LAUNCHED", "DNS_REGISTERED", "DO_DEPLOYED"]:
-            log_team(team, "intermediate state: %s" % net_states[team])
-
-        if net_states[team] == "NOT_STARTED":
-            if team in team2routerip:
-                log_team(team, "net state is NOT_STARTED, but router vm is created")
-        
-        if net_states[team] in ["DO_LAUNCHED", "DNS_REGISTERED", "DO_DEPLOYED", "READY"]:
-            if team not in team2routerip:
-                log_team(team, "net state is %s, but router vm has no ip" % net_states[team])
+        net = nets.get(network_name(team))
+        closed = net.get("defaultSecurityGroupId") if net else None
+        if st["net"] != "NOT_STARTED":
+            if not net:
+                say(team, "no network %s" % network_name(team))
+            elif not closed:
+                say(team, "ERROR the network has no default security group (the closed one)")
             else:
-                if net_states[team] in ["DNS_REGISTERED", "DO_DEPLOYED", "READY"]:
-                    ip = team2routerip[team]
-                    check_do_domains(do_dns_records, team, ip)
+                ingress = [r for r in (groups.get(closed) or ya_api.get_security_group(closed)).get("rules", [])
+                           if r["direction"] == "INGRESS"]
+                if ingress:
+                    say(team, "ERROR the default group of the network (closed VMs) lets something in: %s"
+                        % [r.get("description") or r.get("cidrBlocks") for r in ingress])
+            if router:
+                ifaces = [[sgs.get(g, g) for g in i.get("securityGroupIds", [])] for i in router["networkInterfaces"]]
+                if ifaces != [[sg_name(team)]] * 2:
+                    say(team, "the router's interfaces have groups %s, expected [%s] on both" % (ifaces, sg_name(team)))
 
-        if net_states[team] == "READY":
-            if team not in team2routerip:
-                log_team(team, "net state is READY, but vm has no router ip")
+        if st["net"] != "NOT_STARTED" and router:
+            pub = ya_api.public_ip(router)
+            if not pub:
+                say(team, "the router has no public address")
+            if ya_api.internal_ip(router, 1) != router_ip(team):
+                say(team, "the router's eth1 is %s, expected %s" % (ya_api.internal_ip(router, 1), router_ip(team)))
+            names = [r for r in records if r["name"] == "team%d" % team and r["type"] == "A"]
+            if st["net"] != "DO_LAUNCHED":
+                if len(names) != 1:
+                    say(team, "%d dns records team%d, expected 1" % (len(names), team))
+                elif names[0]["data"] != pub:
+                    say(team, "dns team%d.%s is %s, the router is %s" % (team, DOMAIN, names[0]["data"], pub))
+            rt = rts.get(route_table_name(team))
+            if not rt:
+                say(team, "no route table %s" % route_table_name(team))
+            else:
+                routes = {r["destinationPrefix"]: r.get("nextHopAddress") or r.get("gatewayId")
+                          for r in rt.get("staticRoutes", [])}
+                want = {"10.60.0.0/14": router_ip(team), "10.80.0.0/14": router_ip(team),
+                        "10.10.10.0/24": router_ip(team), "0.0.0.0/0": gateway["id"] if gateway else None}
+                if routes != want:
+                    say(team, "routes of %s are %s, expected %s" % (rt["name"], routes, want))
 
+        for num, image_state in st["images"].items():
+            try:
+                name = get_image_name(team, num)
+            except Exception as e:
+                say(team, "service %s: %s" % (num, e))
+                continue
+            vm = instances.get(name)
+            if vm:
+                known.add(name)
+            if image_state == "NOT_STARTED":
+                if vm:
+                    say(team, "service %s is NOT_STARTED, but %s exists" % (num, name))
+                continue
+            if not vm:
+                say(team, "service %s is RUNNING, but there is no vm %s" % (num, name))
+                continue
+            if ya_api.public_ip(vm):
+                say(team, "ERROR %s has a public address %s" % (name, ya_api.public_ip(vm)))
+            if ya_api.internal_ip(vm) != vm_ip(team, num):
+                say(team, "%s is %s, expected %s" % (name, ya_api.internal_ip(vm), vm_ip(team, num)))
+            have = [sgs.get(g, g) for g in vm["networkInterfaces"][0].get("securityGroupIds", [])]
+            want = sg_name(team) if num in visible else network_name(team) + "-default"
+            if have != [want]:
+                say(team, "service %s (%s) has groups %s, expected [%s]" % (num, "visible" if num in visible else
+                    "invisible", have, want))
 
-        for service_num in image_states[team]:
-            service_state = image_states[team][service_num]
+        if st["team"] == "CLOUD" and st["net"] == "NOT_STARTED":
+            say(team, "team state is CLOUD, but net state is NOT_STARTED")
 
-            if service_state == "NOT_STARTED":
-                for cloud, team2service2ip in cloud2team2service2ip.items():
-                    if service_num in team2service2ip.get(team, {}):
-                        log_team(team, "service %s state is NOT_STARTED, but vm is up on cloud %s" %
-                            (service_num, cloud))
+    for name, vm in instances.items():
+        if re.fullmatch(r"team[0-9]+-.+", name) and name not in known:
+            say(vm.get("labels", {}).get("team", "-"), "vm %s is not known to the db (or its service is not in "
+                "services.txt)" % name)
 
-            if service_state == "RUNNING":
-                if team not in team2cloud_name:
-                    log_team(team, "service", service_num, "is running, but no cloud defined, skipping checks")
-                    break
+    count = {}
+    for snap in ya_api.list_snapshots():
+        labels = snap.get("labels", {})
+        if "team" not in labels:
+            continue
+        key = (labels["team"], labels.get("vm"))
+        count[key] = count.get(key, 0) + 1
+        vm_num = int(labels["vm"]) if labels.get("vm", "").isdigit() else None
+        owner = get_image_name(int(labels["team"]), vm_num) if vm_num in services.values() else None
+        if owner not in instances:
+            say(labels["team"], "snapshot %s (%s) of a vm that does not exist" % (snap["name"],
+                                                                                 snap.get("description", "")))
+    for (team, vm), n in count.items():
+        if n > MAX_TEAM_SNAPSHOTS:
+            say(team, "vm %s has %d snapshots, the limit is %d" % (vm, n, MAX_TEAM_SNAPSHOTS))
 
-                team_cloud_name = team2cloud_name[team]
-                for cloud, team2service2ip in cloud2team2service2ip.items():
-                    if cloud == team_cloud_name and service_num not in team2service2ip.get(team, {}):
-                        log_team(team, "service", service_num,
-                                 "is in RUNNING state, but no vm exists on cloud", cloud)
-                    if cloud != team_cloud_name and service_num in team2service2ip.get(team, {}):
-                        log_team(team, "service", service_num,
-                                 "is in RUNNING state, but it also exists on cloud", cloud)
-
-                for cloud, team2service2tag in cloud2team2service2tag.items():
-                    tag = team2service2tag.get(team, {}).get(service_num, "")
-                    if service_num in invisible_services and tag != "team-image-closed":
-                        log_team(team, "service", service_num, "with tag", tag,
-                                 "is invisible to teams, but unfirewalled on cloud", cloud)
-                    if service_num in visible_services and tag != "team-image":
-                        log_team(team, "service", service_num, "with tag", tag,
-                                 "is visible to teams, but firewalled on cloud", cloud)
-                    if service_num not in visible_services and service_num not in invisible_services:
-                        log_team(team, "service", service_num, "with tag", tag,
-                                 "is not visible nor invisible on cloud", cloud)
-
-
-
-
-        if team_states[team] == "CLOUD" and net_states[team] == "NOT_STARTED":
-            log_team(team, "team state is CLOUD, but net state is NOT_STARTED")
-
-        if team_states[team] == "CLOUD" and image_states[team] == "NOT_STARTED":
-            log_team(team, "team state is CLOUD, but image state is NOT_STARTED")
-
-    for cloud in set(team2cloud_name.values()):
-        token = DO_TOKENS[cloud]
-        print("Ratelimit %s %s" % (cloud, do_api.get_rate_limit(token)))
-            
+    print("checked: %d teams, %d vms, %s" % (len(states), len(instances),
+                                             "no problems" if not problems else "%d problems" % problems))
     return 0
-    
+
 
 if __name__ == "__main__":
     sys.stdout = os.fdopen(1, 'w', 1)

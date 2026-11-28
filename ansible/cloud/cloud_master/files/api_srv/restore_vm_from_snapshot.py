@@ -1,26 +1,24 @@
 #!/usr/bin/python3
 # Developed by Alexander Bersenev from Hackerdom team, bay@hackerdom.ru
 
-"""Restores vm from snapshot"""
+"""Restores vm from snapshot. In Yandex Cloud a boot disk can not be replaced, so the VM is recreated with the same
+name, internal address, security group and user-data: from the image of the active version of the service for
+"init", from the team's snapshot otherwise."""
 
+import os
+import re
 import sys
 import time
-import os
 import traceback
-import re
 
-import do_api
-from do_tokens import DO_TOKENS
-from do_settings import CLOUDS
-from cloud_common import (log_progress, call_unitl_zero_exit, get_cloud_name,
-                          get_image_name, get_snapshot_prefix,
-                          get_service_name_by_num, SSH_OPTS, # SSH_YA_OPTS
-                         )
+import ya_api
+import ya_cloud
+from cloud_common import get_image_name, get_service_name_by_num, team_snapshots
+from ya_settings import VULNIMAGES
 
 TEAM = int(sys.argv[1])
 VMNUM = int(sys.argv[2])
 NAME = sys.argv[3]
-#IMAGE_VM_NAME = "team%d" % TEAM
 
 
 def log_stderr(*params):
@@ -28,7 +26,7 @@ def log_stderr(*params):
 
 
 def main():
-    if not re.fullmatch(r"[0-9a-zA-Z_]{,64}", NAME):
+    if not re.fullmatch(r"[0-9a-zA-Z_]{1,64}", NAME):
         print("msg: ERR, name validation error")
         return 1
 
@@ -39,82 +37,39 @@ def main():
         return 1
 
     if image_state == "RUNNING":
-        cloud_name = get_cloud_name(TEAM)
-        if not cloud_name:
-            log_stderr("no cloud_name, exiting")
-            return 1
-
-        token = DO_TOKENS[cloud_name]
-
-
-        vm_ids = do_api.get_ids_by_vmname(token, get_image_name(TEAM, VMNUM))
-        if not vm_ids:
+        vms = ya_api.find_instances(get_image_name(TEAM, VMNUM))
+        if not vms:
             log_stderr("failed to find vm")
             return 1
 
-        if len(vm_ids) > 1:
-            log_stderr("more than one vm with this name exists")
-            return 1
-
-        vm_id = list(vm_ids)[0]
-
-        snapshot_id = None
+        image_id = snapshot_id = None
         if NAME == "init":
-            cloud = CLOUDS[cloud_name]
-
             service_name = get_service_name_by_num(VMNUM)
             if not service_name:
                 print("msg:", "internal error: service is not open")
                 return 1
-
-            if service_name not in cloud["vulnimages"]:
+            if service_name not in VULNIMAGES:
                 print("msg:", "internal error: no such service")
                 return 1
-
-            snapshot_id = int(cloud["vulnimages"][service_name])
+            image_id = VULNIMAGES[service_name]
         else:
-            SNAPSHOT_NAME = get_snapshot_prefix(TEAM, VMNUM) + NAME
-            snapshots = do_api.list_snapshots(token)
-
-            ids = []
-
-            for snapshot in snapshots:
-                if snapshot.get("name", "") != SNAPSHOT_NAME:
-                    continue
-
-                ids.append(int(snapshot["id"]))
-
-            if not ids:
+            found = [s for s in team_snapshots(ya_api.list_snapshots(), TEAM, VMNUM) if s.get("description") == NAME]
+            if not found:
                 print("msg:", "no such snapshot")
                 return 1
-
-            if len(ids) > 1:
+            if len(found) > 1:
                 print("msg:", "internal error: too much snapshots")
                 return 1
-            snapshot_id = ids[0]
+            if found[0].get("status") != "READY":
+                print("msg:", "ERR, the snapshot is not ready yet (%s)" % found[0].get("status", "?").lower())
+                return 1
+            snapshot_id = found[0]["id"]
 
-        result = do_api.restore_vm_from_snapshot_by_id(token, vm_id, snapshot_id)
+        ya_cloud.recreate_vm(vms[0]["id"], image_id=image_id, snapshot_id=snapshot_id)
 
-        if not result:
-            log_stderr("restore shapshot failed")
-            return 1
-
-
-        print("msg:", "restore started, it takes couple of minutes")
-
-        # cloud_ip = get_cloud_ip(TEAM)
-        # if not cloud_ip:
-        #     log_stderr("no cloud ip, exiting")
-        #     return 1
-
-        # cmd = ["sudo", "/cloud/scripts/restore_vm_from_snapshot.sh", str(TEAM), NAME]
-        # ret = call_unitl_zero_exit(["ssh"] + SSH_YA_OPTS +
-        #                            [cloud_ip] + cmd, redirect_out_to_err=False,
-        #                            attempts=1)
-        # if not ret:
-        #     log_stderr("restore vm from snapshot shapshot failed")
-        #     return 1
+        print("msg:", "restored, the vm is booting, it takes about a minute")
     return 0
+
 
 if __name__ == "__main__":
     sys.stdout = os.fdopen(1, 'w', 1)

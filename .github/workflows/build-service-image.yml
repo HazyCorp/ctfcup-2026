@@ -1,8 +1,8 @@
 name: Build service image
 
 # Analogue of hitbsecconf-ctf-2023 build-and-deploy-service-image.yml. Builds the
-# DigitalOcean snapshot for one service version and reports the snapshot id.
-# Built from the default branch, it also commits the id into do_vulnimages.json:
+# Yandex Cloud image for one service version and reports the image id.
+# Built from the default branch, it also commits the id into vulnimages.json:
 #   <name>_<version>  every build, for reference;
 #   <name>            the image new / restored team VMs get. Set by the first
 #                     v1 build and moved by a rebuild of the version it points
@@ -13,11 +13,11 @@ name: Build service image
 # `ansible-playbook cloud_master.yaml` yourself. HITB's deploy / recreate-vms
 # steps were disabled there too; the game-reset workflow is intentionally not ported.
 #
-# The DigitalOcean token never reaches GitHub or this job. The job only streams
+# The key of the builder (Yandex Cloud) never reaches GitHub or this job. The job only streams
 # services/<service>/<version>/ as a tar archive to /usr/local/sbin/build-image,
-# which runs as the separate `builder` user with its own token file and its own
+# which runs as the separate `builder` user with its own key file and its own
 # root-owned copy of the packer template (vuln_images/builder/, deployed with
-# deploy.sh). Nothing from this checkout runs with the token.
+# deploy.sh). Nothing from this checkout runs with the key.
 #
 # Requires the self-hosted runner set up by vuln_images/builder/install.sh.
 on:
@@ -37,12 +37,12 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 90
     permissions:
-      contents: write   # commit do_vulnimages.json
+      contents: write   # commit vulnimages.json
     env:
       SERVICE: ${{ inputs.service }}
       VERSION: ${{ inputs.version }}
       BRANCH: ${{ github.event.repository.default_branch }}
-      VULNIMAGES: ansible/cloud/cloud_master/files/api_srv/do_vulnimages.json
+      VULNIMAGES: ansible/cloud/cloud_master/files/api_srv/vulnimages.json
     steps:
       - uses: actions/checkout@v4
 
@@ -66,17 +66,17 @@ jobs:
           set -euo pipefail
           tar -C "$DIR" -cf - . | sudo -n -u builder /usr/local/sbin/build-image "$SERVICE" "$VERSION" > "$RUNNER_TEMP/build-result"
           cat "$RUNNER_TEMP/build-result"
-          id="$(sed -n 's/^snapshot_id=//p' "$RUNNER_TEMP/build-result")"
-          [[ "$id" =~ ^[0-9]+$ ]] || { echo "no snapshot id in the builder output" >&2; exit 1; }
-          echo "snapshot_id=$id" >> "$GITHUB_OUTPUT"
+          id="$(sed -n 's/^image_id=//p' "$RUNNER_TEMP/build-result")"
+          [[ "$id" =~ ^[a-z0-9]{20}$ ]] || { echo "no image id in the builder output" >&2; exit 1; }
+          echo "image_id=$id" >> "$GITHUB_OUTPUT"
 
       # Only from the default branch, so a build from another branch never
-      # touches do_vulnimages.json.
-      - name: Record the image in do_vulnimages.json
+      # touches vulnimages.json.
+      - name: Record the image in vulnimages.json
         id: commit
         if: github.ref_name == github.event.repository.default_branch
         env:
-          SNAPSHOT_ID: ${{ steps.build.outputs.snapshot_id }}
+          IMAGE_ID: ${{ steps.build.outputs.image_id }}
         run: |
           set -euo pipefail
           git fetch -q --no-tags origin "$BRANCH"
@@ -85,7 +85,7 @@ jobs:
           import json, os
           path, service, version = os.environ["VULNIMAGES"], os.environ["SERVICE"], os.environ["VERSION"]
           name = service.replace("-", "_")    # the cloud's name of the service (services.txt)
-          snap = int(os.environ["SNAPSHOT_ID"])
+          snap = os.environ["IMAGE_ID"]            # Yandex Cloud ids are strings
           with open(path) as f:
               images = json.load(f)
           key = f"{name}_{version}"
@@ -103,12 +103,12 @@ jobs:
               out.write(f"switched={'yes' if images.get(name) != active else 'no'}\n")
           PY
           if git diff --quiet -- "$VULNIMAGES"; then
-            echo "do_vulnimages.json already has ${SERVICE//-/_}_${VERSION}=$SNAPSHOT_ID"; exit 0
+            echo "vulnimages.json already has ${SERVICE//-/_}_${VERSION}=$IMAGE_ID"; exit 0
           fi
           # identity also for the rebase below
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -q -m "[$SERVICE] image $VERSION -> snapshot $SNAPSHOT_ID" -- "$VULNIMAGES"
+          git commit -q -m "[$SERVICE] image $VERSION -> $IMAGE_ID" -- "$VULNIMAGES"
           # the branch may have moved during the build: rebase and retry
           for i in 1 2 3; do
             git push -q origin "HEAD:$BRANCH" && break
@@ -119,7 +119,7 @@ jobs:
 
       - name: Report
         env:
-          SNAPSHOT_ID: ${{ steps.build.outputs.snapshot_id }}
+          IMAGE_ID: ${{ steps.build.outputs.image_id }}
           COMMIT_RAN: ${{ steps.commit.outcome }}
           COMMIT_SHA: ${{ steps.commit.outputs.sha }}
           ACTIVE: ${{ steps.commit.outputs.active }}
@@ -129,16 +129,16 @@ jobs:
           {
             echo "### Image built"
             echo ""
-            echo "| service | version | snapshot id | built from |"
+            echo "| service | version | image id | built from |"
             echo "|---|---|---|---|"
-            echo "| $SERVICE | $VERSION | \`$SNAPSHOT_ID\` | \`$GITHUB_REF_NAME\` @ \`${GITHUB_SHA:0:7}\` |"
+            echo "| $SERVICE | $VERSION | \`$IMAGE_ID\` | \`$GITHUB_REF_NAME\` @ \`${GITHUB_SHA:0:7}\` |"
             echo ""
             if [ "$COMMIT_RAN" != "success" ]; then
-              echo "Built from \`$GITHUB_REF_NAME\`, not \`$BRANCH\`: do_vulnimages.json NOT updated."
+              echo "Built from \`$GITHUB_REF_NAME\`, not \`$BRANCH\`: vulnimages.json NOT updated."
             elif [ -z "$COMMIT_SHA" ]; then
-              echo "do_vulnimages.json already had \`${SERVICE//-/_}_${VERSION}\` = \`$SNAPSHOT_ID\`."
+              echo "vulnimages.json already had \`${SERVICE//-/_}_${VERSION}\` = \`$IMAGE_ID\`."
             else
-              echo "do_vulnimages.json on \`$BRANCH\` (\`${COMMIT_SHA:0:7}\`): \`${SERVICE//-/_}_${VERSION}\` = \`$SNAPSHOT_ID\`."
+              echo "vulnimages.json on \`$BRANCH\` (\`${COMMIT_SHA:0:7}\`): \`${SERVICE//-/_}_${VERSION}\` = \`$IMAGE_ID\`."
               if [ "$SWITCHED" = "yes" ]; then
                 echo ""
                 echo "**Active image \`${SERVICE//-/_}\` is now \`$ACTIVE\`** (new / restored team VMs get it)."
@@ -146,7 +146,7 @@ jobs:
               else
                 echo ""
                 echo "Active image \`${SERVICE//-/_}\` unchanged: \`${ACTIVE:-none}\`. To switch to this version, set"
-                echo "\`\"${SERVICE//-/_}\": $SNAPSHOT_ID\` in do_vulnimages.json, commit and deploy (\`ansible-playbook cloud_master.yaml\`)."
+                echo "\`\"${SERVICE//-/_}\": $IMAGE_ID\` in vulnimages.json, commit and deploy (\`ansible-playbook cloud_master.yaml\`)."
               fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"

@@ -1,8 +1,9 @@
 #!/usr/bin/python3 -I
-"""Build a service VM image without exposing the DigitalOcean token.
+"""Build a service VM image (Yandex Cloud) without exposing the key of the builder.
 
 Runs as the `builder` user, started via sudo by the CI runner user (`gha`) or
-by root. The token lives in TOKEN_FILE, readable only by `builder`; the packer
+by root. The key of the builder's service account lives in KEY_FILE, readable
+only by `builder`; the packer
 template and the leak guard come from TEMPLATE_DIR (root-owned, deployed by
 install.sh), never from the caller. The caller only names the service and
 version and streams the service directory as a tar archive on stdin. The
@@ -11,7 +12,7 @@ archive is treated as data: regular files and directories only.
   tar -C services/example/v1 -cf - . | sudo -n -u builder build-image example v1
 
 Every service is versioned: <version> is required. Packer output goes to
-stderr. On success stdout carries only `snapshot_id=<id>` and
+stderr. On success stdout carries only `image_id=<id>` and
 `tag=<service>-<version>`.
 """
 import json
@@ -26,12 +27,12 @@ import tarfile
 import tempfile
 
 BUILDER = "builder"
-TOKEN_FILE = "/etc/ctf-builder/do_token"
+KEY_FILE = "/etc/ctf-builder/ya_key.json"
 TEMPLATE_DIR = "/opt/ctf-builder"
 WORK_ROOT = "/var/lib/ctf-builder/work"
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_MEMBERS = 50000
-# no "_vN" ending: do_vulnimages.json keeps <service>_<version> next to <service>
+# no "_vN" ending: vulnimages.json keeps <service>_<version> next to <service>
 SERVICE_RE = re.compile(r"(?!.*_v[0-9]+$)[a-z][a-z0-9_-]{0,31}")
 VERSION_RE = re.compile(r"v[0-9]{1,3}")
 
@@ -146,21 +147,23 @@ def main():
 
         run(["bash", os.path.join(tpl, "check_service_dir.sh"), src], cwd=work, env=env)
 
+        # the key is passed to packer as a path: packer reads it itself, it is not in the environment or argv
         try:
-            with open(TOKEN_FILE) as f:
-                token = f.read().strip()
+            with open(KEY_FILE) as f:
+                if not json.load(f).get("private_key"):
+                    die(f"the key {KEY_FILE} has no private_key")
         except OSError as e:
-            die(f"cannot read the DigitalOcean token {TOKEN_FILE}: {e.strerror}")
-        if not token:
-            die(f"the DigitalOcean token {TOKEN_FILE} is empty")
+            die(f"cannot read the key {KEY_FILE}: {e.strerror}")
+        except ValueError:
+            die(f"the key {KEY_FILE} is not json (yc iam key create --output ...)")
 
         run(["packer", "init", "image.pkr.hcl"], cwd=tpl, env=env)
-        run(["packer", "build", "-var", f"service={service}", "-var", f"version={version}", "."],
-            cwd=tpl, env=dict(env, PKR_VAR_api_token=token))
+        run(["packer", "build", "-var", f"service={service}", "-var", f"version={version}",
+             "-var", f"service_account_key_file={KEY_FILE}", "."], cwd=tpl, env=env)
 
         with open(os.path.join(tpl, "manifest.json")) as f:
             artifact = json.load(f)["builds"][-1]["artifact_id"]
-        print(f"snapshot_id={artifact.split(':')[-1]}")
+        print(f"image_id={artifact.split(':')[-1]}")
         print(f"tag={service}-{version}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
