@@ -17,6 +17,7 @@ type Config struct {
 	TTLSeconds     int
 	LoginFailTTL   int
 	ChatCost       int64
+	AttachmentsDir string
 	CacheTTL       int
 	ChatGRPC       string
 	S3Endpoint     string
@@ -70,6 +71,7 @@ func Load() Config {
 		TTLSeconds:     envInt("WS_TTL", 2400),
 		LoginFailTTL:   envInt("WS_LOGIN_FAIL_TTL", 86400),
 		ChatCost:       envInt64("WS_CHAT_COST", 150),
+		AttachmentsDir: envStr("WS_ATTACHMENTS_DIR", "/var/lib/wind-station/attachments"),
 		CacheTTL:       envInt("WS_CACHE_TTL", 3600),
 		ChatGRPC:       envStr("WS_CHAT_GRPC", "localhost:8083"),
 		S3Endpoint:     envStr("WS_S3_ENDPOINT", "localhost:9000"),

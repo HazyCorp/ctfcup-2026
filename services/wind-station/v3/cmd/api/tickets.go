@@ -87,6 +87,30 @@ func (a *app) listTickets(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, 200, list)
 }
 
+func (a *app) observerTickets(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.requireUser(w, r); !ok {
+		return
+	}
+	userID, err := strconv.ParseInt(r.PathValue("userID"), 10, 64)
+	if err != nil || userID < 1 {
+		httpx.Err(w, 400, "bad observer id")
+		return
+	}
+	var rows []store.Ticket
+	if err := a.tickets.Model(&store.Ticket{}).Where("user_id = ?", userID).
+		Order("id DESC").Limit(maxTickets).Find(&rows).Error; err != nil {
+		httpx.Err(w, 400, "bad search")
+		return
+	}
+	list := toTicketOut(rows)
+	ids := make([]int64, 0, len(list))
+	for _, t := range list {
+		ids = append(ids, t.ID)
+	}
+	a.attachReplies(list, ids)
+	httpx.JSON(w, 200, list)
+}
+
 func (a *app) previewTicket(w http.ResponseWriter, r *http.Request) {
 	u, ok := a.requireUser(w, r)
 	if !ok {

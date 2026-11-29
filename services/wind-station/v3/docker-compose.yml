@@ -44,6 +44,7 @@ services:
       WS_TTL: 2400
       WS_LOGIN_FAIL_TTL: 86400
       WS_CHAT_COST: 150
+      WS_ATTACHMENTS_DIR: /var/lib/wind-station/attachments
       WS_CACHE_TTL: 3600
       WS_BILLING_DSN: postgres://wind_pay:wind_pay@wind-station-db:5432/windstation?sslmode=disable
       WS_LOGS_DSN: postgres://wind_logs:wind_logs@wind-station-db:5432/windstation?sslmode=disable
@@ -61,6 +62,8 @@ services:
         condition: service_healthy
       wind-station-chat:
         condition: service_started
+    volumes:
+      - "attachments-data:/var/lib/wind-station/attachments"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 5s
@@ -177,3 +180,4 @@ volumes:
   db-data:
   mongo-data:
   storage-data:
+  attachments-data:

@@ -117,7 +117,7 @@ export default function ChatPage() {
     if (!file) return;
     const fd = new FormData();
     fd.append("file", file);
-    const res = await fetch("/api/uploads", {
+    const res = await fetch("/api/chat/attachments", {
       method: "POST",
       body: fd,
       headers: { Authorization: "Bearer " + (localStorage.getItem(KEY) || "") }
@@ -126,10 +126,10 @@ export default function ChatPage() {
     try {
       body = await res.json();
     } catch (err) {}
-    if (res.status === 200 && body && body.id) {
+    if (res.status === 200 && body && body.name) {
       await api("/api/chat/message", {
         method: "POST",
-        body: JSON.stringify({ room: room, text: "прикрепил файл", attachment: body.id })
+        body: JSON.stringify({ room: room, text: "прикрепил файл", attachment: body.name })
       });
       setStatus("Файл прикреплён");
       refresh();
@@ -248,7 +248,7 @@ export default function ChatPage() {
                 <span className="who">{m.user}</span>
                 {m.text}
                 {m.attachment && (
-                  <> <a href={"/api/uploads/" + m.attachment}>&#128206; файл</a></>
+                  <> <a href={"/api/chat/attachments?name=" + encodeURIComponent(m.attachment)}>&#128206; файл</a></>
                 )}
               </div>
             ))}

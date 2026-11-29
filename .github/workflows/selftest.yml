@@ -14,7 +14,6 @@ on:
       - "vuln_images/check_service_dir.sh"
       - ".github/workflows/selftest.yml"
       - ".github/scripts/selftest_example.sh"
-      - ".github/scripts/selftest_wind_station_v2.sh"
   pull_request:
     paths:
       - "services/**"
@@ -23,7 +22,6 @@ on:
       - "vuln_images/check_service_dir.sh"
       - ".github/workflows/selftest.yml"
       - ".github/scripts/selftest_example.sh"
-      - ".github/scripts/selftest_wind_station_v2.sh"
   workflow_dispatch:
 
 jobs:

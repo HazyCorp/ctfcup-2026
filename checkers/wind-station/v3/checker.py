@@ -25,6 +25,33 @@ Fix for teams: validate the filter -- accept scalar values only (a plain
 "text" string must keep working, this checker uses exactly that), reject
 operator objects and $-prefixed keys, or ignore caller-supplied room/user keys.
 
+VULN 2 (path traversal in the chat attachment download): chat attachments live on the
+api disk under WS_ATTACHMENTS_DIR. POST /api/chat/attachments stores a multipart file,
+kind=outbox (the default) into <dir>/outbox/<generated name> and kind=archive into
+<dir>/archive/<name> with a random receipt line prefixed to the content. The archive
+half has no ordinary read endpoint -- GET /api/chat/attachments/receipt?name=&receipt=
+is the only intended way back, so an archived flag is unreachable through any public
+route. GET /api/chat/attachments?name= is the ordinary download the chat UI uses, and
+it joins the caller-supplied name straight into <dir>/outbox/, so ../archive/<name>
+walks up one level and reads the archived file. The flag is the content of an archived
+attachment and the public flag id carries exactly the names that payload needs.
+Fix for teams: reduce the name to its last path element (filepath.Base), or reject
+separators and ".." before the join. Checker put/get pass bare generated names to the
+receipt endpoint only, so a fixed service still scores.
+
+VULN 3 (missing authorization on GET /api/{user_id}/tickets): besides the caller's own
+list (GET /api/tickets), the api serves "the reports of observer <id>" at
+/api/<user_id>/tickets. The handler authenticates the request (requireUser) and then
+lists tickets for the id taken straight from the path -- it never compares that id with
+the caller, so any logged-in observer reads any other observer's reports. The flag is the
+text of a victim ticket, planted with the legit POST /api/tickets, and the public flag id
+is the list of victim observer ids, which is exactly what the payload needs.
+GET /api/observers does check ownership (403 for another observer) -- the same shape done
+right sits in the neighbouring handler, so the missing comparison is the whole bug.
+Fix for teams: reject a path id that is not the caller's (admins excepted), or drop the
+route. Checker put/get read the own list via GET /api/tickets, so a fixed service still
+scores; check only reads the caller's OWN id through the new route, which works either way.
+
 Per-round state lives in a chained flag_id (private list) so MULTIPLE FLAGS are
 supported; get(flag_id, flag) passes for any flag in the chain.
 """
@@ -150,6 +177,14 @@ def _list_tickets(client, host, token):
     return body
 
 
+def _tickets_of(client, host, token, user_id):
+    code, body = _req(client, host, "GET", f"/api/{user_id}/tickets", token=token)
+    if code != 200 or not isinstance(body, list):
+        print(f"tickets of observer -> {code} {body}")
+        raise Verdict.MUMBLE("Could not list the tickets of an observer")
+    return body
+
+
 def _search_tickets(client, host, token, needle):
     code, body = _req(client, host, "GET", f"/api/tickets?q={quote(needle)}", token=token)
     if code != 200 or not isinstance(body, list):
@@ -209,6 +244,53 @@ def _chat_search(client, host, token, room, query):
         print(f"chat search -> {code} {body}")
         raise Verdict.MUMBLE("Chat search is broken")
     return body["messages"]
+
+
+# -- chat attachment helpers (api over 8080) ---------------------------------
+def _attach_upload(client, host, token, content, kind="outbox"):
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.request("POST", f"http://{host}:{PORT}/api/chat/attachments",
+                          headers=headers, files={"file": ("note.bin", content.encode())},
+                          data={"kind": kind})
+    try:
+        body = resp.json()
+    except ValueError:
+        print(f"attach upload -> {resp.status_code} non-json")
+        raise Verdict.MUMBLE("Attachment upload returned non-json")
+    if resp.status_code != 200 or not isinstance(body, dict) or not body.get("name"):
+        print(f"attach upload -> {resp.status_code} {body}")
+        raise Verdict.MUMBLE("Could not upload an attachment")
+    return body["name"], body.get("receipt") or ""
+
+
+def _attach_get(client, host, token, name):
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.request("GET", f"http://{host}:{PORT}/api/chat/attachments",
+                          headers=headers, params={"name": name})
+    if resp.status_code != 200:
+        return None
+    return resp.text
+
+
+def _attach_receipt(client, host, token, name, receipt):
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.request("GET", f"http://{host}:{PORT}/api/chat/attachments/receipt",
+                          headers=headers, params={"name": name, "receipt": receipt})
+    if resp.status_code == 404:
+        return None
+    if resp.status_code != 200:
+        print(f"attach receipt -> {resp.status_code} {resp.text[:120]}")
+        raise Verdict.MUMBLE("Archive read with a good receipt failed")
+    return resp.text
+
+
+# -- observer profile helper --------------------------------------------------
+def _observer_profile(client, host, token):
+    code, body = _req(client, host, "GET", "/api/observers", token=token)
+    if code != 200 or not isinstance(body, dict) or "username" not in body:
+        print(f"observer profile -> {code} {body}")
+        raise Verdict.MUMBLE("Observer profile is broken")
+    return body
 
 
 # -- flag_id chain ----------------------------------------------------------
@@ -277,6 +359,18 @@ def check_service(request: CheckRequest) -> Verdict:
     if "Check" not in _template_preview(client, request.hostname, token2, "{{.City}}"):
         raise Verdict.MUMBLE("Newsletter templates do not render")
 
+    profile = _observer_profile(client, request.hostname, token2)
+    if profile.get("username") != user or profile.get("context") != marker:
+        print(f"own profile -> {profile}")
+        raise Verdict.MUMBLE("Own observer profile does not report the observer")
+
+    own_id = profile.get("id")
+    if not isinstance(own_id, int) or own_id < 1:
+        raise Verdict.MUMBLE("Observer profile reports no observer id")
+    if not any(t.get("id") == ticket_id for t in
+               _tickets_of(client, request.hostname, token2, own_id)):
+        raise Verdict.MUMBLE("Ticket list by observer id does not report the observer")
+
     if _balance(client, request.hostname, token2) != 0:
         raise Verdict.MUMBLE("A fresh observer should start with an empty balance")
     if _topup(client, request.hostname, token2) <= 0:
@@ -291,6 +385,23 @@ def check_service(request: CheckRequest) -> Verdict:
     if not any(m.get("text") == marker4 for m in
                _chat_search(client, request.hostname, token2, room, {"text": marker4})):
         raise Verdict.MUMBLE("Chat search does not find an own message")
+
+    marker5 = "attach_" + random_string(16)
+    out_name, _ = _attach_upload(client, request.hostname, token2, marker5)
+    if _attach_get(client, request.hostname, token2, out_name) != marker5:
+        raise Verdict.MUMBLE("Chat attachment outbox roundtrip is broken")
+
+    marker6 = "archive_" + random_string(16)
+    arc_name, receipt = _attach_upload(client, request.hostname, token2, marker6, kind="archive")
+    if not receipt:
+        raise Verdict.MUMBLE("Archive upload returned no receipt")
+    if _attach_receipt(client, request.hostname, token2, arc_name, receipt) != marker6:
+        raise Verdict.MUMBLE("Archive readback with its own receipt is broken")
+    resp = client.request("GET", f"http://{request.hostname}:{PORT}/api/chat/attachments/receipt",
+                          headers={"Authorization": f"Bearer {token2}"},
+                          params={"name": arc_name, "receipt": "0" * len(receipt)})
+    if resp.status_code == 200:
+        raise Verdict.MUMBLE("Archive opens with a wrong receipt")
 
     code, denied = _req(client, request.hostname, "GET", "/api/admin/logins", token=token2)
     if code != 403:
@@ -353,6 +464,83 @@ class ChatSearchChecker(VulnChecker):
             hits = _chat_search(client, request.hostname, token, c["room"],
                                 {"text": request.flag})
             if any(m.get("text") == request.flag for m in hits):
+                return Verdict.OK()
+
+        raise Verdict.CORRUPT("The flag is gone")
+
+
+# -- vuln 2: path traversal in the chat attachment download ------------------
+@checker.define_vuln('Flag id = {"names":[...]} of the round archived attachments; a flag is the content of its file')
+class AttachmentChecker(VulnChecker):
+    @staticmethod
+    def put(request: PutRequest) -> Verdict:
+        client = requests_with_retries()
+        files = _chain_from(request.flag_id, "files")
+
+        _, password, token = _register(client, request.hostname)
+        name, receipt = _attach_upload(client, request.hostname, token, request.flag, kind="archive")
+        if _attach_receipt(client, request.hostname, token, name, receipt) != request.flag:
+            raise Verdict.MUMBLE("Readback after put failed")
+
+        files.append({"name": name, "receipt": receipt})
+        public = json.dumps({"names": [f["name"] for f in files]})
+        private = json.dumps({"files": files})
+        return Verdict.OK_WITH_FLAG_ID(public, private)
+
+    @staticmethod
+    def get(request: GetRequest) -> Verdict:
+        client = requests_with_retries()
+        files = _chain_from(request.flag_id, "files")
+        if not files:
+            print(f"bad flag_id {request.flag_id!r}")
+            raise Verdict.CHECKER_ERROR("flag_id is not a wind-station chain")
+
+        _, _, token = _register(client, request.hostname)
+        for f in files:
+            if _attach_receipt(client, request.hostname, token, f["name"], f["receipt"]) == request.flag:
+                return Verdict.OK()
+
+        raise Verdict.CORRUPT("The flag is gone")
+
+
+# -- vuln 3: GET /api/{user_id}/tickets is authorized but not checked --------
+@checker.define_vuln('Flag id = {"user_ids":[...]} of the round observers; a flag is the text of its observer ticket')
+class TicketChecker(VulnChecker):
+    @staticmethod
+    def put(request: PutRequest) -> Verdict:
+        client = requests_with_retries()
+        entries = _chain_from(request.flag_id, "tickets")
+
+        user, password, token = _register(client, request.hostname)
+        ticket_id = _create_ticket(client, request.hostname, token, request.flag)
+        listed = _list_tickets(client, request.hostname, token)
+        if not any(t.get("id") == ticket_id and t.get("text") == request.flag
+                   for t in listed):
+            raise Verdict.MUMBLE("Readback after put failed")
+        profile = _observer_profile(client, request.hostname, token)
+        uid = profile.get("id")
+        if not isinstance(uid, int) or uid < 1:
+            raise Verdict.MUMBLE("Observer profile reports no observer id")
+
+        entries.append({"id": uid, "ticket": ticket_id, "user": user, "pass": password})
+        public = json.dumps({"user_ids": [e["id"] for e in entries]})
+        private = json.dumps({"tickets": entries})
+        return Verdict.OK_WITH_FLAG_ID(public, private)
+
+    @staticmethod
+    def get(request: GetRequest) -> Verdict:
+        client = requests_with_retries()
+        entries = _chain_from(request.flag_id, "tickets")
+        if not entries:
+            print(f"bad flag_id {request.flag_id!r}")
+            raise Verdict.CHECKER_ERROR("flag_id is not a wind-station chain")
+
+        for e in entries:
+            token = _login(client, request.hostname, e["user"], e["pass"])
+            if token is None:
+                continue
+            if any(t.get("text") == request.flag for t in
+                   _list_tickets(client, request.hostname, token)):
                 return Verdict.OK()
 
         raise Verdict.CORRUPT("The flag is gone")

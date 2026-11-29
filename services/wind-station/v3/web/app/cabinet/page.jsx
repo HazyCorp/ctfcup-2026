@@ -12,6 +12,7 @@ function toLogin() {
 export default function CabinetPage() {
   const [me, setMe] = useState(null);
   const [balance, setBalance] = useState(null);
+  const [profile, setProfile] = useState(null);
   const [context, setContext] = useState("");
   const [obs, setObs] = useState([]);
   const [tickets, setTickets] = useState([]);
@@ -52,6 +53,9 @@ export default function CabinetPage() {
         setMe(r.body.username);
         setBalance(r.body.balance);
         setContext(r.body.context);
+        api("/api/observers").then((p) => {
+          if (p.status === 200 && p.body) setProfile(p.body);
+        });
         loadObs();
         loadTickets();
       }
@@ -146,6 +150,11 @@ export default function CabinetPage() {
                 баланс · <a href="/billing">пополнить</a> · <a href="/tariffs">тарифы</a>
               </span>
             </div>
+            <p className="sub">
+              Карточка станции:{" "}
+              <b>{profile ? (profile.city || "город не указан") : "—"}</b>
+              {profile && ` · наблюдений: ${profile.observations}`}
+            </p>
             <h3>Новые наблюдения</h3>
             <form className="obsform" onSubmit={submitObservation}>
               <label className="wide">

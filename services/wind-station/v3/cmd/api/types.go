@@ -90,6 +90,15 @@ type loginOut struct {
 	Created   float64 `json:"created"`
 }
 
+type observerOut struct {
+	ID           int64   `json:"id"`
+	Username     string  `json:"username"`
+	Context      string  `json:"context"`
+	City         string  `json:"city,omitempty"`
+	Observations int64   `json:"observations"`
+	Created      float64 `json:"created"`
+}
+
 type adminTicketOut struct {
 	ID       int64      `json:"id"`
 	Username string     `json:"username"`

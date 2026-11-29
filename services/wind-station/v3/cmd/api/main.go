@@ -50,6 +50,9 @@ func main() {
 		log.Fatal(err)
 	}
 	a := &app{cfg: cfg, db: db, tickets: tickets, pay: pay, logs: logs}
+	if err := a.ensureAttachmentDirs(); err != nil {
+		log.Fatal(err)
+	}
 	a.initMinio()
 	a.initChat()
 
@@ -60,20 +63,25 @@ func main() {
 	mux.HandleFunc("POST /api/register", a.register)
 	mux.HandleFunc("POST /api/login", a.login)
 	mux.HandleFunc("GET /api/context", a.getContext)
+	mux.HandleFunc("GET /api/observers", a.observerProfile)
 	mux.HandleFunc("POST /api/context", a.setContext)
 	mux.HandleFunc("POST /api/observations", a.createObservation)
 	mux.HandleFunc("GET /api/observations", a.listObservations)
 	mux.HandleFunc("GET /api/feed", a.feed)
 	mux.HandleFunc("POST /api/tickets", a.createTicket)
 	mux.HandleFunc("GET /api/tickets", a.listTickets)
+	mux.HandleFunc("GET /api/{userID}/tickets", a.observerTickets)
 	mux.HandleFunc("POST /api/tickets/preview", a.previewTicket)
 	mux.HandleFunc("POST /api/tickets/{id}/reply", a.replyTicket)
 	mux.HandleFunc("POST /api/templates/preview", a.previewTemplate)
 	mux.HandleFunc("POST /api/uploads", a.uploadFile)
-	mux.HandleFunc("GET /api/uploads/{id}", a.downloadFile)
+	mux.HandleFunc("GET /api/uploads", a.downloadFile)
 	mux.HandleFunc("POST /api/chat/message", a.chatSend)
 	mux.HandleFunc("GET /api/chat/messages", a.chatList)
 	mux.HandleFunc("POST /api/chat/search", a.chatSearch)
+	mux.HandleFunc("POST /api/chat/attachments", a.chatAttachmentUpload)
+	mux.HandleFunc("GET /api/chat/attachments", a.chatAttachmentGet)
+	mux.HandleFunc("GET /api/chat/attachments/receipt", a.chatAttachmentReceipt)
 	mux.HandleFunc("GET /api/balance", a.getBalance)
 	mux.HandleFunc("GET /api/balance/history", a.balanceHistory)
 	mux.HandleFunc("POST /api/balance/topup", a.topupBalance)

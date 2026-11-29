@@ -99,7 +99,7 @@ func (a *app) uploadFile(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, 200, struct {
 		ID  string `json:"id"`
 		URL string `json:"url"`
-	}{ID: id, URL: "/api/uploads/" + id})
+	}{ID: id, URL: "/api/uploads?id=" + id})
 }
 
 func validUploadID(id string) bool {
@@ -123,7 +123,7 @@ func (a *app) downloadFile(w http.ResponseWriter, r *http.Request) {
 		httpx.Err(w, 503, "storage unavailable")
 		return
 	}
-	id := r.PathValue("id")
+	id := r.URL.Query().Get("id")
 	if !validUploadID(id) {
 		httpx.Err(w, 404, "not found")
 		return
