@@ -231,9 +231,9 @@ def _victims_public_json(victims):
 def check_service(request: CheckRequest) -> Verdict:
     client = requests_with_retries()
 
-    code, health = _req(client, request.hostname, "GET", "/healthz")
+    code, health = _req(client, request.hostname, "GET", "/health")
     if code != 200 or not isinstance(health, dict):
-        raise Verdict.MUMBLE("healthz is broken")
+        raise Verdict.MUMBLE("health is broken")
 
     user, password, token = _register(client, request.hostname)
     marker = "canary_" + random_string(20)

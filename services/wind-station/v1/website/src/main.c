@@ -39,7 +39,7 @@ static void handle(int fd)
         p_download(fd, r);
     else if (!strcmp(p, "/providers"))
         p_providers(fd, r);
-    else if (!strcmp(p, "/healthz"))
+    else if (!strcmp(p, "/health"))
         p_health(fd);
     else if (!strncmp(p, "/static/", 8))
         p_static(fd, p + 8);

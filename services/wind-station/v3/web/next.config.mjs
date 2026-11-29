@@ -7,7 +7,7 @@ const config = {
   async rewrites() {
     return [
       { source: "/api/:path*", destination: `${api}/api/:path*` },
-      { source: "/healthz", destination: `${api}/healthz` }
+      { source: "/health", destination: `${api}/health` }
     ];
   }
 };

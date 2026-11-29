@@ -33,6 +33,7 @@ All three vulns store per-round state in a chained flag_id (private list) so
 MULTIPLE FLAGS are supported; get(flag_id, flag) passes for any flag in the chain.
 """
 import json
+import secrets
 from urllib.parse import quote
 
 from gornilo import (
@@ -43,12 +44,28 @@ from gornilo import (
     Verdict,
     VulnChecker,
 )
-from gornilo.generators import random_password, random_string, random_username
 from gornilo.http_clients import requests_with_retries
 
 PORT = 8080
 
 checker = NewChecker()
+
+_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+
+# gornilo.generators ships data/*.txt but the git+wheel install drops package
+# data, so random_username() raises FileNotFoundError in the checksystem image.
+# Self-contained generators with the same alphabet shape instead.
+def random_string(n):
+    return "".join(secrets.choice(_ALPHABET) for _ in range(n))
+
+
+def random_username():
+    return "u_" + secrets.token_hex(5)
+
+
+def random_password():
+    return "p_" + secrets.token_hex(8)
 
 
 # -- service api helpers ----------------------------------------------------
