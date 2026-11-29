@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"windstation/internal/httpx"
+	"windstation/internal/store"
 )
 
 func (a *app) getContext(w http.ResponseWriter, r *http.Request) {
@@ -28,7 +29,9 @@ func (a *app) setContext(w http.ResponseWriter, r *http.Request) {
 		httpx.Err(w, 422, "context from 1 to 4096 characters")
 		return
 	}
-	if _, err := a.db.Exec(`UPDATE users SET context = $1 WHERE id = $2`, in.Context, u.ID); err != nil {
+	err := a.db.Model(&store.User{}).Where("id = ?", u.ID).
+		UpdateColumn("context", in.Context).Error
+	if err != nil {
 		httpx.Err(w, 500, "store error")
 		return
 	}
@@ -36,10 +39,10 @@ func (a *app) setContext(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) lookupContext(username string) (string, bool) {
-	var ctx string
-	err := a.db.QueryRow(`SELECT context FROM users WHERE username = $1`, username).Scan(&ctx)
+	var row store.User
+	err := a.db.Select("context").Where("username = ?", username).Take(&row).Error
 	if err != nil {
 		return "", false
 	}
-	return ctx, true
+	return row.Context, true
 }

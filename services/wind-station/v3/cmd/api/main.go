@@ -1,13 +1,13 @@
 package main
 
 import (
-	"database/sql"
 	"fmt"
 	"log"
 	"net/http"
 	"time"
 
 	"github.com/minio/minio-go/v7"
+	"gorm.io/gorm"
 
 	"windstation/gen/chatpb"
 	"windstation/internal/config"
@@ -17,10 +17,10 @@ import (
 
 type app struct {
 	cfg     config.Config
-	db      *sql.DB
-	tickets *sql.DB
-	pay     *sql.DB
-	logs    *sql.DB
+	db      *gorm.DB
+	tickets *gorm.DB
+	pay     *gorm.DB
+	logs    *gorm.DB
 	minio   *minio.Client
 	chat    chatpb.ChatServiceClient
 }

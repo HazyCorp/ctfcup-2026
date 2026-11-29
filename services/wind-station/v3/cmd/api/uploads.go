@@ -13,6 +13,7 @@ import (
 
 	"windstation/internal/httpx"
 	"windstation/internal/sec"
+	"windstation/internal/store"
 )
 
 const uploadsMaxBytes = 2 << 20
@@ -88,10 +89,9 @@ func (a *app) uploadFile(w http.ResponseWriter, r *http.Request) {
 		httpx.Err(w, 503, "storage unavailable")
 		return
 	}
-	_, err = a.db.Exec(
-		`INSERT INTO uploads (id, user_id, name, content_type, created) VALUES ($1, $2, $3, $4, $5)`,
-		id, u.ID, fh.Filename, contentType, nowF(),
-	)
+	err = a.db.Create(&store.Upload{
+		ID: id, UserID: u.ID, Name: fh.Filename, ContentType: contentType, Created: nowF(),
+	}).Error
 	if err != nil {
 		httpx.Err(w, 500, "store error")
 		return
@@ -128,14 +128,13 @@ func (a *app) downloadFile(w http.ResponseWriter, r *http.Request) {
 		httpx.Err(w, 404, "not found")
 		return
 	}
-	var ownerID int64
-	var contentType string
-	err := a.db.QueryRow(`SELECT user_id, content_type FROM uploads WHERE id = $1`, id).Scan(&ownerID, &contentType)
+	var row store.Upload
+	err := a.db.Select("user_id, content_type").Where("id = ?", id).Take(&row).Error
 	if err != nil {
 		httpx.Err(w, 404, "not found")
 		return
 	}
-	if ownerID != u.ID && !u.IsAdmin {
+	if row.UserID != u.ID && !u.IsAdmin {
 		httpx.Err(w, 403, "forbidden")
 		return
 	}
@@ -151,7 +150,7 @@ func (a *app) downloadFile(w http.ResponseWriter, r *http.Request) {
 		httpx.Err(w, 404, "not found")
 		return
 	}
-	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Type", row.ContentType)
 	w.Header().Set("Content-Disposition", "inline")
 	w.WriteHeader(200)
 	io.Copy(w, obj)

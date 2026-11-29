@@ -1,11 +1,13 @@
 package main
 
 import (
-	"database/sql"
 	"errors"
 	"net/http"
 
+	"gorm.io/gorm"
+
 	"windstation/internal/httpx"
+	"windstation/internal/store"
 )
 
 const (
@@ -16,9 +18,9 @@ const (
 var errInsufficient = errors.New("insufficient balance")
 
 func (a *app) balanceOf(userID int64) (int64, error) {
-	var balance int64
-	err := a.pay.QueryRow(`SELECT balance FROM users WHERE id = $1`, userID).Scan(&balance)
-	return balance, err
+	var row store.UserBalance
+	err := a.pay.Select("balance").Where("id = ?", userID).Take(&row).Error
+	return row.Balance, err
 }
 
 func (a *app) getBalance(w http.ResponseWriter, r *http.Request) {
@@ -66,54 +68,58 @@ func (a *app) topupBalance(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) postTransaction(userID int64, kind string, amount int64, note string) (int64, error) {
-	tx, err := a.pay.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
 	var balance int64
-	err = tx.QueryRow(`UPDATE users SET balance = balance + $1 WHERE id = $2 RETURNING balance`,
-		amount, userID).Scan(&balance)
-	if err != nil {
-		return 0, err
-	}
-	_, err = tx.Exec(`INSERT INTO transactions (user_id, kind, amount, note, created) VALUES ($1, $2, $3, $4, $5)`,
-		userID, kind, amount, note, nowF())
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	return balance, nil
+	err := a.pay.Transaction(func(tx *gorm.DB) error {
+		err := tx.Model(&store.UserBalance{}).Where("id = ?", userID).
+			UpdateColumn("balance", gorm.Expr("balance + ?", amount)).Error
+		if err != nil {
+			return err
+		}
+		err = tx.Create(&store.Transaction{
+			UserID: userID, Kind: kind, Amount: amount, Note: note, Created: nowF(),
+		}).Error
+		if err != nil {
+			return err
+		}
+		var row store.UserBalance
+		if err := tx.Select("balance").Where("id = ?", userID).Take(&row).Error; err != nil {
+			return err
+		}
+		balance = row.Balance
+		return nil
+	})
+	return balance, err
 }
 
 func (a *app) charge(userID int64, kind string, note string) (int64, error) {
 	cost := a.cfg.ChatCost
 	if cost <= 0 {
-		balance, err := a.balanceOf(userID)
-		return balance, err
+		return a.balanceOf(userID)
 	}
-	tx, err := a.pay.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
 	var balance int64
-	err = tx.QueryRow(`UPDATE users SET balance = balance - $1 WHERE id = $2 AND balance >= $1 RETURNING balance`,
-		cost, userID).Scan(&balance)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, errInsufficient
-	}
+	err := a.pay.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&store.UserBalance{}).Where("id = ? AND balance >= ?", userID, cost).
+			UpdateColumn("balance", gorm.Expr("balance - ?", cost))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errInsufficient
+		}
+		err := tx.Create(&store.Transaction{
+			UserID: userID, Kind: kind, Amount: -cost, Note: note, Created: nowF(),
+		}).Error
+		if err != nil {
+			return err
+		}
+		var row store.UserBalance
+		if err := tx.Select("balance").Where("id = ?", userID).Take(&row).Error; err != nil {
+			return err
+		}
+		balance = row.Balance
+		return nil
+	})
 	if err != nil {
-		return 0, err
-	}
-	_, err = tx.Exec(`INSERT INTO transactions (user_id, kind, amount, note, created) VALUES ($1, $2, $3, $4, $5)`,
-		userID, kind, -cost, note, nowF())
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return balance, nil
@@ -124,22 +130,17 @@ func (a *app) balanceHistory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := a.pay.Query(
-		`SELECT id, kind, amount, note, created FROM transactions WHERE user_id = $1 ORDER BY id DESC LIMIT $2`,
-		u.ID, historyLimit)
+	var rows []store.Transaction
+	err := a.pay.Where("user_id = ?", u.ID).Order("id DESC").Limit(historyLimit).
+		Find(&rows).Error
 	if err != nil {
 		httpx.Err(w, 500, "store error")
 		return
 	}
-	defer rows.Close()
-	list := []transactionOut{}
-	for rows.Next() {
-		var t transactionOut
-		if err := rows.Scan(&t.ID, &t.Kind, &t.Amount, &t.Note, &t.Created); err != nil {
-			httpx.Err(w, 500, "store error")
-			return
-		}
-		list = append(list, t)
+	list := make([]transactionOut, 0, len(rows))
+	for _, t := range rows {
+		list = append(list, transactionOut{ID: t.ID, Kind: t.Kind, Amount: t.Amount,
+			Note: t.Note, Created: t.Created})
 	}
 	balance, err := a.balanceOf(u.ID)
 	if err != nil {

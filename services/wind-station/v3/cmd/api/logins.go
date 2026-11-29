@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"log"
 	"net"
 	"net/http"
@@ -9,6 +8,7 @@ import (
 	"strings"
 
 	"windstation/internal/httpx"
+	"windstation/internal/store"
 )
 
 const (
@@ -40,17 +40,21 @@ func (a *app) logLogin(userID int64, username string, success bool, r *http.Requ
 	if len(agent) > maxUserAgent {
 		agent = agent[:maxUserAgent]
 	}
-	var uid any
-	if userID > 0 {
-		uid = userID
-	}
 	if len(username) > 64 {
 		username = username[:64]
 	}
-	_, err := a.logs.Exec(
-		`INSERT INTO login_log (user_id, username, success, ip, user_agent, created) VALUES ($1, $2, $3, $4, $5, $6)`,
-		uid, username, success, realIP(r), agent, nowF())
-	if err != nil {
+	entry := store.LoginLog{
+		Username:  username,
+		Success:   success,
+		IP:        realIP(r),
+		UserAgent: agent,
+		Created:   nowF(),
+	}
+	if userID > 0 {
+		id := userID
+		entry.UserID = &id
+	}
+	if err := a.logs.Create(&entry).Error; err != nil {
 		log.Printf("login log: %v", err)
 	}
 }
@@ -65,43 +69,30 @@ func (a *app) adminLogins(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	var rows *sql.Rows
-	var err error
+	query := a.logs.Model(&store.LoginLog{})
 	if v := r.URL.Query().Get("user_id"); v != "" {
 		uid, perr := strconv.ParseInt(v, 10, 64)
 		if perr != nil {
 			httpx.Err(w, 400, "bad user_id")
 			return
 		}
-		rows, err = a.logs.Query(
-			`SELECT id, user_id, username, success, ip, user_agent, created
-			 FROM login_log WHERE user_id = $1 ORDER BY id DESC LIMIT $2`, uid, limit)
-	} else {
-		rows, err = a.logs.Query(
-			`SELECT id, user_id, username, success, ip, user_agent, created
-			 FROM login_log ORDER BY id DESC LIMIT $1`, limit)
+		query = query.Where("user_id = ?", uid)
 	}
-	if err != nil {
+	var rows []store.LoginLog
+	if err := query.Order("id DESC").Limit(limit).Find(&rows).Error; err != nil {
 		httpx.Err(w, 500, "store error")
 		return
 	}
-	defer rows.Close()
-	list := []loginOut{}
-	for rows.Next() {
-		var l loginOut
-		var uid sql.NullInt64
-		if err := rows.Scan(&l.ID, &uid, &l.Username, &l.Success, &l.IP, &l.UserAgent, &l.Created); err != nil {
-			httpx.Err(w, 500, "store error")
-			return
+	list := make([]loginOut, 0, len(rows))
+	for _, l := range rows {
+		out := loginOut{
+			ID: l.ID, Username: l.Username, Success: l.Success,
+			IP: l.IP, UserAgent: l.UserAgent, Created: l.Created,
 		}
-		if uid.Valid {
-			l.UserID = uid.Int64
+		if l.UserID != nil {
+			out.UserID = *l.UserID
 		}
-		list = append(list, l)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.Err(w, 500, "store error")
-		return
+		list = append(list, out)
 	}
 	httpx.JSON(w, 200, list)
 }

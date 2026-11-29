@@ -1,33 +1,30 @@
 package main
 
 import (
-	"database/sql"
 	"net/http"
 
 	"windstation/internal/alerttpl"
 	"windstation/internal/httpx"
+	"windstation/internal/store"
 )
 
 func (a *app) templateData(u *userRow) alerttpl.Data {
-	data := alerttpl.Data{City: u.Username}
-	var obs observationIn
-	err := a.db.QueryRow(
-		`SELECT city, temperature, wind_speed, pressure, humidity, precipitation
-		 FROM observations WHERE user_id = $1 ORDER BY id DESC LIMIT 1`, u.ID,
-	).Scan(&obs.City, &obs.Temperature, &obs.WindSpeed, &obs.Pressure, &obs.Humidity, &obs.Precipitation)
-	if err == nil {
-		data = alerttpl.Data{
-			City:          obs.City,
-			Temperature:   obs.Temperature,
-			WindSpeed:     obs.WindSpeed,
-			Pressure:      obs.Pressure,
-			Humidity:      obs.Humidity,
-			Precipitation: obs.Precipitation,
-		}
-	} else if err != sql.ErrNoRows {
-		return alerttpl.Data{City: u.Username}
+	fallback := alerttpl.Data{City: u.Username}
+	var obs store.Observation
+	err := a.db.Model(&store.Observation{}).
+		Select("city, temperature, wind_speed, pressure, humidity, precipitation").
+		Where("user_id = ?", u.ID).Order("id DESC").Take(&obs).Error
+	if err != nil {
+		return fallback
 	}
-	return data
+	return alerttpl.Data{
+		City:          obs.City,
+		Temperature:   obs.Temperature,
+		WindSpeed:     obs.WindSpeed,
+		Pressure:      obs.Pressure,
+		Humidity:      obs.Humidity,
+		Precipitation: obs.Precipitation,
+	}
 }
 
 func (a *app) previewTemplate(w http.ResponseWriter, r *http.Request) {

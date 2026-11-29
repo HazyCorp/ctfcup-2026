@@ -6,135 +6,83 @@ import (
 	"log"
 	"time"
 
-	"github.com/lib/pq"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	"windstation/internal/sec"
 )
 
-var schema = []string{
-	`CREATE TABLE IF NOT EXISTS users (
-		id BIGSERIAL PRIMARY KEY,
-		username TEXT UNIQUE NOT NULL,
-		pass_hash TEXT NOT NULL,
-		salt TEXT NOT NULL,
-		context TEXT NOT NULL DEFAULT '',
-		is_admin BOOLEAN NOT NULL DEFAULT false,
-		created DOUBLE PRECISION NOT NULL DEFAULT 0
-	)`,
-	`CREATE TABLE IF NOT EXISTS sessions (
-		token TEXT PRIMARY KEY,
-		user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-		created DOUBLE PRECISION NOT NULL DEFAULT 0
-	)`,
-	`CREATE TABLE IF NOT EXISTS observations (
-		id BIGSERIAL PRIMARY KEY,
-		user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-		city TEXT NOT NULL DEFAULT '',
-		temperature DOUBLE PRECISION NOT NULL DEFAULT 0,
-		wind_speed DOUBLE PRECISION NOT NULL DEFAULT 0,
-		pressure DOUBLE PRECISION NOT NULL DEFAULT 0,
-		humidity DOUBLE PRECISION NOT NULL DEFAULT 0,
-		precipitation DOUBLE PRECISION NOT NULL DEFAULT 0,
-		created DOUBLE PRECISION NOT NULL DEFAULT 0
-	)`,
-	`CREATE TABLE IF NOT EXISTS uploads (
-		id TEXT PRIMARY KEY,
-		user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-		name TEXT NOT NULL DEFAULT '',
-		content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
-		created DOUBLE PRECISION NOT NULL DEFAULT 0
-	)`,
-	`CREATE TABLE IF NOT EXISTS tickets (
-		id BIGSERIAL PRIMARY KEY,
-		user_id BIGINT NOT NULL,
-		text TEXT NOT NULL,
-		created DOUBLE PRECISION NOT NULL DEFAULT 0
-	)`,
-	`CREATE TABLE IF NOT EXISTS ticket_replies (
-		id BIGSERIAL PRIMARY KEY,
-		ticket_id BIGINT NOT NULL,
-		text TEXT NOT NULL,
-		created DOUBLE PRECISION NOT NULL DEFAULT 0
-	)`,
+var gormConfig = &gorm.Config{
+	TranslateError: true,
+	Logger:         gormlogger.Default.LogMode(gormlogger.Silent),
 }
 
-var migrations = []string{
-	`ALTER TABLE observations ADD COLUMN IF NOT EXISTS city text NOT NULL DEFAULT ''`,
-	`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false`,
-}
-
-var roleSetup = []string{
-	`DO $$ BEGIN CREATE ROLE wind_app LOGIN PASSWORD 'wind_app'; EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
-	`DO $$ BEGIN CREATE ROLE wind_tickets LOGIN PASSWORD 'wind_tickets'; EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
-	`GRANT SELECT, INSERT, UPDATE, DELETE ON users, sessions, observations, uploads TO wind_app`,
-	`GRANT USAGE, SELECT ON SEQUENCE users_id_seq, observations_id_seq TO wind_app`,
-	`GRANT SELECT, INSERT ON tickets, ticket_replies TO wind_tickets`,
-	`GRANT USAGE, SELECT ON SEQUENCE tickets_id_seq, ticket_replies_id_seq TO wind_tickets`,
-}
-
-func Setup(setupDSN string) error {
-	db, err := openWithRetry(setupDSN, 60)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	for _, stmt := range append(append([]string{}, schema...), append(migrations, roleSetup...)...) {
-		if _, err := db.Exec(stmt); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func Open(dsn string) (*sql.DB, error) {
-	return openWithRetry(dsn, 60)
-}
-
-func openWithRetry(dsn string, attempts int) (*sql.DB, error) {
-	var db *sql.DB
+func Open(dsn string) (*gorm.DB, error) {
+	var db *gorm.DB
 	var err error
-	for i := 0; i < attempts; i++ {
-		db, err = sql.Open("postgres", dsn)
+	for i := 0; i < 60; i++ {
+		db, err = gorm.Open(postgres.Open(dsn), gormConfig)
 		if err == nil {
-			db.SetMaxOpenConns(8)
-			err = db.Ping()
+			var inner *sql.DB
+			inner, err = db.DB()
+			if err == nil {
+				inner.SetMaxOpenConns(8)
+				err = inner.Ping()
+			}
 			if err == nil {
 				return db, nil
 			}
-			db.Close()
 		}
 		time.Sleep(2 * time.Second)
 	}
 	return nil, err
 }
 
-func SeedAdmin(db *sql.DB, user, password string) error {
+func Setup(setupDSN string) error {
+	db, err := Open(setupDSN)
+	if err != nil {
+		return err
+	}
+	if err := db.AutoMigrate(Models()...); err != nil {
+		return err
+	}
+	for _, stmt := range append(append([]string{}, constraints...), roleSetup...) {
+		if err := db.Exec(stmt).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func SeedAdmin(db *gorm.DB, user, password string) error {
 	if user == "" || password == "" {
 		return nil
 	}
-	var id int64
-	var isAdmin bool
-	err := db.QueryRow(`SELECT id, is_admin FROM users WHERE username = $1`, user).Scan(&id, &isAdmin)
-	if errors.Is(err, sql.ErrNoRows) {
+	var found User
+	err := db.Select("id", "is_admin").Where("username = ?", user).Take(&found).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		salt := sec.NewSalt()
-		_, err = db.Exec(
-			`INSERT INTO users (username, pass_hash, salt, context, is_admin, created) VALUES ($1, $2, $3, $4, true, $5)`,
-			user, sec.HashPassword(password, salt), salt, sec.NewContext(), float64(time.Now().Unix()),
-		)
-		return err
+		return db.Create(&User{
+			Username: user,
+			PassHash: sec.HashPassword(password, salt),
+			Salt:     salt,
+			Context:  sec.NewContext(),
+			IsAdmin:  true,
+			Created:  float64(time.Now().Unix()),
+		}).Error
 	}
 	if err != nil {
 		return err
 	}
-	if !isAdmin {
-		_, err = db.Exec(`UPDATE users SET is_admin = true WHERE id = $1`, id)
+	if !found.IsAdmin {
+		return db.Model(&User{}).Where("id = ?", found.ID).UpdateColumn("is_admin", true).Error
 	}
-	return err
+	return nil
 }
 
 func IsUnique(err error) bool {
-	var pe *pq.Error
-	return errors.As(err, &pe) && pe.Code == "23505"
+	return errors.Is(err, gorm.ErrDuplicatedKey)
 }
 
 func LogSetupError(err error) {

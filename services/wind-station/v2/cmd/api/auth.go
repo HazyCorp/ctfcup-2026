@@ -19,11 +19,11 @@ func (a *app) currentUser(r *http.Request) (*userRow, bool) {
 		return nil, false
 	}
 	var u userRow
-	err := a.db.QueryRow(
-		`SELECT u.id, u.username, u.context, u.is_admin
-		 FROM users u JOIN sessions s ON s.user_id = u.id
-		 WHERE s.token = $1`, token,
-	).Scan(&u.ID, &u.Username, &u.Context, &u.IsAdmin)
+	err := a.db.Table("users u").
+		Select("u.id, u.username, u.context, u.is_admin").
+		Joins("JOIN sessions s ON s.user_id = u.id").
+		Where("s.token = ?", token).
+		Take(&u).Error
 	if err != nil {
 		return nil, false
 	}
@@ -51,6 +51,12 @@ func (a *app) requireAdmin(w http.ResponseWriter, r *http.Request) (*userRow, bo
 	return u, true
 }
 
+func (a *app) newSession(userID int64) (string, error) {
+	token := sec.NewToken()
+	err := a.db.Create(&store.Session{Token: token, UserID: userID, Created: nowF()}).Error
+	return token, err
+}
+
 func (a *app) register(w http.ResponseWriter, r *http.Request) {
 	var in credentialsIn
 	if err := httpx.Decode(w, r, &in); err != nil {
@@ -62,22 +68,23 @@ func (a *app) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	salt := sec.NewSalt()
-	var id int64
-	err := a.db.QueryRow(
-		`INSERT INTO users (username, pass_hash, salt, context, is_admin, created)
-		 VALUES ($1, $2, $3, $4, false, $5) RETURNING id`,
-		in.Username, sec.HashPassword(in.Password, salt), salt, sec.NewContext(), nowF(),
-	).Scan(&id)
-	if store.IsUnique(err) {
-		httpx.Err(w, 409, "username taken")
-		return
+	user := store.User{
+		Username: in.Username,
+		PassHash: sec.HashPassword(in.Password, salt),
+		Salt:     salt,
+		Context:  sec.NewContext(),
+		Created:  nowF(),
 	}
-	if err != nil {
+	if err := a.db.Create(&user).Error; err != nil {
+		if store.IsUnique(err) {
+			httpx.Err(w, 409, "username taken")
+			return
+		}
 		httpx.Err(w, 500, "store error")
 		return
 	}
-	token := sec.NewToken()
-	if _, err := a.db.Exec(`INSERT INTO sessions (token, user_id, created) VALUES ($1, $2, $3)`, token, id, nowF()); err != nil {
+	token, err := a.newSession(user.ID)
+	if err != nil {
 		httpx.Err(w, 500, "store error")
 		return
 	}
@@ -90,29 +97,25 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 		httpx.Err(w, 400, "bad json")
 		return
 	}
-	var id int64
-	var passHash string
-	var salt string
-	var isAdmin bool
-	err := a.db.QueryRow(
-		`SELECT id, pass_hash, salt, is_admin FROM users WHERE username = $1`, in.Username,
-	).Scan(&id, &passHash, &salt, &isAdmin)
+	var existing store.User
+	err := a.db.Select("id, pass_hash, salt, is_admin").
+		Where("username = ?", in.Username).Take(&existing).Error
 	if err != nil {
-		salt = sec.NewSalt()
+		salt := sec.NewSalt()
 		sec.HashPassword(in.Password, salt)
 		httpx.Err(w, 401, "invalid credentials")
 		return
 	}
-	if !sec.Equal(passHash, sec.HashPassword(in.Password, salt)) {
+	if !sec.Equal(existing.PassHash, sec.HashPassword(in.Password, existing.Salt)) {
 		httpx.Err(w, 401, "invalid credentials")
 		return
 	}
-	token := sec.NewToken()
-	if _, err := a.db.Exec(`INSERT INTO sessions (token, user_id, created) VALUES ($1, $2, $3)`, token, id, nowF()); err != nil {
+	token, err := a.newSession(existing.ID)
+	if err != nil {
 		httpx.Err(w, 500, "store error")
 		return
 	}
-	httpx.JSON(w, 200, tokenOut{Token: token, IsAdmin: isAdmin})
+	httpx.JSON(w, 200, tokenOut{Token: token, IsAdmin: existing.IsAdmin})
 }
 
 func (a *app) internalVerify(w http.ResponseWriter, r *http.Request) {
@@ -126,11 +129,11 @@ func (a *app) internalVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var u userRow
-	err := a.db.QueryRow(
-		`SELECT u.id, u.username, u.context, u.is_admin
-		 FROM users u JOIN sessions s ON s.user_id = u.id
-		 WHERE s.token = $1`, token,
-	).Scan(&u.ID, &u.Username, &u.Context, &u.IsAdmin)
+	err := a.db.Table("users u").
+		Select("u.id, u.username, u.context, u.is_admin").
+		Joins("JOIN sessions s ON s.user_id = u.id").
+		Where("s.token = ?", token).
+		Take(&u).Error
 	if err != nil {
 		httpx.Err(w, 401, "auth required")
 		return
