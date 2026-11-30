@@ -1,0 +1,2 @@
+# No third-party dependencies: exploit.py and the test exploits use only the
+# Python standard library.

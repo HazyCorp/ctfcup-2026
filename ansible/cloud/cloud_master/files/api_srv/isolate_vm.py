@@ -8,16 +8,14 @@ import time
 import os
 import traceback
 
-import do_api
-from do_tokens import DO_TOKENS
-from cloud_common import (log_progress, call_unitl_zero_exit, get_cloud_name,
-                          SSH_OPTS, SSH_DO_OPTS, # ROUTER_HOST, SSH_YA_OPTS
-                          )
+import ya_api
+import ya_cloud
+from cloud_common import call_unitl_zero_exit, get_router_name, SSH_ROUTER_OPTS
 
 TEAM = int(sys.argv[1])
 VMNUM = int(sys.argv[2])
 
-ROUTER_VM_NAME = "team%d-router" % TEAM
+ROUTER_VM_NAME = get_router_name(TEAM)
 
 def log_stderr(*params):
     print("Team %d:" % TEAM, *params, file=sys.stderr)
@@ -33,19 +31,14 @@ def main():
     open_state = open("db/team%d/serv%d_open_state" % (TEAM, VMNUM)).read().strip()
 
     if open_state == "OPEN":
-        cloud_name = get_cloud_name(TEAM)
-        if not cloud_name:
-            log_stderr("no cloud_name, exiting")
-            return 1
-        token = DO_TOKENS[cloud_name]
-
-        ip = do_api.get_ip_by_vmname(token, ROUTER_VM_NAME)
+        router = ya_cloud.find_one(ROUTER_VM_NAME)
+        ip = ya_api.public_ip(router) if router else None
         if ip is None:
             log_stderr("no ip, exiting")
             return 1
 
         cmd = ["iptables -A FORWARD -i game -d 10.%d.%d.%d -j DROP" % (60+TEAM//256, TEAM%256, VMNUM)]
-        ret = call_unitl_zero_exit(["ssh"] + SSH_DO_OPTS + [ip] + cmd)
+        ret = call_unitl_zero_exit(["ssh"] + SSH_ROUTER_OPTS + [ip] + cmd)
         if not ret:
             log_stderr("iptables error")
             return 1

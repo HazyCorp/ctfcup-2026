@@ -2,3 +2,5 @@ db
 slots
 do_tokens.py
 do_deploy_key
+ya_key.json
+.ya_iam_token.*

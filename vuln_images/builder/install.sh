@@ -6,8 +6,9 @@
 #
 # Result:
 #   builder                    system user that runs packer (no login)
-#   /etc/ctf-builder/do_token  DigitalOcean token, root:builder 0640 — put it there yourself
-#   /opt/ctf-builder/          packer template + guard, root-owned (never taken from CI)
+#   /etc/ctf-builder/ya_key.json  key of the builder's Yandex Cloud service account, root:builder 0640 —
+#                                 put it there yourself (yc iam key create --service-account-name ... --output)
+#   /opt/ctf-builder/          packer templates (service image, router/) + guard, root-owned (never taken from CI)
 #   /usr/local/sbin/build-image  the wrapper
 #   /etc/sudoers.d/ctf-builder   the runner user may run only the wrapper, as builder
 set -euo pipefail
@@ -20,7 +21,8 @@ TOKEN_DIR=/etc/ctf-builder
 TEMPLATE_DIR=/opt/ctf-builder
 
 [ "$(id -u)" -eq 0 ] || { echo "install.sh: run as root" >&2; exit 1; }
-for f in image.pkr.hcl check_service_dir.sh digital_ocean_specific_setup.sh \
+for f in image.pkr.hcl yandex.auto.pkrvars.hcl check_service_dir.sh check_docker_images.sh yandex_cloud_specific_setup.sh \
+         router/router.pkr.hcl \
          service-boot/ctf-service@.service builder/build-image; do
     [ -f "$SRC/$f" ] || { echo "install.sh: missing $SRC/$f" >&2; exit 1; }
 done
@@ -33,15 +35,17 @@ install -d -m 0700 -o "$BUILDER" -g "$BUILDER" "$BUILDER_HOME" "$BUILDER_HOME/wo
 
 echo "== token dir $TOKEN_DIR =="
 install -d -m 0750 -o root -g "$BUILDER" "$TOKEN_DIR"
-if [ -f "$TOKEN_DIR/do_token" ]; then
-    chown root:"$BUILDER" "$TOKEN_DIR/do_token"
-    chmod 0640 "$TOKEN_DIR/do_token"
+if [ -f "$TOKEN_DIR/ya_key.json" ]; then
+    chown root:"$BUILDER" "$TOKEN_DIR/ya_key.json"
+    chmod 0640 "$TOKEN_DIR/ya_key.json"
 fi
 
 echo "== template $TEMPLATE_DIR =="
-install -d -m 0755 -o root -g root "$TEMPLATE_DIR" "$TEMPLATE_DIR/service-boot"
-install -m 0644 -o root -g root "$SRC/image.pkr.hcl" "$TEMPLATE_DIR/"
-install -m 0755 -o root -g root "$SRC/check_service_dir.sh" "$SRC/digital_ocean_specific_setup.sh" "$TEMPLATE_DIR/"
+install -d -m 0755 -o root -g root "$TEMPLATE_DIR" "$TEMPLATE_DIR/service-boot" "$TEMPLATE_DIR/router"
+install -m 0644 -o root -g root "$SRC/image.pkr.hcl" "$SRC/yandex.auto.pkrvars.hcl" "$TEMPLATE_DIR/"
+install -m 0644 -o root -g root "$SRC/router/router.pkr.hcl" "$TEMPLATE_DIR/router/"
+install -m 0755 -o root -g root "$SRC/check_service_dir.sh" "$SRC/check_docker_images.sh" "$SRC/yandex_cloud_specific_setup.sh" "$TEMPLATE_DIR/"
+rm -f "$TEMPLATE_DIR/digital_ocean_specific_setup.sh"   # of the DigitalOcean template
 install -m 0644 -o root -g root "$SRC/service-boot/ctf-service@.service" "$TEMPLATE_DIR/service-boot/"
 
 echo "== wrapper /usr/local/sbin/build-image =="
@@ -59,8 +63,8 @@ echo "== packer plugins for $BUILDER =="
 sudo -u "$BUILDER" -H env CHECKPOINT_DISABLE=1 bash -c "cd '$TEMPLATE_DIR' && packer init image.pkr.hcl"
 
 echo
-if [ -s "$TOKEN_DIR/do_token" ]; then
-    echo "install.sh: done, token present"
+if [ -s "$TOKEN_DIR/ya_key.json" ]; then
+    echo "install.sh: done, key present"
 else
-    echo "install.sh: done; NO TOKEN YET — put it into $TOKEN_DIR/do_token (root:$BUILDER 0640)"
+    echo "install.sh: done; NO KEY YET — put it into $TOKEN_DIR/ya_key.json (root:$BUILDER 0640)"
 fi

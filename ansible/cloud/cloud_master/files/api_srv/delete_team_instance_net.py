@@ -1,29 +1,28 @@
 #!/usr/bin/python3
 # Developed by Alexander Bersenev from Hackerdom team, bay@hackerdom.ru
 
-"""Delete the router do instance and the vpc for team. The vm image is not deleted,
-but the vpc can be deleted only without vms, so delete them first (delete_team_instance_vm.py)
+"""Delete the router and the network of the team (subnets, routes, security groups) and its DNS record. The
+network can be deleted only without vms, so delete them first (delete_team_instance_vm.py)
 
 Recomended to be used by cloud administrators only
 """
 
+import os
 import sys
 import time
-import os
 import traceback
 
-import do_api
-from do_settings import DOMAIN, CLOUD_FOR_DNS
+import do_dns
+import ya_api
+import ya_cloud
+from cloud_common import get_router_name
 from do_tokens import DO_TOKENS
-from cloud_common import (# get_cloud_ip,
-                          log_progress, call_unitl_zero_exit, get_cloud_name,
-                          # untake_cloud_ip, SSH_OPTS, SSH_DO_OPTS, SSH_YA_OPTS,
-                          )
-
+from ya_settings import CLOUD_FOR_DNS, DOMAIN
 
 TEAM = int(sys.argv[1])
-VM_NAME = "team%d-router" % TEAM
+VM_NAME = get_router_name(TEAM)
 DNS_NAME = "team%d" % TEAM
+
 
 def log_stderr(*params):
     print("Team %d:" % TEAM, *params, file=sys.stderr)
@@ -36,45 +35,16 @@ def main():
         return 1
 
     net_state = open("db/team%d/net_deploy_state" % TEAM).read().strip()
-
-    cloud_name = get_cloud_name(TEAM)
-    if not cloud_name:
-        log_stderr("no cloud_name, exiting")
-        return 1
-
-    token = DO_TOKENS[cloud_name]
     dns_token = DO_TOKENS[CLOUD_FOR_DNS]
 
-    droplet_id = None
-    if net_state == "READY":
-        # cloud_ip = get_cloud_ip(TEAM)
-        # if not cloud_ip:
-        #     log_stderr("no cloud ip, exiting")
-        #     return 1
-
-        # cmd = ["sudo", "/cloud/scripts/remove_intra_vpn.sh", str(TEAM)]
-        # ret = call_unitl_zero_exit(["ssh"] + SSH_YA_OPTS +
-        #                            [cloud_ip] + cmd)
-        # if not ret:
-        #     log_stderr("remove team intra vpn failed")
-        #     return 1
-
-        net_state = "DO_DEPLOYED"
-        open("db/team%d/net_deploy_state" % TEAM, "w").write(net_state)
-
-    if net_state == "DO_DEPLOYED":
-        net_state = "DNS_REGISTERED"
-        open("db/team%d/net_deploy_state" % TEAM, "w").write(net_state)
-
-    if net_state == "DNS_REGISTERED":
-        domain_ids = do_api.get_domain_ids_by_hostname(
-            dns_token, DNS_NAME, DOMAIN, print_warning_on_fail=True)
+    if net_state in ("READY", "DO_DEPLOYED", "DNS_REGISTERED"):
+        domain_ids = do_dns.get_domain_ids_by_hostname(dns_token, DNS_NAME, DOMAIN, print_warning_on_fail=True)
         if domain_ids is None:
             log_stderr("failed to get domain ids, exiting")
             return 1
 
         for domain_id in domain_ids:
-            if not do_api.delete_domain_record(dns_token, domain_id, DOMAIN):
+            if not do_dns.delete_domain_record(dns_token, domain_id, DOMAIN):
                 log_stderr("failed to delete domain %d, exiting" % domain_id)
                 return 1
 
@@ -82,41 +52,18 @@ def main():
         open("db/team%d/net_deploy_state" % TEAM, "w").write(net_state)
 
     if net_state == "DO_LAUNCHED":
-        do_ids = do_api.get_ids_by_vmname(token, VM_NAME)
-
-        if do_ids is None:
-            log_stderr("failed to get vm ids, exiting")
-            return 1
-
-        if len(do_ids) > 1:
-            log_stderr("warinig: more than 1 droplet to be deleted")
-
-        for do_id in do_ids:
-            if not do_api.delete_vm_by_id(token, do_id):
-                log_stderr("failed to delete droplet %d, exiting" % do_id)
-                return 1
+        for vm in ya_api.find_instances(VM_NAME):
+            ya_api.delete_instance(vm["id"])
 
         net_state = "NOT_STARTED"
         open("db/team%d/net_deploy_state" % TEAM, "w").write(net_state)
 
     if net_state == "NOT_STARTED":
-        # image_state = open("db/team%d/image_deploy_state" % TEAM).read().strip()
-        # if image_state == "NOT_STARTED":
-        #     log_stderr("returning slot to cloud")
-            # untake_cloud_ip(TEAM)
-
-        # a new vpc gives addresses from the beginning: router .2, vms .3, .4, ...
-        vpcs = do_api.get_all_vpcs(token)
-        if vpcs is None:
-            log_stderr("failed to get vpcs, exiting")
+        left = [vm["name"] for vm in ya_api.list_instances() if vm.get("labels", {}).get("team") == str(TEAM)]
+        if left:
+            log_stderr("the network still has vms, delete them first:", " ".join(left))
             return 1
-
-        for vpc in vpcs.values():
-            if vpc["name"] != "team%d" % TEAM:
-                continue
-            if not do_api.delete_vpc(token, vpc["id"]):
-                log_stderr("failed to delete vpc %s, delete vms of the team first" % vpc["id"])
-                return 1
+        ya_cloud.delete_team_network(TEAM)
         return 0
     return 1
 

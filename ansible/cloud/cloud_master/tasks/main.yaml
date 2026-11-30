@@ -9,6 +9,14 @@
 - name: install python requests
   apt: name=python3-requests state=latest
 
+# Yandex Cloud: the IAM token is signed from the service account key (PyJWT, PS256)
+- name: install python jwt
+  apt:
+    name:
+      - python3-jwt
+      - python3-cryptography
+    state: present
+
 - name: create users
   user: name=cloud shell=/bin/bash
 
@@ -79,6 +87,7 @@
       - "--chown=root:root"
       - "--exclude=db/"
       - "--exclude=do_deploy_key"
+      - "--exclude=ya_key.json"
       - "--exclude=db_init_state_prod/"
       - "--exclude=*.py"
 
@@ -101,8 +110,11 @@
       - "--chmod=D0700,F0600"
       - "--chown=cloud:cloud"
 
+# secrets, only on the cloud master: the deploy key of the routers, the DNS token of DigitalOcean, the key of the
+# Yandex Cloud service account (yc iam key create --service-account-name <sa> --output ya_key.json)
 - name: copy keys
   copy: src=api_srv/{{item}} dest=/cloud/backend/ mode=0600 owner=cloud group=cloud
   with_items:
     - do_deploy_key
     - do_tokens.py
+    - ya_key.json

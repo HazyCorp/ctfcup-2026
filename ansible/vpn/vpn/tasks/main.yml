@@ -105,6 +105,13 @@
   copy: src=dump/dump.service dest=/etc/systemd/system/dump.service
   notify: enable and restart dump
 
+# Ubuntu's AppArmor profile of tcpdump does not let -z run the rotation script
+- name: allow tcpdump to run the dump rotation (AppArmor)
+  copy: src=dump/apparmor-tcpdump dest=/etc/apparmor.d/local/usr.bin.tcpdump mode=0644
+  notify:
+    - reload apparmor tcpdump
+    - enable and restart dump
+
 - name: copy connectmon systemd service
   copy: src=connectmon/connectmon.service dest=/etc/systemd/system/connectmon.service
   notify: enable and restart connectmon

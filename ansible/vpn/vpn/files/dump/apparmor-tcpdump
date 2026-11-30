@@ -1,0 +1,4 @@
+# ansible/vpn: tcpdump -z runs /home/dump/rotate_dump.sh for every finished capture file (rename by time + gzip).
+# The stock Ubuntu profile allows only gzip/bzip2 there: without this the rotation fails ("Permission denied"), files
+# keep the names dump, dump1, ... and a restart of the dump service overwrites them.
+/home/dump/rotate_dump.sh Ux,

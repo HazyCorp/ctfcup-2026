@@ -1,4 +1,23 @@
 __pycache__/
+
+*.py[cod]
+.venv/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.pi/
+.DS_Store
+*.db
+*.sqlite*
+*.log
+.env
+.env.*
+!.env.example
+
 node_modules/
 .next/
 dist/
+
+# Migrated local workflow and working documentation
+/.local/
+/Makefile

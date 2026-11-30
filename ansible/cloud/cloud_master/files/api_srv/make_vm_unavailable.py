@@ -1,25 +1,21 @@
 #!/usr/bin/python3
 # Developed by Alexander Bersenev from Hackerdom team, bay@hackerdom.ru
 
-"""Isolates vm from all participants. Implemented as setting a tag in DO
-with rules added to cloud. Indended to run by orgs"""
+"""Isolates vm from all participants: the security group of the VM becomes the default group of the network
+(nothing in) instead of the group of the team, in one operation. Intended to run by orgs."""
 
+import os
 import sys
 import time
-import os
 import traceback
 
-import do_api
-from do_tokens import DO_TOKENS
-from cloud_common import (log_progress, call_unitl_zero_exit, get_cloud_name,
-                          get_image_name,
-                          get_service_name_by_num, SSH_OPTS, # SSH_YA_OPTS
-                         )
+import ya_api
+import ya_cloud
+from cloud_common import get_image_name
 
 TEAM = int(sys.argv[1])
 VMNUM = int(sys.argv[2])
 
-# ROUTER_VM_NAME = "team%d-router" % TEAM
 
 def log_stderr(*params):
     print("Team %d:" % TEAM, *params, file=sys.stderr)
@@ -27,33 +23,26 @@ def log_stderr(*params):
 
 def main():
     net_state = open("db/team%d/net_deploy_state" % TEAM).read().strip()
-
     if net_state != "READY":
         log_stderr("the network state should be READY")
         return 1
 
-    image_state = open("db/team%d/serv%s_image_deploy_state" % (TEAM, VMNUM)).read().strip()
+    image_state = open("db/team%d/serv%d_image_deploy_state" % (TEAM, VMNUM)).read().strip()
     if image_state != "RUNNING":
         log_stderr("the image state should be RUNNING")
         return 1
 
-    cloud_name = get_cloud_name(TEAM)
-    if not cloud_name:
-        log_stderr("no cloud_name, exiting")
-        return 1
-    token = DO_TOKENS[cloud_name]
-
-    if not do_api.remove_tag_by_vmname(token, get_image_name(TEAM, VMNUM), "team-image"):
-        log_stderr("failed to remove tag team-image-closed from droplet")
+    vms = ya_api.find_instances(get_image_name(TEAM, VMNUM))
+    _, sg = ya_cloud.team_groups(TEAM)            # the closed one
+    if not vms or not sg:
+        log_stderr("no vm or no security group")
         return 1
 
-    if not do_api.add_tag_by_vmname(token, get_image_name(TEAM, VMNUM), "team-image-closed"):
-        log_stderr("failed to add tag team-image to droplet")
-        return 1
-
+    ya_api.set_security_groups(vms[0]["id"], 0, [sg])
 
     print("msg: OK")
     return 0
+
 
 if __name__ == "__main__":
     sys.stdout = os.fdopen(1, 'w', 1)

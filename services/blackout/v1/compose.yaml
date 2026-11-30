@@ -1,0 +1,175 @@
+name: grid-dispatch
+
+x-logging: &bounded-logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
+# bootstrap-secrets creates each subdirectory before its consumers start.
+x-secret-view: &secret-view
+  type: volume
+  source: app-secrets
+  target: /run/portal-secrets
+  read_only: true
+
+x-app: &app
+  image: grid-dispatch-portal:local
+  pull_policy: never
+  init: true
+  environment: &app-env
+    SECRETS_DIR: /run/portal-secrets
+    DATABASE_URL: jdbc:postgresql://postgres:5432/portal
+    DATABASE_USER: portal
+    PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+    # Enable instrumentation with PORTAL_JAVA_AGENT=-javaagent:/app/opentelemetry-javaagent.jar.
+    JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=50.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 ${PORTAL_JAVA_AGENT:-}'
+    PORTAL_PASSWORD_SCHEME: ${PORTAL_PASSWORD_SCHEME:-pbkdf2-sha256-v2}
+    PORTAL_BCRYPT_COST: ${PORTAL_BCRYPT_COST:-10}
+    OTEL_SERVICE_NAME: portal
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4318
+    OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+    OTEL_TRACES_SAMPLER: parentbased_traceidratio
+    OTEL_TRACES_SAMPLER_ARG: '0.1'
+    OTEL_JAVAAGENT_LOGGING: none
+    OTEL_LOGS_EXPORTER: none
+    OTEL_METRICS_EXPORTER: none
+  networks: [portal]
+  mem_limit: 768m
+  cpus: 1.0
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '3'
+
+services:
+  bootstrap-secrets:
+    <<: *app
+    build:
+      context: .
+      target: runtime
+    user: '0:0'
+    command: [bootstrap-secrets]
+    restart: 'no'
+    environment:
+      <<: *app-env
+      PORTAL_CHOWN_SECRETS: 'true'
+      OIDC_SECRETS_DIR: /run/portal-secrets/signing
+      OTEL_SDK_DISABLED: 'true'
+      JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8'
+    volumes:
+      - app-secrets:/run/portal-secrets
+      - postgres-secrets:/run/postgres-secrets:ro
+      - infra-secrets:/run/infra-secrets:ro
+
+  postgres:
+    image: postgres:17.12-alpine@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7
+    restart: unless-stopped
+    depends_on:
+      bootstrap-secrets:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/postgres-secrets/postgres-password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    command: [postgres, -c, max_connections=150, -c, shared_buffers=256MB, -c, autovacuum_naptime=5s, -c, max_wal_size=1GB, -c, log_statement=none, -c, log_min_error_statement=panic]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - <<: *secret-view
+        target: /run/postgres-secrets
+        volume: {subpath: views/postgres, nocopy: true}
+    networks: [portal]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U postgres -d postgres']
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+    mem_limit: 1g
+    cpus: ${PORTAL_POSTGRES_CPUS:-2.5}
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+  bootstrap-database:
+    <<: *app
+    command: [bootstrap-database]
+    environment:
+      <<: *app-env
+      POSTGRES_SECRETS_DIR: /run/portal-secrets
+      INFRA_SECRETS_DIR: /run/portal-secrets
+      OTEL_SDK_DISABLED: 'true'
+      JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8'
+    restart: 'no'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - <<: *secret-view
+        volume: {subpath: views/database, nocopy: true}
+
+  bootstrap-seed:
+    <<: *app
+    command: [bootstrap-seed]
+    environment:
+      <<: *app-env
+      DEMO_SECRETS_DIR: /run/portal-operator
+      OTEL_SDK_DISABLED: 'true'
+      JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8'
+    volumes:
+      - <<: *secret-view
+        volume: {subpath: views/seed, nocopy: true}
+      - <<: *secret-view
+        target: /run/portal-operator
+        read_only: false
+        volume: {subpath: operator, nocopy: true}
+    restart: 'no'
+    depends_on:
+      bootstrap-database:
+        condition: service_completed_successfully
+
+  api:
+    <<: *app
+    cpus: ${PORTAL_API_CPUS:-3.0}
+    mem_limit: 1g
+    command: [run-api]
+    environment:
+      <<: *app-env
+      DATABASE_USER: portal_api
+      OIDC_SECRETS_DIR: /run/portal-signing
+      PORTAL_LOG_DIR: /var/log/portal
+      OTEL_SERVICE_NAME: portal-api
+      JAVA_TOOL_OPTIONS: '-Xmx384m -Xss512k -XX:ReservedCodeCacheSize=192m -XX:CompileThresholdScaling=0.03 -XX:CICompilerCount=2 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 ${PORTAL_JAVA_AGENT:-}'
+      DATABASE_POOL_SIZE: ${PORTAL_API_DB_POOL_SIZE:-16}
+    volumes:
+      - api-logs:/var/log/portal
+      - <<: *secret-view
+        volume: {subpath: views/api, nocopy: true}
+      - <<: *secret-view
+        target: /run/portal-signing
+        volume: {subpath: signing, nocopy: true}
+    restart: unless-stopped
+    depends_on:
+      bootstrap-secrets:
+        condition: service_completed_successfully
+    ports:
+      - '${PORTAL_BIND:-127.0.0.1}:${PORTAL_PORT:-8080}:8080'
+    healthcheck:
+      test: [CMD, make, --no-print-directory, healthcheck]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 15m
+      start_interval: 10s
+
+volumes:
+  app-secrets:
+  postgres-secrets:
+  postgres-data:
+  infra-secrets:
+  api-logs:
+
+networks:
+  portal:

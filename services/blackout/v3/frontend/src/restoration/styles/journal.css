@@ -1,0 +1,42 @@
+.restore-report-facts {
+  grid-template-columns: repeat(3, 1fr);
+  border-block: 1px solid var(--line);
+  padding-block: 22px;
+}
+
+.restore-journal-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 40px;
+}
+
+.restore-journal-layout .timeline h3 {
+  margin: 8px 0 5px;
+  font-size: 16px;
+}
+
+.restore-journal-layout .timeline p {
+  font-size: 14px;
+}
+
+.restore-approval-log {
+  padding-left: 24px;
+  border-left: 1px solid var(--line);
+}
+
+.restore-approval-log article {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+
+.restore-approval-log small {
+  display: block;
+  color: #5b7484;
+  font-size: 12px;
+}
+
+.restore-approval-log p {
+  margin: 8px 0;
+  font-size: 14px;
+  line-height: 1.5;
+}

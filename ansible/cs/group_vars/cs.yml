@@ -28,7 +28,7 @@ cs_score_user: score
 cs_score_pass: "{{ lookup('ansible.builtin.password', playbook_dir + '/credentials/score_pass', length=24, chars=['ascii_letters', 'digits']) }}"
 # periods of the game in UTC, empty — endless game (for tests), for example:
 # cs_time: [["2026-12-05 09:00:00", "2026-12-05 17:00:00"]]
-cs_time: [["2026-11-14 10:50:00", "2026-11-14 11:50:00"]]
+cs_time: [["2026-11-28 16:30:00", "2026-11-28 17:30:00"]]
 
 # id — team number in the cloud (network 10.60.N.0/24)
 cs_teams:
@@ -39,8 +39,8 @@ cs_teams:
 # vm — last octet of the service vm in the team network (number from the cloud services.txt),
 # checkers go to 10.6X.Y.<vm>; path is relative to /app in the image
 cs_services:
-  - { id: 3, name: example, vm: 3, tcp_port: 8080, timeout: 15, path: checkers/example/v1/checker.py }
-  - { id: 4, name: example2, vm: 4, tcp_port: 8080, timeout: 15, path: checkers/example/v1/checker.py }
+  - { id: 1, name: radio-service, vm: 4, tcp_port: 8080, timeout: 15, path: checkers/radio-service/v1/checker.py }
+  - { id: 2, name: blackout, vm: 5, tcp_port: 8080, timeout: 30, path: checkers/blackout/v1/checker.py }
 
 # Scoring: the formula before checksystem fef8a83 (patch cs_image/files/patches/old-scoring.patch), see doc/scoring.md:
 # flag price = number of teams, flag points start from 1. The phases don't affect the price any more, they only
