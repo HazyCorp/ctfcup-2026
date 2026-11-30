@@ -1,0 +1,16 @@
+@page
+@{
+    ViewData["Title"] = "Лента наблюдений";
+}
+<section class="section">
+  <div class="card">
+    <h1>Публичная лента наблюдений</h1>
+    <table class="table" id="feed-table">
+      <thead><tr><th>Наблюдатель</th><th>Город</th><th>T</th><th>Ветер</th><th>Давл.</th><th>Влажн.</th><th>Осад.</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+@section Scripts {
+  <script src="/js/feed.js"></script>
+}

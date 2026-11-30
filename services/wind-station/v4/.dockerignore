@@ -1,0 +1,8 @@
+web/node_modules
+web/bin
+web/obj
+api/bin
+api/obj
+chat/bin
+chat/obj
+kviator/kviatord

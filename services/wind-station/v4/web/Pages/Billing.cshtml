@@ -1,0 +1,135 @@
+@page
+<section class="authpage">
+    <div class="wrap">
+        <div class="card auth-card">
+            <h1>Оплата услуг</h1>
+            <p class="sub">
+                Сообщение в чат поддержки стоит <span id="chat-cost">1,50 ₽</span>. Списывается после
+                отправки, при нехватке — сообщение не уходит.
+            </p>
+
+            <div class="balance">
+                <b id="balance">—</b>
+                <span>доступно на балансе</span>
+            </div>
+
+            <form id="topup-form">
+                <label>
+                    Сумма, ₽
+                    <input class="field" type="number" min="1" step="1" value="500" id="topup-amount" />
+                </label>
+                <div class="paymethods" id="paymethods">
+                    <button type="button" aria-pressed="true" data-method="card">Карта</button>
+                    <button type="button" aria-pressed="false" data-method="sbp">СБП</button>
+                    <button type="button" aria-pressed="false" data-method="invoice">Счёт для юрлиц</button>
+                </div>
+                <button class="btn primary" type="submit">Пополнить</button>
+            </form>
+
+            <p id="paymsg" class="ok" hidden></p>
+
+            <h3>История операций</h3>
+            <p class="sub" id="ledger-empty">Операций пока нет.</p>
+            <ul class="ledger" id="ledger" hidden></ul>
+        </div>
+    </div>
+</section>
+@section Scripts {
+    <script>
+        wsWhenReady(function () {
+            function fmtPrice(kopecks) {
+                const n = Number(kopecks || 0);
+                const rub = Math.floor(Math.abs(n) / 100);
+                const kop = Math.abs(n) % 100;
+                const grouped = String(rub).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+                return (n < 0 ? "−" : "") + grouped + "," + String(kop).padStart(2, "0") + " ₽";
+            }
+            let method = "card";
+            function setMsg(kind, text) {
+                const el = document.getElementById("paymsg");
+                el.className = kind;
+                el.textContent = text;
+                el.hidden = !kind;
+            }
+            function renderLedger(rows) {
+                const ul = document.getElementById("ledger");
+                const empty = document.getElementById("ledger-empty");
+                ul.textContent = "";
+                if (!rows.length) {
+                    ul.hidden = true;
+                    empty.hidden = false;
+                    return;
+                }
+                empty.hidden = true;
+                ul.hidden = false;
+                for (const t of rows) {
+                    const li = document.createElement("li");
+                    const kind = document.createElement("span");
+                    kind.className = "kind";
+                    const when = new Date(t.created * 1000).toLocaleString("ru-RU");
+                    kind.textContent = (t.kind === "chat" ? "чат · " + t.note : "пополнение · " + t.note) + " · " + when;
+                    const amt = document.createElement("span");
+                    amt.className = t.amount >= 0 ? "pos" : "neg";
+                    amt.textContent = fmtPrice(t.amount);
+                    li.appendChild(kind);
+                    li.appendChild(amt);
+                    ul.appendChild(li);
+                }
+            }
+            function showBalance(kopecks) {
+                document.getElementById("balance").textContent = fmtPrice(kopecks);
+            }
+            function load() {
+                wsApi("/api/balance/history").then(function (r) {
+                    if (r.status === 200 && r.body) {
+                        showBalance(r.body.balance);
+                        renderLedger(r.body.transactions || []);
+                    }
+                }).catch(function () {
+                    setMsg("err", "Баланс недоступен");
+                });
+                fetch("/api/balance").then(function (r) {
+                    return r.ok ? r.json() : null;
+                }).then(function (body) {
+                    if (body && typeof body.chat_cost === "number") {
+                        document.getElementById("chat-cost").textContent = fmtPrice(body.chat_cost);
+                    }
+                }).catch(function () {});
+            }
+            document.querySelectorAll("#paymethods button").forEach(function (btn) {
+                btn.addEventListener("click", function () {
+                    method = btn.getAttribute("data-method");
+                    document.querySelectorAll("#paymethods button").forEach(function (b) {
+                        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+                    });
+                });
+            });
+            document.getElementById("topup-form").addEventListener("submit", function (ev) {
+                ev.preventDefault();
+                const kop = Math.round(Number(document.getElementById("topup-amount").value || 0) * 100);
+                if (kop < 100) {
+                    setMsg("err", "Минимальная сумма — 1 ₽");
+                    return;
+                }
+                wsApi("/api/balance/topup", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ amount: kop, method: method })
+                }).then(function (r) {
+                    if (r.status === 200 && r.body) {
+                        showBalance(r.body.balance);
+                        setMsg("ok", "Баланс пополнен на " + fmtPrice(kop));
+                        load();
+                    } else {
+                        setMsg("err", (r.body && r.body.error) || "Платёж не прошёл");
+                    }
+                });
+            });
+            if (!wsToken()) {
+                location.replace("/login");
+                return;
+            }
+            load();
+        });
+    </script>
+}

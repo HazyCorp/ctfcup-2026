@@ -1,0 +1,37 @@
+@page
+@{
+    ViewData["Title"] = "Чат наблюдателей";
+}
+<section class="section">
+  <div class="card">
+    <h1>Чат станций</h1>
+    <form id="room-form" class="inline">
+      <label class="field"><span>Комната</span><input name="room" id="room-input" required minlength="1" maxlength="64"></label>
+      <button class="btn" type="submit">Открыть</button>
+      <span id="ws-state" class="muted">нет соединения</span>
+    </form>
+    <div class="grid">
+      <div>
+        <h3>Сообщения</h3>
+        <ul id="messages" class="messages"></ul>
+        <form id="send-form" autocomplete="off">
+          <label class="field"><span>Текст (1.50 ₽ за сообщение)</span><input name="text" required maxlength="4096"></label>
+          <label class="field"><span>Вложение</span><input name="file" id="attach-file" type="file"></label>
+          <button class="btn" type="submit">Отправить</button>
+        </form>
+        <p id="send-note" class="muted"></p>
+      </div>
+      <div>
+        <h3>Поиск по моим сообщениям</h3>
+        <form id="search-form" autocomplete="off">
+          <label class="field"><span>Подстрока</span><input name="query" required maxlength="4096"></label>
+          <button class="btn" type="submit">Найти</button>
+        </form>
+        <ul id="search-results" class="messages"></ul>
+      </div>
+    </div>
+  </div>
+</section>
+@section Scripts {
+  <script src="/js/chat.js"></script>
+}

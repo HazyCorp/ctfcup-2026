@@ -1,0 +1,77 @@
+@page
+@{
+    ViewData["Title"] = "Кабинет";
+}
+<section class="section">
+  <div class="grid">
+    <div class="card">
+      <h2>Карточка станции</h2>
+      <table class="table" id="profile-table">
+        <tbody>
+          <tr><th>ID</th><td id="p-id">—</td></tr>
+          <tr><th>Наблюдатель</th><td id="p-user">—</td></tr>
+          <tr><th>Контекст</th><td id="p-context">—</td></tr>
+          <tr><th>Последний город</th><td id="p-city">—</td></tr>
+          <tr><th>Наблюдений</th><td id="p-count">—</td></tr>
+          <tr><th>Баланс</th><td id="p-balance">—</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>Контекст наблюдателя</h2>
+      <form id="context-form">
+        <label class="field"><span>Значение</span><input name="context" maxlength="4096" required></label>
+        <button class="btn" type="submit">Сохранить</button>
+      </form>
+      <p id="context-note" class="muted"></p>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <h2>Новое наблюдение</h2>
+      <form id="obs-form">
+        <label class="field"><span>Город</span><input name="city" required minlength="2" maxlength="64"></label>
+        <label class="field"><span>Температура, °C</span><input name="temperature" type="number" step="0.1" min="-90" max="60" required></label>
+        <label class="field"><span>Скорость ветра, м/с</span><input name="wind_speed" type="number" step="0.1" min="0" max="200" required></label>
+        <label class="field"><span>Давление, гПа</span><input name="pressure" type="number" step="0.1" min="600" max="1100" required></label>
+        <label class="field"><span>Влажность, %</span><input name="humidity" type="number" step="0.1" min="0" max="100" required></label>
+        <label class="field"><span>Осадки, мм</span><input name="precipitation" type="number" step="0.1" min="0" max="2000" required></label>
+        <button class="btn" type="submit">Отправить</button>
+      </form>
+      <p id="obs-note" class="muted"></p>
+    </div>
+    <div class="card">
+      <h2>Мои наблюдения</h2>
+      <table class="table" id="obs-table">
+        <thead><tr><th>Город</th><th>T</th><th>Ветер</th><th>Давл.</th><th>Влажн.</th><th>Осад.</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Журнал телеметрии</h2>
+    <form id="tele-form" class="inline">
+      <label class="field"><span>Датчик</span><input name="device" required minlength="1" maxlength="64" value="sensor-a"></label>
+      <label class="field"><span>Показания</span><input name="text" required maxlength="4096"></label>
+      <button class="btn" type="submit">Записать</button>
+    </form>
+    <p id="tele-note" class="muted"></p>
+    <table class="table" id="tele-table">
+      <thead><tr><th>Датчик</th><th>Показания</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Заявка в службу поддержки</h2>
+    <form id="ticket-form">
+      <label class="field"><span>Текст заявки</span><textarea name="text" required minlength="3" maxlength="4096" rows="4"></textarea></label>
+      <button class="btn" type="submit">Отправить заявку</button>
+    </form>
+    <p id="ticket-note" class="muted"></p>
+    <h3>История заявок</h3>
+    <div id="ticket-list"></div>
+  </div>
+</section>
+@section Scripts {
+  <script src="/js/cabinet.js"></script>
+}

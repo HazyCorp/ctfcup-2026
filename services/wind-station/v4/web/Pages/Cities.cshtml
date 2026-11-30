@@ -1,0 +1,152 @@
+@page
+<section class="pagehead">
+    <div class="wrap">
+        <h1>Города</h1>
+        <p class="sub">
+            3 210 станций в 18 городах. «В ленте» — сколько наблюдений из города
+            пришло в последних партиях данных.
+        </p>
+    </div>
+</section>
+<section class="how">
+    <div class="wrap">
+        <div class="citygrid">
+            <div>
+                <b>Калининград</b>
+                <span>96 станций</span>
+                <br />
+                <span data-city="Калининград">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Санкт-Петербург</b>
+                <span>412 станций</span>
+                <br />
+                <span data-city="Санкт-Петербург">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Мурманск</b>
+                <span>74 станций</span>
+                <br />
+                <span data-city="Мурманск">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Архангельск</b>
+                <span>88 станций</span>
+                <br />
+                <span data-city="Архангельск">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Москва</b>
+                <span>738 станций</span>
+                <br />
+                <span data-city="Москва">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Нижний Новгород</b>
+                <span>164 станций</span>
+                <br />
+                <span data-city="Нижний Новгород">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Казань</b>
+                <span>141 станций</span>
+                <br />
+                <span data-city="Казань">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Сочи</b>
+                <span>112 станций</span>
+                <br />
+                <span data-city="Сочи">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Волгоград</b>
+                <span>126 станций</span>
+                <br />
+                <span data-city="Волгоград">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Самара</b>
+                <span>138 станций</span>
+                <br />
+                <span data-city="Самара">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Уфа</b>
+                <span>121 станций</span>
+                <br />
+                <span data-city="Уфа">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Екатеринбург</b>
+                <span>268 станций</span>
+                <br />
+                <span data-city="Екатеринбург">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Новосибирск</b>
+                <span>232 станций</span>
+                <br />
+                <span data-city="Новосибирск">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Красноярск</b>
+                <span>174 станций</span>
+                <br />
+                <span data-city="Красноярск">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Иркутск</b>
+                <span>128 станций</span>
+                <br />
+                <span data-city="Иркутск">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Якутск</b>
+                <span>66 станций</span>
+                <br />
+                <span data-city="Якутск">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Владивосток</b>
+                <span>98 станций</span>
+                <br />
+                <span data-city="Владивосток">в ленте: 0</span>
+            </div>
+            <div>
+                <b>Петропавловск-Камчатский</b>
+                <span>34 станций</span>
+                <br />
+                <span data-city="Петропавловск-Камчатский">в ленте: 0</span>
+            </div>
+        </div>
+        <p class="sub" style="margin-top:18px;color:var(--muted)">
+            Не видите свой город? Станцию можно завести из
+            <a href="/cabinet">кабинета</a> — покрытие растёт именно так.
+        </p>
+    </div>
+</section>
+@section Scripts {
+    <script>
+        wsWhenReady(function () {
+            fetch("/api/feed").then(function (r) {
+                return r.ok ? r.json() : null;
+            }).then(function (rows) {
+                if (!Array.isArray(rows)) {
+                    return;
+                }
+                const counts = {};
+                for (const o of rows) {
+                    if (!o.city) {
+                        continue;
+                    }
+                    counts[o.city] = (counts[o.city] || 0) + 1;
+                }
+                document.querySelectorAll("[data-city]").forEach(function (el) {
+                    const name = el.getAttribute("data-city");
+                    el.textContent = "в ленте: " + (counts[name] || 0);
+                });
+            }).catch(function () {});
+        });
+    </script>
+}

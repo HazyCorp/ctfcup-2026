@@ -1,0 +1,19 @@
+@page
+@{
+    ViewData["Title"] = "Вход";
+}
+<section class="section">
+  <div class="card auth-card">
+    <h1>Вход в кабинет наблюдателя</h1>
+    <form id="auth-form" autocomplete="off">
+      <label class="field"><span>Логин</span><input name="username" required minlength="3" maxlength="64"></label>
+      <label class="field"><span>Пароль</span><input name="password" type="password" required minlength="6" maxlength="128"></label>
+      <button class="btn" type="submit">Войти</button>
+    </form>
+    <p id="auth-error" class="muted"></p>
+    <p class="muted">Нет аккаунта? <a href="/register">Регистрация</a></p>
+  </div>
+</section>
+@section Scripts {
+  <script src="/js/auth.js"></script>
+}

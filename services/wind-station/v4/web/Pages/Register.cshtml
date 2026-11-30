@@ -1,0 +1,19 @@
+@page
+@{
+    ViewData["Title"] = "Регистрация";
+}
+<section class="section">
+  <div class="card auth-card">
+    <h1>Регистрация станции</h1>
+    <form id="auth-form" autocomplete="off">
+      <label class="field"><span>Логин</span><input name="username" required minlength="3" maxlength="64"></label>
+      <label class="field"><span>Пароль</span><input name="password" type="password" required minlength="6" maxlength="128"></label>
+      <button class="btn" type="submit">Создать станцию</button>
+    </form>
+    <p id="auth-error" class="muted"></p>
+    <p class="muted">Уже зарегистрированы? <a href="/login">Вход</a></p>
+  </div>
+</section>
+@section Scripts {
+  <script src="/js/auth.js"></script>
+}
