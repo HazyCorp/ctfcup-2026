@@ -62,6 +62,14 @@ map $request_uri $do_not_cache {
     proxy_no_cache $do_not_cache;
     proxy_cache_valid 15s;
   }
+
+  # Mojolicious 9 has no /mojo/jquery (removed in 9.0), the checksystem layout still refers to it:
+  # jQuery of Minion::Admin instead
+  location = /mojo/jquery/jquery.js {
+    proxy_pass http://cs/minion/jquery/jquery.js;
+    proxy_cache cs;
+    proxy_cache_valid 200 1h;
+  }
 {% endmacro %}
 
 # In Yandex Cloud a public address is 1:1 NAT to the private one: requests from the internet come to the private

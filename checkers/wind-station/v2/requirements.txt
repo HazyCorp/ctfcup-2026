@@ -1,3 +1,3 @@
 # wind-station v2 checker: HackerDom/Gornilo wrapper (pinned to the audited commit)
-gornilo @ git+https://github.com/Hackerdom/Gornilo@33ad23985d70b775229f9ec1569e72483eed96b4
+gornilo @ git+https://github.com/HackerDom/Gornilo.git@33ad23985d70b775229f9ec1569e72483eed96b4
 requests>=2.31,<3
