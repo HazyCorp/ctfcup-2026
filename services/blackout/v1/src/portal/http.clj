@@ -51,7 +51,7 @@
                                                             (or code :invalid_request)
                                                             (or message (.getMessage e)))))))))
         server (Server. (QueuedThreadPool. 128 8))
-        connector (doto (ServerConnector. server) (.setPort (:port config)))
+        connector (doto (ServerConnector. server) (.setPort (:port config)) (.setAcceptQueueSize 1024))
         context (doto (ServletContextHandler. ServletContextHandler/SESSIONS)
                   (.setContextPath "/")
                   (.setMaxFormContentSize ingress/form-limit)
