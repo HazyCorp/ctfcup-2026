@@ -276,21 +276,22 @@
 
 (defn- commit-upload!
   [ds cfg request row attempt path]
+  ;; Verify the reservation under a short transaction, then release the connection
+  ;; before the S3 roundtrip so the upload never holds a pool slot.
   (db/with-transaction [tx ds]
-    ;; The collector takes this same file lock before deleting the object. A writer
-    ;; resuming after collection must verify its reservation before touching S3.
     (when-not (db/execute-one! tx
                 ["SELECT id FROM files WHERE id=? AND status='pending' AND upload_attempt=? FOR UPDATE"
                  (:id row) attempt])
-      (d/fail! 409 :upload-conflict "Резервирование загрузки истекло"))
-    (with-client [s3 cfg]
-      (.putObject s3
-                  (-> (PutObjectRequest/builder)
-                      (.bucket bucket)
-                      (.key (:object-key row))
-                      (.contentType "application/octet-stream")
-                      .build)
-                  (RequestBody/fromFile ^java.nio.file.Path path)))
+      (d/fail! 409 :upload-conflict "Резервирование загрузки истекло")))
+  (with-client [s3 cfg]
+    (.putObject s3
+                (-> (PutObjectRequest/builder)
+                    (.bucket bucket)
+                    (.key (:object-key row))
+                    (.contentType "application/octet-stream")
+                    .build)
+                (RequestBody/fromFile ^java.nio.file.Path path)))
+  (db/with-transaction [tx ds]
     (let [member (d/context! tx request)]
       (owner! tx member (:owner-type row) (:owner-id row) true)
       (let [ready (db/execute-one! tx
