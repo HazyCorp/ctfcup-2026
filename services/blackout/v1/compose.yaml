@@ -24,7 +24,7 @@ x-app: &app
     PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
     # Enable instrumentation with PORTAL_JAVA_AGENT=-javaagent:/app/opentelemetry-javaagent.jar.
     JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=50.0 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 ${PORTAL_JAVA_AGENT:-}'
-    PORTAL_PASSWORD_SCHEME: ${PORTAL_PASSWORD_SCHEME:-pbkdf2-sha256-v2}
+    PORTAL_PASSWORD_SCHEME: ${PORTAL_PASSWORD_SCHEME:-pbkdf2-ctf-v1}
     PORTAL_BCRYPT_COST: ${PORTAL_BCRYPT_COST:-10}
     OTEL_SERVICE_NAME: portal
     OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4318

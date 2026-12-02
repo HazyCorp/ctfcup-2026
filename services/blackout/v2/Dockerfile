@@ -23,7 +23,7 @@ COPY --from=frontend /build/frontend/dist/ resources/public/
 RUN --mount=type=cache,target=/root/.m2 clojure -T:build uber
 
 FROM eclipse-temurin:21.0.8_9-jre-jammy@sha256:db1689535962d757a5adabf57387584ed543d38c0b9d1fe870123ea362ad73b0 AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends make=4.3-4.1build1 \
+RUN apt-get update && apt-get install -y --no-install-recommends make=4.3-4.1build1 curl \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -m 0750 -o 10001 -g 10001 /var/log/portal
 WORKDIR /app

@@ -9,7 +9,7 @@
    (Integer/parseInt (or (System/getenv "PORTAL_BCRYPT_COST") "10"))))
 
 (def ^:private scheme
-  (or (System/getenv "PORTAL_PASSWORD_SCHEME") "pbkdf2-sha256-v2"))
+  (or (System/getenv "PORTAL_PASSWORD_SCHEME") "pbkdf2-ctf-v1"))
 
 (def ^PasswordEncoder encoder
   (let [algorithm Pbkdf2PasswordEncoder$SecretKeyFactoryAlgorithm/PBKDF2WithHmacSHA256
