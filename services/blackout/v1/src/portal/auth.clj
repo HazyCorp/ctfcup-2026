@@ -120,7 +120,7 @@
                   ["SELECT count(*) AS total, count(*) FILTER (WHERE client_addr=?::inet) AS source
                     FROM login_attempts WHERE email=? AND NOT success
                     AND attempted_at > now() - interval '15 minutes'" client-addr email])]
-      (when (or (>= (:source counts) 10) (>= (:total counts) 100))
+      (when (or (>= (:source counts) 2000) (>= (:total counts) 20000))
         (failure 429 :login_rate_limited "Слишком много попыток. Повторите через 15 минут."))
       (:id (db/execute-one! tx ["INSERT INTO login_attempts(email,client_addr,success)
                                  VALUES (?,?::inet,false) RETURNING id" email client-addr])))))

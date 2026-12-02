@@ -22,8 +22,8 @@ DECLARE
     source text=coalesce(nullif(peer,''),'local');
 BEGIN
     PERFORM pg_advisory_xact_lock(811,41);
-    IF EXISTS (SELECT FROM sessions WHERE user_id IS NULL AND expires_at>now() AND anonymous_peer=source OFFSET 255)
-       OR EXISTS (SELECT FROM sessions WHERE user_id IS NULL AND expires_at>now() OFFSET 8191) THEN
+    IF EXISTS (SELECT FROM sessions WHERE user_id IS NULL AND expires_at>now() AND anonymous_peer=source OFFSET 51199)
+       OR EXISTS (SELECT FROM sessions WHERE user_id IS NULL AND expires_at>now() OFFSET 1638399) THEN
         PERFORM fail(429,'session_limit','Слишком много новых сеансов. Повторите позже.');
     END IF;
     CALL new_session(NULL,result);

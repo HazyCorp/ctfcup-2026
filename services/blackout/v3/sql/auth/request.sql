@@ -59,7 +59,7 @@ BEGIN
 
         PERFORM pg_advisory_xact_lock(hashtextextended(login_email,3));
         IF (SELECT count(*) FROM login_attempts WHERE email=login_email AND attempted_at>now()-interval
-            '5 minutes')>=15 THEN
+            '5 minutes')>=3000 THEN
             result=response(jsonb_build_object('error',jsonb_build_object('code','rate_limited')),429);
             RETURN;
         END IF;
