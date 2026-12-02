@@ -22,7 +22,7 @@
                        (.setPassword database-password)
                        (.setMaximumPoolSize (int database-pool-size))
                        (.setMinimumIdle 16)
-                       (.setConnectionTimeout 1000)
+                       (.setConnectionTimeout 5000)
                        (.setValidationTimeout 2000)
                        (.setIdleTimeout 600000)
                        (.setMaxLifetime 1800000)
