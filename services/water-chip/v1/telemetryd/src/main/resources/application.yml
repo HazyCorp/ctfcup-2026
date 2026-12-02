@@ -1,0 +1,13 @@
+server:
+  port: ${SERVER_PORT:9090}
+  shutdown: graceful
+
+spring:
+  application:
+    name: telemetryd
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
+
+logging:
+  level:
+    root: info

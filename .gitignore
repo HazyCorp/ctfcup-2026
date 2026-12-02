@@ -18,6 +18,9 @@ node_modules/
 .next/
 dist/
 
+# Java build output
+target/
+
 # Migrated local workflow and working documentation
 /.local/
 /Makefile

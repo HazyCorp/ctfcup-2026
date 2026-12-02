@@ -1,0 +1,29 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+spring:
+  application:
+    name: waterchip
+  lifecycle:
+    timeout-per-shutdown-phase: 15s
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:h2:file:/var/waterchip/db/waterchip}
+    username: ${SPRING_DATASOURCE_USERNAME:sa}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+    driver-class-name: org.h2.Driver
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+
+telemetryd:
+  url: ${TELEMETRYD_URL:http://127.0.0.1:9090}
+  connect-timeout-ms: ${TELEMETRYD_CONNECT_TIMEOUT_MS:1000}
+  read-timeout-ms: ${TELEMETRYD_READ_TIMEOUT_MS:3000}
+
+logging:
+  level:
+    root: info
