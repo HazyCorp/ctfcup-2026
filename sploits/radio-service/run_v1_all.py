@@ -22,7 +22,7 @@ import front_inprocess as R
 HOST = os.environ.get("RADIO_HOST", "127.0.0.1")
 PORT = int(os.environ.get("RADIO_PORT", "8080"))
 MAXUID = int(os.environ.get("MAXUID", "256"))
-FLAG_RE = re.compile(rb"[A-Z0-9]{31}=")
+FLAG_RE = re.compile(rb"(?:TEAM\d+_[A-Z0-9]{32}|[A-Z0-9]{31}=)")
 
 
 def _recvn(s, n):

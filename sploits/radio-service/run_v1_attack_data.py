@@ -20,7 +20,7 @@ import os, sys, json, socket, struct, re, subprocess
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import front_inprocess as R
 
-FLAG_RE = re.compile(rb"[A-Z0-9]{31}=")
+FLAG_RE = re.compile(rb"(?:TEAM\d+_[A-Z0-9]{32}|[A-Z0-9]{31}=)")
 
 
 def _recvn(s, n):

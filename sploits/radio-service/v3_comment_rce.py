@@ -40,10 +40,10 @@ SEND_PLT     = 0xA33E0   # GOT relocation maps to `send`
 DB_DUMP      = 0xA7920   # int db_dump_comments(char* out, size_t cap)
 THREAD_BUF   = 0x3F75C0  # char g_thread_buf[1024]
 
-MSG_NOSIGNAL = 0x4000
+MSG_NOSIGNAL = 0x4040   # MSG_NOSIGNAL|MSG_DONTWAIT: never block on a stray fd
 THREAD_PUSH, THREAD_DELETE, THREAD_RENDER = 4, 5, 6
 SID_COMMENT = 4
-FLAG_RE = re.compile(rb"[A-Z0-9]{31}=")
+FLAG_RE = re.compile(rb"(?:TEAM\d+_[A-Z0-9]{32}|[A-Z0-9]{31}=)")
 
 
 def _recvn(sock, n, t=6):
