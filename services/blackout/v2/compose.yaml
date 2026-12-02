@@ -155,7 +155,7 @@ services:
       PORTAL_LOG_DIR: /var/log/portal
       OTEL_SERVICE_NAME: portal-api
       JAVA_TOOL_OPTIONS: '-Xmx768m -Xss512k -XX:ReservedCodeCacheSize=192m -XX:CompileThresholdScaling=0.03 -XX:CICompilerCount=2 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 ${PORTAL_JAVA_AGENT:-}'
-      DATABASE_POOL_SIZE: ${PORTAL_API_DB_POOL_SIZE:-128}
+      DATABASE_POOL_SIZE: ${PORTAL_API_DB_POOL_SIZE:-64}
       PORTAL_STREAM_WORKFLOWS: ${PORTAL_STREAM_WORKFLOWS:-true}
     volumes:
       - api-logs:/var/log/portal
