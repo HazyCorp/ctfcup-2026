@@ -96,7 +96,7 @@
       (d/fail! 503 :invalid-attachment-key "Неверный формат ключа вложений. Восстановите исходный ключ."))
     (SecretKeySpec. (.parseHex (HexFormat/of) hex) "AES")))
 
-(defonce ^:private ^Semaphore transfers (Semaphore. 2))
+(defonce ^:private ^Semaphore transfers (Semaphore. 400))
 
 (defn- with-transfer
   "Hold one of two shared slots through processing and HTTP completion, in either order."
