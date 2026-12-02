@@ -72,7 +72,7 @@ services:
     environment:
       POSTGRES_PASSWORD_FILE: /run/postgres-secrets/postgres-password
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
-    command: [postgres, -c, max_connections=150, -c, shared_buffers=256MB, -c, autovacuum_naptime=5s, -c, max_wal_size=1GB, -c, log_statement=none, -c, log_min_error_statement=panic]
+    command: [postgres, -c, max_connections=500, -c, shared_buffers=256MB, -c, autovacuum_naptime=5s, -c, max_wal_size=1GB, -c, log_statement=none, -c, log_min_error_statement=panic]
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - <<: *secret-view
@@ -132,7 +132,7 @@ services:
 
   api:
     <<: *app
-    cpus: ${PORTAL_API_CPUS:-3.0}
+    cpus: ${PORTAL_API_CPUS:-4.0}
     mem_limit: 1g
     command: [run-api]
     environment:
@@ -141,8 +141,8 @@ services:
       OIDC_SECRETS_DIR: /run/portal-signing
       PORTAL_LOG_DIR: /var/log/portal
       OTEL_SERVICE_NAME: portal-api
-      JAVA_TOOL_OPTIONS: '-Xmx384m -Xss512k -XX:ReservedCodeCacheSize=192m -XX:CompileThresholdScaling=0.03 -XX:CICompilerCount=2 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 ${PORTAL_JAVA_AGENT:-}'
-      DATABASE_POOL_SIZE: ${PORTAL_API_DB_POOL_SIZE:-16}
+      JAVA_TOOL_OPTIONS: '-Xmx768m -Xss512k -XX:ReservedCodeCacheSize=192m -XX:CompileThresholdScaling=0.03 -XX:CICompilerCount=2 -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 ${PORTAL_JAVA_AGENT:-}'
+      DATABASE_POOL_SIZE: ${PORTAL_API_DB_POOL_SIZE:-64}
     volumes:
       - api-logs:/var/log/portal
       - <<: *secret-view
