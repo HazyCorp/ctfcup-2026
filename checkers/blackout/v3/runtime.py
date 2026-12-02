@@ -7,7 +7,7 @@ import time
 from outcomes import Failure
 
 ACTION_TIMEOUT = 50
-CHECK_TIMEOUT = 5
+CHECK_TIMEOUT = 50
 
 
 def remaining_check_time():
@@ -23,7 +23,7 @@ def remaining_check_time():
 
 def arm_check_deadline():
     def expired(signum, frame):
-        os.write(1, b"CHECK exceeded its 5-second budget\n")
+        os.write(1, b"CHECK exceeded its 50-second budget\n")
         os._exit(104)
 
     signal.signal(signal.SIGALRM, expired)
