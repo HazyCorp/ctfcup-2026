@@ -1,4 +1,3 @@
-import { Restoration } from '../restoration';
 import { Overview } from '../portal/overview/Overview';
 import { Topology } from '../portal/topology/Topology';
 import { Assets } from '../portal/assets/Assets';
@@ -25,10 +24,6 @@ type PageContentProps = {
 
 export function PageContent({ page, user, can, allDistricts, navigate }: PageContentProps) {
   const userId = user.id;
-
-  if (page.startsWith('restoration')) {
-    return <Restoration route={page} can={can} userId={userId} />;
-  }
 
   switch (page) {
     case 'overview':

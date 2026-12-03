@@ -48,9 +48,7 @@ export function LiveUpdates({ organization }: { organization: string }) {
           await refreshIdentity();
           if (!active) return;
           await query.invalidateQueries({
-            predicate: (q) =>
-              q.queryKey[0] === organization ||
-              (q.queryKey[0] === 'restoration' && q.queryKey[1] === organization),
+            predicate: (q) => q.queryKey[0] === organization,
           });
         } catch {
           failed = true;

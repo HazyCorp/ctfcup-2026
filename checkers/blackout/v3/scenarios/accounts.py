@@ -26,9 +26,6 @@ def run(ctx):
         },
     )
     lead.get("/api/assets/" + ctx.asset["id"], expected=(404,))
-    lead.get("/api/restoration/plans/" + ctx.plan["id"], expected=(404,))
-    require(lead.items("/api/restoration/plans") == [], "District scope leaked plans")
-    require(lead.items("/api/restoration/stock") == [], "District scope leaked stock")
 
     membership = {
         "roles": ["crew_lead"],

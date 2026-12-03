@@ -3,7 +3,6 @@ export const pages: [string, string][] = [
   ['topology', 'Схема сети'],
   ['assets', 'Оборудование'],
   ['incidents', 'Аварии'],
-  ['restoration', 'Восстановление'],
   ['switching', 'Переключения'],
   ['workorders', 'Наряды'],
   ['crew', 'Кабинет бригады'],

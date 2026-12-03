@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from client import Client, require
 from identity import credentials, prepare, register, new_asset
-from scenarios import portal, workflows, integrations, restoration, accounts
+from scenarios import portal, workflows, integrations, accounts
 
 
 def run_all(host):
@@ -73,14 +73,11 @@ def run_all(host):
         results = list(
             setup_pool.map(
                 run_scenario,
-                (portal, workflows, integrations, restoration, workflows.cancellation_checks),
+                (portal, workflows, integrations, workflows.cancellation_checks),
             )
         )
         ctx.asset = results[0].asset
-        ctx.plan = results[3].plan
         lists = setup_pool.submit(workflows.check_lists, ctx)
         accounts.run(ctx)
         lists.result()
         lifecycle.result()
-        for finishing in results[3].restoration_done:
-            finishing.result()

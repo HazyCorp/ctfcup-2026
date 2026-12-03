@@ -46,11 +46,7 @@ export function AppShell({
               <a
                 key={id}
                 href={'#' + id}
-                aria-current={
-                  page === id || (id === 'restoration' && page.startsWith('restoration/'))
-                    ? 'page'
-                    : undefined
-                }
+                aria-current={page === id ? 'page' : undefined}
               >
                 {title}
               </a>

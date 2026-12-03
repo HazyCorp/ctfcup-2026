@@ -132,7 +132,7 @@ export function Workorders({
 }
 
 function IncidentSelect() {
-  const incidents = useHistoryRows('restoration/directory?kind=incidents');
+  const incidents = useHistoryRows('incidents');
   return (
     <div>
       <label>

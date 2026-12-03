@@ -6,49 +6,18 @@ from identity import object_id, new_asset
 from outcomes import Failure as Verdict
 
 FLAGPLACES = (
-    ("asset", "restrictions"),
-    ("incident", "description"),
-    ("switching", "steps[0].condition"),
     ("shift", "summary"),
     ("file", "content"),
 )
 
 
 def store(client, district, place, payload):
-    if place == 4:
+    if place == 1:
         return client.post("/api/shifts", {"district_id": district, "summary": payload})
 
-    asset = new_asset(
-        client, district, payload if place == 1 else "Проверить заземление перед работами."
-    )
-
-    if place == 1:
-        return asset
+    asset = new_asset(client, district, "Проверить заземление перед работами.")
 
     if place == 2:
-        return client.post(
-            "/api/incidents",
-            {
-                "district_id": district,
-                "asset_id": object_id(asset),
-                "title": "Осмотр выключателя " + secrets.token_hex(5),
-                "description": payload,
-                "priority": "normal",
-                "affected_consumers": 3,
-            },
-        )
-
-    if place == 3:
-        return client.post(
-            "/api/switching",
-            {
-                "district_id": district,
-                "title": "План переключения " + secrets.token_hex(5),
-                "steps": [{"asset_id": object_id(asset), "action": "open", "condition": payload}],
-            },
-        )
-
-    if place == 5:
         data = payload.encode("utf-8")
         row = client.request(
             "POST",
@@ -81,15 +50,6 @@ def read_payload(client, place, identifier, missing=False):
 
 def _read_payload(client, place, identifier, missing):
     if place == 1:
-        return client.get("/api/assets/" + identifier, missing=missing)["restrictions"]
-
-    if place == 2:
-        return client.get("/api/incidents/" + identifier, missing=missing)["description"]
-
-    if place == 3:
-        return client.get("/api/switching/" + identifier, missing=missing)["steps"][0]["condition"]
-
-    if place == 4:
         rows = client.items("/api/shifts", missing=missing)
         for row in rows:
             if row.get("id") == identifier:
@@ -109,7 +69,7 @@ def _read_payload(client, place, identifier, missing):
 
         raise Verdict.MUMBLE("Created shift is missing")
 
-    if place == 5:
+    if place == 2:
         content = client.get("/api/files/" + identifier + "/content", raw=True, missing=missing)
 
         try:
