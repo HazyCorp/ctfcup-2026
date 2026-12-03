@@ -29,15 +29,16 @@ except Exception:
     import radio
 
 # ---- COMMENT v3 offsets (shipped build) -----------------------------------
-RENDER_PLAIN = 0xA7FE0
-PIVOT        = 0xA6E90   # lea 0x1000(%rdi), %rsp ; ret
-POP_RDI      = 0xA61AF
-POP_RSI      = 0xA6D17
-POP_RDX      = 0x18A853
-POP_RCX      = 0xFBC7B   # pop rcx ; ret
-WRITE_PLT    = 0xA3C70
-SEND_PLT     = 0xA33E0   # GOT relocation maps to `send`
-DB_DUMP      = 0xA7920   # int db_dump_comments(char* out, size_t cap)
+# (fork-per-connection + newest-first dump build)
+RENDER_PLAIN = 0xA6F90
+PIVOT        = 0xA5E40   # comment_thread_pivot: lea 0x1000(%rdi), %rsp ; ret
+POP_RDI      = 0xA6297
+POP_RSI      = 0xA5CC7
+POP_RDX      = 0x18A253
+POP_RCX      = 0x29A19B  # pop rcx ; ret
+WRITE_PLT    = 0xA3C44
+SEND_PLT     = 0xA33C4   # GOT relocation maps to `send`
+DB_DUMP      = 0xA7330   # int db_dump_comments(char* out, size_t cap)
 THREAD_BUF   = 0x3F75C0  # char g_thread_buf[1024]
 
 MSG_NOSIGNAL = 0x4040   # MSG_NOSIGNAL|MSG_DONTWAIT: never block on a stray fd
