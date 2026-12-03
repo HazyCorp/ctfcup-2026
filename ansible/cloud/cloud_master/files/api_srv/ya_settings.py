@@ -22,7 +22,7 @@ NAT_GATEWAY = "ctf-nat"        # the NAT gateway (folder level) the service VMs 
 
 # resources: "default" for service VMs, a service name to override it, "router" for the team router
 SIZES = {
-    "default": {"cores": 2, "memory_gb": 4, "disk_gb": 30},
+    "default": {"cores": 4, "memory_gb": 4, "disk_gb": 30},
     "router": {"cores": 2, "memory_gb": 2, "disk_gb": 15},
 }
 

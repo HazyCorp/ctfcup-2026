@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import os
 import re
 import sys
 import collections
@@ -43,9 +44,25 @@ TEAM_NAMES = collections.defaultdict(str, {
     0: "jury",
 })
 
-SERVICE_NAMES = collections.defaultdict(str, {
-    80: "http",
-})
+# ctfcup: the service is the VM in the team network (the last octet of the address): every service listens on 8080,
+# the port is a separate label. Names of the services: services.txt next to this script in the format of services.txt
+# of the cloud ("radio_service 4 +"), reread on every scrape; without it — only the numbers
+SERVICES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "services.txt")
+ROUTER_VM = 3
+PLAYERS_VM = 128    # 10.6X.Y.128/25 — the players' VPN on the router, one label for all of them
+
+
+def service_names():
+    names = collections.defaultdict(str, {ROUTER_VM: "router", PLAYERS_VM: "players"})
+    try:
+        with open(SERVICES_FILE) as f:
+            for line in f:
+                m = re.match(r"\s*([0-9a-zA-Z_]+)\s+(\d+)", line)
+                if m:
+                    names[int(m.group(2))] = m.group(1)
+    except OSError:
+        pass
+    return names
 
 
 def ip_to_team(ip):
@@ -65,9 +82,8 @@ def addr_to_service(ip, port):
     if not m:
         return None
 
-    # service = int(m.group(1))
-    service = int(port)
-    return service
+    service = int(m.group(1))
+    return min(service, PLAYERS_VM)
 
 
 def count_connections(conntract_reader):
@@ -110,7 +126,7 @@ def count_connections(conntract_reader):
         if proto in ["udp", "dccp"]:
             continue
 
-        connect_cnt[(src_team, dst_team, dst_service)] += 1
+        connect_cnt[(src_team, dst_team, dst_service, int(dst_port))] += 1
     return connect_cnt
 
 
@@ -126,6 +142,7 @@ def count_connections_from_conntrack():
 
 def handle_client(cl):
     connect_cnt = count_connections_from_conntrack()
+    names = service_names()
 
     pkt_body_list = []
     pkt_body_list.append("# HELP ctf_connects The number of established connections between teams")
@@ -134,15 +151,16 @@ def handle_client(cl):
     # for src_team in range(TEAMS_NUM):
     #     for dst_team in range(TEAMS_NUM):
     #         for dst_service in range(SERVICE_NUM):
-    for src_team, dst_team, dst_service in connect_cnt:
-        val = connect_cnt[(src_team, dst_team, dst_service)]
+    for src_team, dst_team, dst_service, dst_port in connect_cnt:
+        val = connect_cnt[(src_team, dst_team, dst_service, dst_port)]
 
         src_team_metric_name = 'src_team="%d %s"' % (src_team, TEAM_NAMES[src_team])
         dst_team_metric_name = 'dst_team="%d %s"' % (dst_team, TEAM_NAMES[dst_team])
-        dst_service_metric_name = 'dst_service="%d %s"' % (dst_service, SERVICE_NAMES[dst_service])
+        dst_service_metric_name = 'dst_service="%d %s"' % (dst_service, names[dst_service])
+        dst_port_metric_name = 'dst_port="%d"' % dst_port
 
-        metric = 'ctf_connects{%s,%s,%s} %d' % (src_team_metric_name, dst_team_metric_name, 
-                                                dst_service_metric_name, val)
+        metric = 'ctf_connects{%s,%s,%s,%s} %d' % (src_team_metric_name, dst_team_metric_name,
+                                                   dst_service_metric_name, dst_port_metric_name, val)
         pkt_body_list.append(metric)
     pkt_body = ("\n".join(pkt_body_list) + "\n").encode()
 
@@ -193,21 +211,22 @@ def serve():
 
 def print_team_info(team):
     connect_cnt = count_connections_from_conntrack()
+    names = service_names()
 
     print("Team %d (%s) outgoing connections:" % (team, TEAM_NAMES[team]))
 
     out_stats = []
-    for src_team, dst_team, dst_service in connect_cnt:
+    for src_team, dst_team, dst_service, dst_port in connect_cnt:
         if src_team != team:
             continue
         
-        val = connect_cnt[(src_team, dst_team, dst_service)]
+        val = connect_cnt[(src_team, dst_team, dst_service, dst_port)]
 
         if val == 0:
             continue
     
         dst_team_name = TEAM_NAMES[dst_team]
-        dst_service_name = TEAM_NAMES[dst_service]
+        dst_service_name = "%s:%d" % (names[dst_service], dst_port)
         
         out_msg = "to team %d %s service %d %s: %d" % (dst_team, dst_team_name, dst_service, 
                                                        dst_service_name, val)
@@ -220,16 +239,16 @@ def print_team_info(team):
     print("Team %d (%s) incoming connections:" % (team, TEAM_NAMES[team]))
     
     in_stats = []
-    for src_team, dst_team, dst_service in connect_cnt:
+    for src_team, dst_team, dst_service, dst_port in connect_cnt:
         if dst_team != team:
             continue
-        val = connect_cnt[(src_team, dst_team, dst_service)]
+        val = connect_cnt[(src_team, dst_team, dst_service, dst_port)]
 
         if val == 0:
             continue
     
         src_team_name = TEAM_NAMES[src_team]
-        dst_service_name = TEAM_NAMES[dst_service]
+        dst_service_name = "%s:%d" % (names[dst_service], dst_port)
         
         in_msg = "from team %d %s service %d %s: %d" % (src_team, src_team_name, dst_service,
                                                         dst_service_name, val)
