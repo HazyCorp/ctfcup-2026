@@ -7,6 +7,22 @@ x-logging: &bounded-logging
     max-file: '3'
 
 services:
+  # Generates per-deployment secrets into the app-secrets volume on first boot,
+  # so the cloud image (which only runs `docker compose up -d`) is self-contained.
+  bootstrap-secrets:
+    logging: *bounded-logging
+    build:
+      context: .
+      dockerfile: bootstrap/Dockerfile
+    image: blackout-bootstrap:v3
+    command: [--directory, /run/secrets]
+    volumes:
+      - app-secrets:/run/secrets
+    networks: [portal]
+    restart: "no"
+    mem_limit: 128m
+    memswap_limit: 128m
+
   postgres:
     logging: *bounded-logging
     build: ./postgres
@@ -69,18 +85,12 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - postgres-socket:/run/blackout-pg
+      - app-secrets:/run/secrets:ro
     tmpfs:
       - /run/blackout-admin:rw,noexec,nosuid,nodev,size=1m
-    secrets:
-      [
-        postgres-password,
-        api-password,
-        jobs-password,
-        attachment-wrap-key,
-        metrics-token,
-        demo-password,
-      ]
     networks: [portal]
+    depends_on:
+      bootstrap-secrets: { condition: service_completed_successfully }
     restart: unless-stopped
     healthcheck:
       test: [CMD, psql, -Xw, -h, 127.0.0.1, -U, postgres, -d, postgres, -Atqc, SELECT 1]
@@ -102,9 +112,10 @@ services:
     volumes:
       - ./sql:/opt/blackout/sql:ro
       - ./scripts/migrate-db.sh:/opt/blackout/migrate-db.sh:ro
-    secrets: [postgres-password]
+      - app-secrets:/run/secrets:ro
     networks: [portal]
     depends_on:
+      bootstrap-secrets: { condition: service_completed_successfully }
       postgres: { condition: service_healthy }
     restart: "no"
     mem_limit: 128m
@@ -114,16 +125,21 @@ services:
     logging: *bounded-logging
     build: .
     image: blackout-nginx:v3
-    ports: ["${PORTAL_BIND:-127.0.0.1}:${PORTAL_PORT:-8080}:8080"]
+    ports: ["${PORTAL_BIND:-0.0.0.0}:${PORTAL_PORT:-8080}:8080"]
     volumes:
       - postgres-socket:/run/blackout-pg:ro
-      - ./.secrets/oidc-activation:/var/lib/blackout-oidc
+      - app-secrets:/run/secrets:ro
+      - type: volume
+        source: app-secrets
+        target: /var/lib/blackout-oidc
+        volume:
+          subpath: oidc-activation
     tmpfs:
       - /run/blackout:rw,noexec,nosuid,nodev,size=4m
     depends_on:
+      bootstrap-secrets: { condition: service_completed_successfully }
       postgres: { condition: service_healthy, restart: true }
       migrate: { condition: service_completed_successfully }
-    secrets: [api-password, jobs-password, oidc-bundle]
     networks: [portal]
     restart: unless-stopped
     healthcheck:
@@ -137,15 +153,7 @@ services:
 volumes:
   postgres-data:
   postgres-socket:
+  app-secrets:
 
 networks:
   portal:
-
-secrets:
-  postgres-password: { file: .secrets/postgres-password }
-  api-password: { file: .secrets/api-password }
-  jobs-password: { file: .secrets/jobs-password }
-  attachment-wrap-key: { file: .secrets/attachment-wrap-key }
-  metrics-token: { file: .secrets/metrics-token }
-  demo-password: { file: .secrets/demo-password }
-  oidc-bundle: { file: .secrets/oidc-bundle }

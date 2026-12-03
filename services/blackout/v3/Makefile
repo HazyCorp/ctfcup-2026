@@ -1,24 +1,15 @@
 SHELL := /bin/sh
 .DEFAULT_GOAL := help
 
-PYTHON ?= python3
-
-.PHONY: help secrets build up down status logs config
+.PHONY: help build up down status logs config rotate-oidc
 
 help:
-	@printf '%s\n' 'make up / down / build / status / logs' 'make config: validate deployment'
-
-secrets:
-	@if [ -s .secrets/oidc-bundle ] && [ ! -e .secrets/oidc-activation/state.json ] && \
-	    [ -n "$$(docker compose ps -q --status running api)" ]; then \
-	    docker compose exec -T api cat /run/blackout/jwks.json | \
-	        $(PYTHON) scripts/generate-secrets.py --legacy-active-jwks -; \
-	else $(PYTHON) scripts/generate-secrets.py; fi
+	@printf '%s\n' 'make up / down / build / status / logs' 'make config: validate deployment' 'make rotate-oidc: rotate the OIDC signing key'
 
 build:
 	docker compose build
 
-up: secrets
+up:
 	docker compose up -d --build --wait
 
 down:
@@ -30,5 +21,9 @@ status:
 logs:
 	docker compose logs --tail=100
 
-config: secrets
+config:
 	docker compose config --quiet
+
+rotate-oidc:
+	docker compose run --rm --no-deps bootstrap-secrets --directory /run/secrets --rotate-oidc
+	docker compose up -d --force-recreate --no-deps api
