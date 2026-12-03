@@ -20,3 +20,5 @@ run:
 test:
 	$(PYTHON) test_exploit_1.py "$(HOST):$(PORT)"
 	$(PYTHON) test_exploit_2.py "$(HOST):$(PORT)"
+	$(PYTHON) test_exploit_3.py "$(HOST):$(PORT)"
+	$(PYTHON) test_exploit_4.py "$(HOST):$(PORT)"

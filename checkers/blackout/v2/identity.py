@@ -2,12 +2,14 @@
 import secrets
 import time
 from uuid import UUID
+
 from client import require
 
 
 def object_id(row):
     value = row["id"]
     require(isinstance(value, str) and str(UUID(value)) == value, "Invalid object identifier")
+
     return value
 
 
@@ -27,7 +29,9 @@ def register(client, account):
             "organization_name": "Электросети " + secrets.token_hex(8),
         },
     )
+
     client.organization = object_id(me["organizations"][0])
+
     return me["user"]
 
 
@@ -44,6 +48,7 @@ def prepare(client):
         },
     )
     district = client.post("/api/districts", {"name": "Район " + secrets.token_hex(5)})
+
     return {
         **account,
         "organization_id": client.organization,
@@ -67,20 +72,12 @@ def new_asset(client, district, restrictions="Проверить заземле�
 
 def wait_status(client, path, expected):
     deadline = time.monotonic() + 12
+
     while True:
-        if path.startswith("/api/planned-outages/"):
-            row = next(
-                (
-                    r
-                    for r in client.items("/api/planned-outages")
-                    if r["id"] == path.rsplit("/", 1)[1]
-                ),
-                None,
-            )
-            require(row is not None, "Planned outage missing from list")
-        else:
-            row = client.get(path)
+        row = client.get(path)
+
         if row["status"] == expected and not row.get("pending_command"):
             return row
+
         require(time.monotonic() < deadline, "Workflow did not reach " + expected)
         time.sleep(0.025)

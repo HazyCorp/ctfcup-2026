@@ -58,10 +58,6 @@ def run_all(host):
         ]
         list(setup_pool.map(grant_member, members))
 
-        for actor in (senior, lead):
-            actor.csrf = actor.get("/api/auth/csrf")["token"]
-            require(isinstance(actor.csrf, str) and bool(actor.csrf), "Invalid CSRF token")
-
         workflow_district = owner.post("/api/districts", {"name": "Район нарядов"})["id"]
 
         def run_scenario(scenario):

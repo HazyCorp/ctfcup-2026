@@ -17,9 +17,9 @@ export function Modal({
   children: ReactNode;
   close: () => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null),
-    titleId = useId(),
-    closeRef = useRef(close);
+  const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const closeRef = useRef(close);
 
   closeRef.current = close;
 
@@ -30,12 +30,13 @@ export function Modal({
 
     function key(e: KeyboardEvent) {
       if (e.key === 'Escape') closeRef.current();
+
       if (e.key === 'Tab') {
         const items = Array.from(
           ref.current?.querySelectorAll<HTMLElement>('input,select,textarea,button,a[href]') || [],
         ).filter((e) => !e.hasAttribute('disabled'));
-        const first = items[0],
-          last = items.at(-1);
+        const first = items[0];
+        const last = items.at(-1);
 
         if (e.shiftKey && document.activeElement === first) {
           e.preventDefault();
@@ -66,7 +67,6 @@ export function Modal({
             ×
           </button>
         </div>
-
         {children}
       </div>
     </div>

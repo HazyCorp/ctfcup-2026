@@ -165,10 +165,7 @@ def check_lists(ctx):
             require(bool(client.items("/api/" + collection)), "Domain list is empty: " + collection)
 
     list(ctx.read_pool.map(check_collection, collections))
-    require(
-        b"event: invalidate" in owner.get("/api/events", raw=True, first_event=True),
-        "SSE event missing",
-    )
+    require(b"event: invalidate" in owner.get("/api/events", raw=True), "SSE event missing")
     require(owner.get("/api/diagnostics")["status"] == "ready", "Diagnostics failed")
     require(owner.items("/api/failed-messages") == [], "Checker operations produced failed jobs")
 

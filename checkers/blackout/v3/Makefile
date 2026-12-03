@@ -7,7 +7,7 @@ VENV ?= .venv
 HOST ?= 127.0.0.1
 CHECKER_PORT ?= 8080
 IMAGE ?= blackout-checker:v3
-COMPOSE_PROJECT_NAME ?= blackout-v3
+COMPOSE_PROJECT_NAME ?= grid-dispatch-v3
 DOCKER_NETWORK ?= $(COMPOSE_PROJECT_NAME)_portal
 DOCKER_HOSTNAME ?= api
 VENV_PYTHON := $(VENV)/bin/python
@@ -31,7 +31,7 @@ $(VENV)/.requirements-installed: requirements.txt $(VENV_PYTHON)
 
 setup: $(VENV)/.requirements-installed
 
-# Gornilo returns 101 on success. Preserve unexpected exit codes.
+# Gornilo returns 101 on success. Normalize it for make, preserving failures.
 define gornilo_action
 	@$(1); status=$$?; case $$status in 101) exit 0;; 0) exit 1;; *) exit $$status;; esac
 endef

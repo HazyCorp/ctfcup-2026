@@ -1,7 +1,7 @@
 import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ApiContext, ApiError, createApi } from './api';
-import type { User, Organization } from './types';
+import type { User, Organization } from './app/types';
 
 const sessionEvent = 'blackout:session';
 const sessionChannel = (() => {

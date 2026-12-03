@@ -55,6 +55,7 @@ def check_lifecycle(host):
                 "/api/auth/login",
                 body={"email": state["email"], "password": state["password"]},
                 csrf=False,
+                raw=True,
                 expected=(403,),
             )
             guest.post(
