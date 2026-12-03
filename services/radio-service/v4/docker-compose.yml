@@ -152,6 +152,9 @@ services:
     volumes:
       - "radio_secrets:/run/radio-secrets:ro"
     <<: *internal-hardening
+    # process-per-connection: forked children COW-copy pages, so concurrency
+    # needs more headroom than the 256m base limit.
+    mem_limit: 1g
     depends_on:
       init:
         condition: service_completed_successfully
