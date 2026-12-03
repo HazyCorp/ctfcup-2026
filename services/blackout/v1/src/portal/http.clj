@@ -139,5 +139,24 @@
                                     (.stop server)
                                     (security/release-repositories! datasource)
                                     (.close datasource))))
+    ;; v1 runs only the api mode (no worker/ingest), so nothing else invokes the
+    ;; retention prune. Drive it here or expired flagstore/session state grows
+    ;; without bound (v2 does this from ingest, v3 from the jobs module).
+    (let [maintenance (Thread.
+                       (fn []
+                         (try
+                           (loop []
+                             (Thread/sleep 60000)
+                             (try
+                               (db/execute! datasource ["SELECT portal_prune_expired_state()"])
+                               (catch Exception e
+                                 (log/log! {:level "WARN"
+                                            :event "maintenance_failed"
+                                            :error_code (.getName (class e))})))
+                             (recur))
+                           (catch InterruptedException _ nil)))
+                       "portal-maintenance")]
+      (.setDaemon maintenance true)
+      (.start maintenance))
     (log/log! {:event "api_listening" :port (:port config)})
     (.join server)))
