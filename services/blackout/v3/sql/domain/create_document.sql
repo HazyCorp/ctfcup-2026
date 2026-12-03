@@ -44,9 +44,6 @@ BEGIN
             b->>'priority',uid,(b->>'responsible_id')::uuid,coalesce((b->>'affected_consumers')::integer,0),
             (b->>'expected_restoration_at')::timestamptz) RETURNING to_jsonb(incidents) INTO result;
 
-        INSERT INTO incident_broadcasts(organization_id,incident_id,title,description,priority)
-        VALUES(NULL,eid,b->>'title',optional_text(b,'description',10000),b->>'priority');
-
     ELSIF kind='switching' THEN
         INSERT INTO switching_programs(id,organization_id,district_id,title,author_id,steps,scheduled_start,
             scheduled_end)

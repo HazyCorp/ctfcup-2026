@@ -36,9 +36,4 @@ BEGIN
             AND a.entity_type=r.entity_type AND a.entity_id=r.entity_id
             AND a.action IN ('overdue','reminder') AND a.created_at>now()-interval '5 minutes'
     );
-
-    UPDATE incident_broadcasts b SET organization_id=i.organization_id
-    FROM incidents i
-    WHERE b.organization_id IS NULL AND i.id=b.incident_id
-        AND b.created_at<now()-interval '1 minute';
 END $$;
