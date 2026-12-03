@@ -14,6 +14,14 @@ from http_response import PortalResponse
 _pools = {}
 _pools_lock = Lock()
 
+# Short connect timeout + generous retry: under concurrent load the service's
+# accept/connection handling is the bottleneck, so fail fast on a connect that
+# cannot establish and retry it, instead of turning one refused connection into
+# a 104 (DOWN) for the whole action.
+CONNECT_TIMEOUT = 1.0
+CONNECT_RETRIES = 10
+CONNECT_BACKOFF = 0.2
+
 
 class ConnectionPool:
     def __init__(self, base):
@@ -27,7 +35,7 @@ class ConnectionPool:
             try:
                 connection, released = self.idle.get_nowait()
             except Empty:
-                connection = self.factory(self.host, self.port, timeout=3)
+                connection = self.factory(self.host, self.port, timeout=CONNECT_TIMEOUT)
                 connection.response_class = PortalResponse
                 return connection
             if time.monotonic() - released < 5 and connection.sock is not None:
@@ -125,7 +133,7 @@ class Transport:
         headers=None,
         params=None,
         auth=None,
-        timeout=(3, 7),
+        timeout=(CONNECT_TIMEOUT, 7),
         allow_redirects=False,
         stream=True,
     ):
@@ -153,11 +161,8 @@ class Transport:
             if cookie:
                 headers["Cookie"] = cookie
         target = url[len(self.base) :] or "/"
-        connection = self.pool.acquire()
+        connection = self._connect(timeout[0])
         try:
-            connection.timeout = timeout[0]
-            if connection.sock is None:
-                connection.connect()
             if connection.sock.gettimeout() != timeout[1]:
                 connection.sock.settimeout(timeout[1])
             connection.request(method, target, body=data, headers=headers)
@@ -167,6 +172,20 @@ class Transport:
         except BaseException:
             connection.close()
             raise
+
+    def _connect(self, connect_timeout):
+        for attempt in range(CONNECT_RETRIES + 1):
+            connection = self.pool.acquire()
+            connection.timeout = connect_timeout
+            try:
+                if connection.sock is None:
+                    connection.connect()
+                return connection
+            except CONNECTION_ERRORS:
+                connection.close()
+                if attempt == CONNECT_RETRIES:
+                    raise
+                time.sleep(CONNECT_BACKOFF)
 
 
 def encode_json(value):

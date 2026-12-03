@@ -6,7 +6,7 @@ import time
 from contextlib import AbstractContextManager
 from urllib.parse import urlsplit
 
-from transport import Transport, CONNECTION_ERRORS, PROTOCOL_ERRORS
+from transport import Transport, CONNECTION_ERRORS, PROTOCOL_ERRORS, CONNECT_TIMEOUT
 from outcomes import Failure as Verdict
 
 
@@ -117,7 +117,7 @@ class Client(AbstractContextManager):
                 headers=request_headers,
                 params=params,
                 auth=auth,
-                timeout=(3, 7),
+                timeout=(CONNECT_TIMEOUT, 7),
                 allow_redirects=False,
                 stream=True,
             ) as response:
