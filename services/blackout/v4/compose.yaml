@@ -1,0 +1,159 @@
+name: blackout-v4
+
+x-logging: &bounded-logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
+services:
+  # Generates per-deployment secrets into the app-secrets volume on first boot,
+  # so the cloud image (which only runs `docker compose up -d`) is self-contained.
+  bootstrap-secrets:
+    logging: *bounded-logging
+    build:
+      context: .
+      dockerfile: bootstrap/Dockerfile
+    image: blackout-bootstrap:v4
+    command: [--directory, /run/secrets]
+    volumes:
+      - app-secrets:/run/secrets
+    networks: [portal]
+    restart: "no"
+    mem_limit: 128m
+    memswap_limit: 128m
+
+  postgres:
+    logging: *bounded-logging
+    build: ./postgres
+    image: blackout-postgres:v4
+    environment:
+      POSTGRES_DB: blackout
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+    command:
+      [
+        postgres,
+        -c,
+        "unix_socket_directories=/var/run/postgresql,/run/blackout-pg",
+        -c,
+        hba_file=/etc/blackout/pg_hba.conf,
+        -c,
+        max_connections=100,
+        -c,
+        shared_buffers=512MB,
+        -c,
+        default_statistics_target=100,
+        -c,
+        autovacuum_naptime=5s,
+        -c,
+        autovacuum_max_workers=2,
+        -c,
+        autovacuum_vacuum_cost_delay=5ms,
+        -c,
+        bgwriter_lru_maxpages=1000,
+        -c,
+        max_wal_size=4GB,
+        -c,
+        min_wal_size=1GB,
+        -c,
+        checkpoint_timeout=15min,
+        -c,
+        log_min_error_statement=panic,
+        -c,
+        log_min_messages=warning,
+        -c,
+        jit=off,
+        -c,
+        default_toast_compression=lz4,
+        -c,
+        wal_compression=lz4,
+        -c,
+        wal_writer_delay=1ms,
+        -c,
+        wal_writer_flush_after=0,
+        -c,
+        commit_delay=100,
+        -c,
+        commit_siblings=5,
+        -c,
+        shared_preload_libraries=pg_stat_statements,
+        -c,
+        pg_stat_statements.track=none,
+        -c,
+        pg_stat_statements.track_planning=off,
+      ]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - postgres-socket:/run/blackout-pg
+      - app-secrets:/run/secrets:ro
+    tmpfs:
+      - /run/blackout-admin:rw,noexec,nosuid,nodev,size=1m
+    networks: [portal]
+    depends_on:
+      bootstrap-secrets: { condition: service_completed_successfully }
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, psql, -Xw, -h, 127.0.0.1, -U, postgres, -d, postgres, -Atqc, SELECT 1]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    mem_limit: 3g
+    memswap_limit: 3g
+    shm_size: 256m
+
+  migrate:
+    logging: *bounded-logging
+    image: postgres:17-alpine@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7
+    entrypoint: [sh, /opt/blackout/migrate-db.sh]
+    environment:
+      POSTGRES_DB: blackout
+      PGHOST: postgres
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+    volumes:
+      - ./sql:/opt/blackout/sql:ro
+      - ./scripts/migrate-db.sh:/opt/blackout/migrate-db.sh:ro
+      - app-secrets:/run/secrets:ro
+    networks: [portal]
+    depends_on:
+      bootstrap-secrets: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+    restart: "no"
+    mem_limit: 128m
+    memswap_limit: 128m
+
+  api:
+    logging: *bounded-logging
+    build: .
+    image: blackout-nginx:v4
+    ports: ["${PORTAL_BIND:-0.0.0.0}:${PORTAL_PORT:-8080}:8080"]
+    volumes:
+      - postgres-socket:/run/blackout-pg:ro
+      - app-secrets:/run/secrets:ro
+      - type: volume
+        source: app-secrets
+        target: /var/lib/blackout-oidc
+        volume:
+          subpath: oidc-activation
+    tmpfs:
+      - /run/blackout:rw,noexec,nosuid,nodev,size=4m
+    depends_on:
+      bootstrap-secrets: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy, restart: true }
+      migrate: { condition: service_completed_successfully }
+    networks: [portal]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 384m
+    memswap_limit: 384m
+
+volumes:
+  postgres-data:
+  postgres-socket:
+  app-secrets:
+
+networks:
+  portal:

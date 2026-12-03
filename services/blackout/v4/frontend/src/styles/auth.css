@@ -1,0 +1,92 @@
+.auth-layout {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.auth-intro {
+  background: var(--blue);
+  color: white;
+  padding: 50px 64px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 60px;
+}
+
+.auth-intro h1 {
+  font-size: clamp(36px, 4.1vw, 64px);
+  line-height: 1.12;
+  letter-spacing: -1.5px;
+}
+
+.auth-intro p {
+  max-width: 410px;
+  color: #c2d4df;
+  line-height: 1.65;
+  font-size: 18px;
+}
+
+.auth-intro .intro-foot {
+  font-size: 13px;
+}
+
+.auth-form {
+  display: grid;
+  place-items: center;
+  background: white;
+  padding: 50px;
+}
+
+.auth-box {
+  width: 100%;
+  max-width: 400px;
+}
+
+.auth-box h2 {
+  margin-bottom: 12px;
+}
+
+.auth-box form {
+  margin-top: 32px;
+}
+
+.auth-box form > .primary {
+  margin-top: 8px;
+}
+
+.text-button {
+  background: none;
+  border: 0;
+  padding: 12px 0;
+  font-size: 14px;
+  margin-top: 12px;
+  color: #225d80;
+}
+
+.circuit {
+  display: flex;
+  align-items: center;
+  margin-top: 50px;
+  width: 85%;
+  gap: 0;
+}
+
+.circuit i {
+  display: block;
+  height: 14px;
+  width: 14px;
+  border: 2px solid #8fb4ca;
+  flex-shrink: 0;
+}
+
+.circuit b {
+  height: 2px;
+  flex: 1;
+  background: #8fb4ca;
+}
+
+.circuit i:last-child {
+  border-radius: 50%;
+  background: #8fb4ca;
+}

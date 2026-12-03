@@ -1,0 +1,16 @@
+export const pages: [string, string][] = [
+  ['overview', 'Обзор сети'],
+  ['topology', 'Схема сети'],
+  ['assets', 'Оборудование'],
+  ['incidents', 'Аварии'],
+  ['restoration', 'Восстановление'],
+  ['switching', 'Переключения'],
+  ['workorders', 'Наряды'],
+  ['crew', 'Кабинет бригады'],
+  ['planned-outages', 'Плановые отключения'],
+  ['shifts', 'Журнал и смены'],
+  ['members', 'Сотрудники и районы'],
+  ['clients', 'Интеграции'],
+  ['diagnostics', 'Диагностика'],
+  ['profile', 'Профиль и сессии'],
+];

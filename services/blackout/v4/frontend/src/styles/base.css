@@ -1,0 +1,157 @@
+:root {
+  font-family: 'IBM Plex Sans', sans-serif;
+  color: #183346;
+  background: #f1f5f7;
+  font-synthesis: none;
+  --blue: #173e57;
+  --green: #16745c;
+  --line: #dbe3e8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  border: 1px solid #bdcdd7;
+  background: white;
+  color: var(--blue);
+  padding: 0.6rem 1rem;
+  border-radius: 5px;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+button:hover {
+  background: #e8eff4;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+button.primary {
+  background: var(--blue);
+  color: white;
+  border-color: var(--blue);
+}
+
+button.primary:hover {
+  background: #245773;
+}
+
+a {
+  color: #1c638e;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid #df9b37;
+  outline-offset: 3px;
+}
+
+input,
+select,
+textarea {
+  border: 1px solid #b9c9d3;
+  background: white;
+  padding: 0.7rem 0.8rem;
+  border-radius: 4px;
+  width: 100%;
+  color: inherit;
+}
+
+textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+
+label {
+  display: grid;
+  gap: 0.4rem;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+form {
+  display: grid;
+  gap: 1rem;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin-top: 0;
+}
+
+h1 {
+  font-size: 30px;
+  line-height: 1.2;
+  font-weight: 600;
+}
+
+h2 {
+  font-size: 24px;
+  font-weight: 500;
+}
+
+h3 {
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.muted {
+  color: #5b7484;
+  line-height: 1.55;
+}
+
+.brand {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 27px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.brand small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  margin-top: 7px;
+}
+
+.brand-mark {
+  font-size: 40px;
+  font-weight: 400;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  height: 50px;
+  width: 50px;
+  display: grid;
+  place-items: center;
+}

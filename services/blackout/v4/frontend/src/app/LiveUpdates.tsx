@@ -1,0 +1,84 @@
+import { useApi } from '../api';
+import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+
+export function LiveUpdates({ organization }: { organization: string }) {
+  const query = useQueryClient();
+  const { request, refreshIdentity } = useApi();
+
+  const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    if (!organization) return;
+
+    let active = true,
+      failures = 0,
+      timer: ReturnType<typeof setTimeout> | undefined;
+    const abort = new AbortController();
+    const pause = (ms: number) =>
+      new Promise<void>((resolve) => {
+        const onAbort = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+
+        timer = setTimeout(() => {
+          abort.signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, ms);
+        abort.signal.addEventListener('abort', onAbort, { once: true });
+      });
+
+    async function listen() {
+      while (active) {
+        let failed = false;
+
+        try {
+          const response = await request('/api/events', { signal: abort.signal });
+
+          if (!response.ok || !response.body) throw new Error('Connection unavailable');
+
+          const frame = await response.text();
+          if (!active) return;
+          if (!frame.split('\n').includes('event: invalidate'))
+            throw new Error('Invalid update event');
+
+          setConnected(true);
+          failures = 0;
+          await refreshIdentity();
+          if (!active) return;
+          await query.invalidateQueries({
+            predicate: (q) =>
+              q.queryKey[0] === organization ||
+              (q.queryKey[0] === 'restoration' && q.queryKey[1] === organization),
+          });
+        } catch {
+          failed = true;
+        }
+
+        if (active) {
+          if (failed) {
+            setConnected(false);
+            failures++;
+          }
+
+          await pause(failed ? Math.min(5000, 500 * 2 ** Math.min(failures - 1, 4)) : 1000);
+        }
+      }
+    }
+
+    void listen();
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [organization, query, request, refreshIdentity]);
+
+  return (
+    <span className="connection" style={!connected ? { color: '#915c13' } : {}}>
+      {connected ? '● Онлайн' : '◌ Обновление по запросу'}
+    </span>
+  );
+}
