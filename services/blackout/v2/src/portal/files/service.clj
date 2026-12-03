@@ -427,20 +427,32 @@
 
 (defn cleanup!
   [ds cfg]
-  (db/with-transaction [tx ds]
-    (doseq
-      [row
-       (db/execute!
-        tx
-        ["SELECT id,object_key FROM files WHERE object_cleaned_at IS NULL
-           AND ((status='failed' AND updated_at<now()-interval '10 minutes')
-             OR (status='pending' AND updated_at<now()-interval '1 hour'))
-           ORDER BY updated_at LIMIT 100 FOR UPDATE SKIP LOCKED"])]
-      (with-client [s3 cfg] (delete-object! s3 (:object-key row)))
-      (db/write!
-       tx
-       ["UPDATE files SET status='failed',updated_at=now(),object_cleaned_at=now(),upload_attempt=NULL WHERE id=? AND status<>'ready'"
-        (:id row)]))))
+  ;; One S3 client for the whole sweep: tombstones arrive faster than uploads
+  ;; fail, so the sweep can be large and must not pay a client per object.
+  (with-client [s3 cfg]
+    (db/with-transaction [tx ds]
+      ;; Tombstones written by the org-scoped prune after it deletes files rows:
+      ;; the row is gone, so this is the only remaining reference to the object.
+      (doseq [row
+              (db/execute!
+               tx
+               ["SELECT object_key FROM file_object_tombstones
+                   ORDER BY created_at LIMIT 1000 FOR UPDATE SKIP LOCKED"])]
+        (delete-object! s3 (:object-key row))
+        (db/write! tx ["DELETE FROM file_object_tombstones WHERE object_key=?" (:object-key row)]))
+      (doseq
+        [row
+         (db/execute!
+          tx
+          ["SELECT id,object_key FROM files WHERE object_cleaned_at IS NULL
+             AND ((status='failed' AND updated_at<now()-interval '10 minutes')
+               OR (status='pending' AND updated_at<now()-interval '1 hour'))
+             ORDER BY updated_at LIMIT 100 FOR UPDATE SKIP LOCKED"])]
+        (delete-object! s3 (:object-key row))
+        (db/write!
+         tx
+         ["UPDATE files SET status='failed',updated_at=now(),object_cleaned_at=now(),upload_attempt=NULL WHERE id=? AND status<>'ready'"
+          (:id row)])))))
 
 (defn routes
   [ds cfg]

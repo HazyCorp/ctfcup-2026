@@ -55,6 +55,7 @@ GRANT INSERT, SELECT(id, subject, replay_payload, replay_available_at, deliverie
   UPDATE(replay_available_at, replayed_at, last_failed_at, error_code, deliveries) ON failed_messages TO portal_ingest;
 GRANT SELECT(id, object_key, status, updated_at, object_cleaned_at), UPDATE(status, upload_attempt, object_cleaned_at, updated_at)
   ON files TO portal_ingest;
+GRANT SELECT, UPDATE, DELETE ON file_object_tombstones TO portal_ingest;
 GRANT EXECUTE ON FUNCTION portal_prune_expired_state(),
   portal_record_ingest_failure(uuid,uuid,bytea,timestamptz,uuid,uuid,text,text,integer) TO portal_ingest;
 
