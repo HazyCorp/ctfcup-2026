@@ -35,6 +35,11 @@ func NewHTTP(svc *Service, apiURL, secret string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
+		if err := s.svc.store.Ping(); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte("store down"))
+			return
+		}
 		w.Write([]byte("ok"))
 	})
 	mux.HandleFunc("GET /api/chat/ws", s.handle)

@@ -6,15 +6,23 @@ namespace WindStation.Chat;
 
 public sealed class MongoStore
 {
+    private readonly IMongoDatabase database;
     private readonly IMongoCollection<BsonDocument> messages;
     private readonly IMongoCollection<BsonDocument> rooms;
     private readonly IMongoCollection<BsonDocument> telemetry;
 
     private MongoStore(IMongoDatabase database)
     {
+        this.database = database;
         messages = database.GetCollection<BsonDocument>("messages");
         rooms = database.GetCollection<BsonDocument>("rooms");
         telemetry = database.GetCollection<BsonDocument>("telemetry");
+    }
+
+    public async Task PingAsync()
+    {
+        using CancellationTokenSource cts = new(TimeSpan.FromSeconds(2));
+        await database.RunCommandAsync<BsonDocument>(new BsonDocument("ping", 1), cancellationToken: cts.Token);
     }
 
     public static async Task<MongoStore> ConnectAsync(string uri)

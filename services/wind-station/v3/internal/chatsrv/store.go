@@ -42,6 +42,12 @@ func nowF() float64 {
 	return float64(time.Now().UnixMicro()) / 1e6
 }
 
+func (st *Store) Ping() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return st.client.Ping(ctx, nil)
+}
+
 func OpenStore(uri string) (*Store, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

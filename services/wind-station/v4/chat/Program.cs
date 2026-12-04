@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Driver;
 using WindStation.Chat;
 
 Conf conf = Conf.Load();
@@ -30,7 +31,18 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
-app.MapMethods("/health", ["GET"], new Func<IResult>(() => Results.Text("ok")));
+app.MapMethods("/health", ["GET"], new Func<Task<IResult>>(async () =>
+{
+    try
+    {
+        await store.PingAsync();
+        return Results.Text("ok");
+    }
+    catch (Exception e) when (e is MongoException or OperationCanceledException)
+    {
+        return Results.Text("store down", statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+}));
 app.MapMethods("/api/chat/ws", ["GET"], new Func<HttpContext, Task>(ctx => Ws.Handler(ctx, service, conf)));
 app.MapMethods("/internal/chat/message", ["POST"], new Func<HttpContext, Task<IResult>>(ctx => Handlers.Message(ctx, service)));
 app.MapMethods("/internal/chat/messages", ["GET"], new Func<HttpContext, Task<IResult>>(ctx => Handlers.Messages(ctx, service)));

@@ -62,7 +62,7 @@ services:
       wind-station-storage:
         condition: service_healthy
       wind-station-chat:
-        condition: service_started
+        condition: service_healthy
     volumes:
       - "attachments-data:/var/lib/wind-station/attachments"
       - "ws-secrets:/run/ws-secrets:ro"
