@@ -70,6 +70,12 @@ map $request_uri $do_not_cache {
     proxy_cache cs;
     proxy_cache_valid 200 1h;
   }
+
+  # team logos (cs_teams[].logo), the files of cs_web/files/logos
+  location /logos/ {
+    root /var/www/cs;
+    expires 1h;
+  }
 {% endmacro %}
 
 # In Yandex Cloud a public address is 1:1 NAT to the private one: requests from the internet come to the private

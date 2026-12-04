@@ -12,6 +12,9 @@
     - /var/cache/nginx/cs
     - /var/cache/nginx/cs_flag_ids
 
+- name: team logos
+  copy: src=logos/ dest=/var/www/cs/logos/ owner=root group=root mode=0644 directory_mode=0755
+
 - name: ACME challenge webroot
   file: path=/var/www/letsencrypt state=directory owner=root group=root mode=0755
 

@@ -1,4 +1,4 @@
-# Checksystem (HackerDom/checksystem) for ctfcup: test deployment
+# Checksystem (HackerDom/checksystem) for ctfcup
 
 # The image is built on every host: base image + ../../checkers + cs.conf from the template
 # pinned: master of 2025-07-16, the patches (cs_image/files/patches) are written against it
@@ -28,20 +28,47 @@ cs_score_user: score
 cs_score_pass: "{{ lookup('ansible.builtin.password', playbook_dir + '/credentials/score_pass', length=24, chars=['ascii_letters', 'digits']) }}"
 # periods of the game in UTC, empty — endless game (for tests), for example:
 # cs_time: [["2026-12-05 09:00:00", "2026-12-05 17:00:00"]]
-cs_time: [["2026-11-28 16:30:00", "2026-11-28 17:30:00"]]
+# the final: 11:00-18:00 Istanbul (UTC+3), from the opening of the network to the end
+cs_time: [["2026-12-05 08:00:00", "2026-12-05 15:00:00"]]
 
-# id — team number in the cloud (network 10.60.N.0/24)
+# id — team number in the cloud (network 10.60.N.0/24); logo — cs_web/files/logos/N.png (128x128, served by nginx
+# on the master), without it the default /logo.png
 cs_teams:
-  - { id: 1, name: "First" }
-  - { id: 2, name: "Second" }
-  - { id: 3, name: "Third" }
+  - { id: 1, name: "f.society", logo: "/logos/1.png" }
+  - { id: 2, name: "171", logo: "/logos/2.png" }
+  - { id: 3, name: "k0nt0ra", logo: "/logos/3.png" }
+  - { id: 4, name: "DUCKERZ", logo: "/logos/4.png" }
+  - { id: 5, name: "Qix", logo: "/logos/5.png" }
+  - { id: 6, name: "amigus", logo: "/logos/6.png" }
+  - { id: 7, name: "L0stD3p", logo: "/logos/7.png" }
+  - { id: 8, name: "IBEEE" }
+  - { id: 9, name: "Hack-trickers", logo: "/logos/9.png" }
+  - { id: 10, name: "CUT", logo: "/logos/10.png" }
+  - { id: 11, name: "Drovosec", logo: "/logos/11.png" }
+  - { id: 12, name: "BESchildren", logo: "/logos/12.png" }
+  - { id: 13, name: "ПодЭгидой", logo: "/logos/13.png" }
+  - { id: 14, name: "1337_GiB", logo: "/logos/14.png" }
+  - { id: 15, name: "Caplag", logo: "/logos/15.png" }
+  - { id: 16, name: "The power of Elijah", logo: "/logos/16.png" }
+  - { id: 17, name: "Шустрые джентльмены", logo: "/logos/17.png" }
+  - { id: 18, name: "0girls1cup", logo: "/logos/18.png" }
+  - { id: 19, name: "?lasos", logo: "/logos/19.png" }
+  - { id: 20, name: "N0_captur3_flag?:_(", logo: "/logos/20.png" }
+  - { id: 21, name: "Команда Вьетнама" }
+  - { id: 22, name: "Mars" }
+  - { id: 23, name: "NPC1" }
+  - { id: 24, name: "NPC2" }
+  - { id: 25, name: "NPC3" }
+  - { id: 26, name: "NPC4" }
+  - { id: 27, name: "NPC5" }
 
 # vm — last octet of the service vm in the team network (number from the cloud services.txt),
 # checkers go to 10.6X.Y.<vm>; path is relative to /app in the image
 cs_services:
   - { id: 1, name: radio-service, vm: 4, tcp_port: 8080, timeout: 15, path: checkers/radio-service/v1/checker.py }
-  - { id: 2, name: blackout, vm: 5, tcp_port: 8080, timeout: 30, path: checkers/blackout/v1/checker.py }
+  - { id: 2, name: blackout, vm: 5, tcp_port: 8080, timeout: 60, path: checkers/blackout/v1/checker.py }
   - { id: 3, name: wind-station, vm: 6, tcp_port: 8080, timeout: 30, path: checkers/wind-station/v1/checker.py }
+  - { id: 4, name: water-chip, vm: 7, tcp_port: 8080, timeout: 30, path: checkers/water-chip/v1/checker.py }
 
 # Scoring: the formula before checksystem fef8a83 (patch cs_image/files/patches/old-scoring.patch), see doc/scoring.md:
 # flag price = number of teams, flag points start from 1. The phases don't affect the price any more, they only
@@ -61,7 +88,7 @@ cs_scoring:
 cs_web_workers: 4            # hypnotoad workers of web (master) and flags hosts
 cs_default_worker_jobs: 4    # scoreboard and other jobs, on the master
 cs_checker_worker_instances: 1
-cs_checker_worker_jobs: 16   # parallel checkers per instance
+cs_checker_worker_jobs: 32   # parallel checkers per instance (checker hosts: 8 vCPU, 8 GB)
 cs_limit_nofile: 10000
 
 # Database on the db host
