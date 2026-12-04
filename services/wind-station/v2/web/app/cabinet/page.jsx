@@ -21,8 +21,9 @@ export default function CabinetPage() {
   const [ticketText, setTicketText] = useState("");
   const [previewHTML, setPreviewHTML] = useState("");
   const [query, setQuery] = useState("");
-  const [tpl, setTpl] = useState("{{.City}}: {{round .Temperature}}°C, ветер {{round .WindSpeed}} м/с");
+  const [tpl, setTpl] = useState("");
   const [tplOut, setTplOut] = useState("");
+  const [tpls, setTpls] = useState([]);
 
   const loadObs = useCallback(() => {
     api("/api/observations").then((r) => {
@@ -33,6 +34,12 @@ export default function CabinetPage() {
   const loadTickets = useCallback(() => {
     api("/api/tickets").then((r) => {
       if (r.status === 200 && Array.isArray(r.body)) setTickets(r.body);
+    });
+  }, []);
+
+  const loadTpls = useCallback(() => {
+    api("/api/templates").then((r) => {
+      if (r.status === 200 && Array.isArray(r.body)) setTpls(r.body);
     });
   }, []);
 
@@ -51,9 +58,10 @@ export default function CabinetPage() {
         setContext(r.body.context);
         loadObs();
         loadTickets();
+        loadTpls();
       }
     });
-  }, [loadObs, loadTickets]);
+  }, [loadObs, loadTickets, loadTpls]);
 
   async function saveContext(ev) {
     ev.preventDefault();
@@ -127,6 +135,22 @@ export default function CabinetPage() {
     });
     if (r.status === 200 && r.body) setTplOut(r.body.text);
     else if (r.status === 400) setTplOut("Ошибка в шаблоне.");
+  }
+
+  async function saveTemplate(ev) {
+    ev.preventDefault();
+    const r = await api("/api/templates", {
+      method: "POST",
+      body: JSON.stringify({ template: tpl })
+    });
+    if (r.status === 200) {
+      setNotice("Шаблон сохранён.");
+      loadTpls();
+    } else if (r.status === 401) {
+      toLogin();
+    } else {
+      setNotice("Не удалось сохранить шаблон.");
+    }
   }
 
   return (
@@ -235,8 +259,19 @@ export default function CabinetPage() {
               <textarea className="ticketarea" rows={3} maxLength={4096}
                 value={tpl} onChange={(e) => setTpl(e.target.value)} required />
               <button className="btn primary" type="submit">Собрать превью</button>
+              <button className="btn" type="button" onClick={saveTemplate}>Сохранить</button>
             </form>
             {tplOut && <pre className="tplout">{tplOut}</pre>}
+            <h3>Сохранённые шаблоны</h3>
+            <ul className="tresults">
+              {tpls.map((t) => (
+                <li key={t.id}>
+                  {new Date(t.created * 1000).toLocaleString("ru-RU")} · {t.text}{" "}
+                  <button className="btn" type="button" onClick={() => setTpl(t.text)}>Открыть</button>
+                </li>
+              ))}
+            </ul>
+            {tpls.length === 0 && <p className="sub">Пока нет сохранённых шаблонов.</p>}
           </div>
 
           <div className="card auth-card">

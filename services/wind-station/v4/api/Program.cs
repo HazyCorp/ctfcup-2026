@@ -2,6 +2,12 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http.Features;
 using WindStation;
 
+ThreadPool.GetMinThreads(out int minWorkers, out int minIo);
+if (minWorkers < 64)
+{
+    ThreadPool.SetMinThreads(64, Math.Max(minIo, 64));
+}
+
 Conf conf = Conf.Load();
 await Setup.Run(conf);
 

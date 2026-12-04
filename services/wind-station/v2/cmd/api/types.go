@@ -52,6 +52,16 @@ type observationOut struct {
 	Created       float64 `json:"created"`
 }
 
+type templateIn struct {
+	Template string `json:"template"`
+}
+
+type templateOut struct {
+	ID      int64   `json:"id"`
+	Text    string  `json:"text"`
+	Created float64 `json:"created"`
+}
+
 type replyOut struct {
 	ID      int64   `json:"id"`
 	Text    string  `json:"text"`

@@ -317,4 +317,5 @@ table.obs th { color: var(--muted); font-weight: 600; white-space: nowrap; }
 .ticketarea:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .treply { margin-top: 6px; color: #b9f0d6; font-size: 0.9rem; }
 .ok { background: #123a2e; border: 1px solid #1f6b52; color: #b9f0d6; border-radius: var(--radius); padding: 10px 14px; }
+#cabinet > .ok { margin-bottom: 18px; }
 .err { background: #3a1220; border: 1px solid #6b1f3a; color: #f0b9c9; border-radius: var(--radius); padding: 10px 14px; }

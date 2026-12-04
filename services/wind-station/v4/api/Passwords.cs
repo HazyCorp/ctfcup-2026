@@ -56,9 +56,4 @@ public static class Passwords
         }
         return got.Length == want.Length && CryptographicOperations.FixedTimeEquals(got, want);
     }
-
-    public static string DummyHash()
-    {
-        return Hash("dummy-password-for-timing", NewSalt());
-    }
 }

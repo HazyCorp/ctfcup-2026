@@ -60,8 +60,17 @@ type TicketReply struct {
 
 func (TicketReply) TableName() string { return "ticket_replies" }
 
+type Template struct {
+	ID      int64   `gorm:"primaryKey;autoIncrement"`
+	UserID  int64   `gorm:"column:user_id;not null"`
+	Text    string  `gorm:"type:text;not null"`
+	Created float64 `gorm:"type:double precision;not null;default:0"`
+}
+
+func (Template) TableName() string { return "templates" }
+
 func Models() []any {
-	return []any{&User{}, &Session{}, &Observation{}, &Upload{}, &Ticket{}, &TicketReply{}}
+	return []any{&User{}, &Session{}, &Observation{}, &Upload{}, &Ticket{}, &TicketReply{}, &Template{}}
 }
 
 var constraints = []string{
@@ -77,13 +86,17 @@ var constraints = []string{
 		ALTER TABLE uploads ADD CONSTRAINT uploads_user_id_fkey
 			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
 	EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
+	`DO $$ BEGIN
+		ALTER TABLE templates ADD CONSTRAINT templates_user_id_fkey
+			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+	EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
 }
 
 var roleSetup = []string{
 	`DO $$ BEGIN CREATE ROLE wind_app LOGIN PASSWORD 'wind_app'; EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
 	`DO $$ BEGIN CREATE ROLE wind_tickets LOGIN PASSWORD 'wind_tickets'; EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
-	`GRANT SELECT, INSERT, UPDATE, DELETE ON users, sessions, observations, uploads TO wind_app`,
-	`GRANT USAGE, SELECT ON SEQUENCE users_id_seq, observations_id_seq TO wind_app`,
+	`GRANT SELECT, INSERT, UPDATE, DELETE ON users, sessions, observations, uploads, templates TO wind_app`,
+	`GRANT USAGE, SELECT ON SEQUENCE users_id_seq, observations_id_seq, templates_id_seq TO wind_app`,
 	`GRANT SELECT, INSERT ON tickets, ticket_replies TO wind_tickets`,
 	`GRANT USAGE, SELECT ON SEQUENCE tickets_id_seq, ticket_replies_id_seq TO wind_tickets`,
 }

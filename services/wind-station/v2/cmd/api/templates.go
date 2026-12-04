@@ -27,14 +27,57 @@ func (a *app) templateData(u *userRow) alerttpl.Data {
 	}
 }
 
+const templateColumns = "id, text, created"
+
+func (a *app) createTemplate(w http.ResponseWriter, r *http.Request) {
+	u, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var in templateIn
+	if err := httpx.Decode(w, r, &in); err != nil {
+		httpx.Err(w, 400, "bad json")
+		return
+	}
+	if len(in.Template) < 1 || len(in.Template) > 4096 {
+		httpx.Err(w, 422, "template from 1 to 4096 characters")
+		return
+	}
+	if !alerttpl.Valid(in.Template) {
+		httpx.Err(w, 422, "bad template")
+		return
+	}
+	row := store.Template{UserID: u.ID, Text: in.Template, Created: nowF()}
+	if err := a.db.Create(&row).Error; err != nil {
+		httpx.Err(w, 500, "store error")
+		return
+	}
+	httpx.JSON(w, 200, templateOut{ID: row.ID, Text: row.Text, Created: row.Created})
+}
+
+func (a *app) listTemplates(w http.ResponseWriter, r *http.Request) {
+	u, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	list := []templateOut{}
+	err := a.db.Model(&store.Template{}).
+		Select(templateColumns).
+		Where("user_id = ?", u.ID).Order("id DESC").Limit(maxList).
+		Find(&list).Error
+	if err != nil {
+		httpx.Err(w, 500, "store error")
+		return
+	}
+	httpx.JSON(w, 200, list)
+}
+
 func (a *app) previewTemplate(w http.ResponseWriter, r *http.Request) {
 	u, ok := a.requireUser(w, r)
 	if !ok {
 		return
 	}
-	var in struct {
-		Template string `json:"template"`
-	}
+	var in templateIn
 	if err := httpx.Decode(w, r, &in); err != nil {
 		httpx.Err(w, 400, "bad json")
 		return

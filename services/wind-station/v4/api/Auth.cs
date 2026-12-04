@@ -64,7 +64,7 @@ public sealed partial class App
             return await LogFailedLogin(ctx, username);
         }
         string salt = "";
-        string hash = Passwords.DummyHash();
+        string hash = "";
         long id = 0;
         bool isAdmin = false;
         try
@@ -86,6 +86,11 @@ public sealed partial class App
         catch (PostgresException)
         {
             return Httpx.Err(500, "store error");
+        }
+        if (id == 0)
+        {
+            salt = "00000000000000000000000000000000";
+            hash = "0000000000000000000000000000000000000000000000000000000000000000";
         }
         bool ok = Passwords.Verify(password, salt, hash);
         if (id == 0 || !ok)

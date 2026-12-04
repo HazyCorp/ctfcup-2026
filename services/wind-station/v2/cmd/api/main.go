@@ -62,6 +62,8 @@ func main() {
 	mux.HandleFunc("GET /api/tickets", a.listTickets)
 	mux.HandleFunc("POST /api/tickets/preview", a.previewTicket)
 	mux.HandleFunc("POST /api/tickets/{id}/reply", a.replyTicket)
+	mux.HandleFunc("POST /api/templates", a.createTemplate)
+	mux.HandleFunc("GET /api/templates", a.listTemplates)
 	mux.HandleFunc("POST /api/templates/preview", a.previewTemplate)
 	mux.HandleFunc("POST /api/exports/{name}", a.exportPut)
 	mux.HandleFunc("GET /api/exports", a.exportGet)

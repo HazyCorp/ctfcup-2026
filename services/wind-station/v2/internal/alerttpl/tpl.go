@@ -59,6 +59,11 @@ var funcMap = template.FuncMap{
 	},
 }
 
+func Valid(src string) bool {
+	_, err := template.New("alert").Funcs(funcMap).Parse(src)
+	return err == nil
+}
+
 func Preview(src string, data Data) (string, error) {
 	t, err := template.New("alert").Funcs(funcMap).Parse(src)
 	if err != nil {

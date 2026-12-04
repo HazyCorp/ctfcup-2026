@@ -214,8 +214,6 @@ export default function ChatPage() {
               }}>
               {advanced ? "Обычный поиск" : "Расширенный запрос"}
             </button>
-            {" "}
-            расширенный принимает JSON-фильтр: <code className="ws-ref">{"{ \"text\": \"...\" }"}</code>
           </p>
           {advanced && (
             <textarea

@@ -24,7 +24,7 @@ export default function CabinetPage() {
   const [ticketText, setTicketText] = useState("");
   const [previewHTML, setPreviewHTML] = useState("");
   const [query, setQuery] = useState("");
-  const [tpl, setTpl] = useState("{{.City}}: {{round .Temperature}}°C, ветер {{round .WindSpeed}} м/с");
+  const [tpl, setTpl] = useState("");
   const [tplOut, setTplOut] = useState("");
 
   const loadObs = useCallback(() => {
