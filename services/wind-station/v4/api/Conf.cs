@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text;
 
 namespace WindStation;
@@ -28,7 +29,25 @@ public sealed class Conf
     private static string Env(string name, string fallback)
     {
         string? value = Environment.GetEnvironmentVariable(name);
-        return string.IsNullOrEmpty(value) ? fallback : value;
+        if (!string.IsNullOrEmpty(value))
+        {
+            return value;
+        }
+        string? path = Environment.GetEnvironmentVariable(name + "_FILE");
+        if (!string.IsNullOrEmpty(path))
+        {
+            try
+            {
+                return File.ReadAllText(path).Trim();
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+        return fallback;
     }
 
     private static int EnvInt(string name, int fallback)

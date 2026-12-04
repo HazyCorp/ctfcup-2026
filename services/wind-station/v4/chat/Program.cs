@@ -20,7 +20,7 @@ app.Use(async (ctx, next) =>
         string header = ctx.Request.Headers["x-wind-internal"].ToString();
         byte[] got = Encoding.UTF8.GetBytes(header);
         byte[] want = Encoding.UTF8.GetBytes(conf.InternalSecret);
-        if (got.Length != want.Length || !CryptographicOperations.FixedTimeEquals(got, want))
+        if (want.Length == 0 || got.Length != want.Length || !CryptographicOperations.FixedTimeEquals(got, want))
         {
             ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
             await ctx.Response.WriteAsync("{\"error\":\"internal only\"}");

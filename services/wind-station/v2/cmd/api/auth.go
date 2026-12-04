@@ -119,7 +119,7 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) internalVerify(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("X-Wind-Station-Internal") != a.cfg.InternalSecret {
+	if a.cfg.InternalSecret == "" || r.Header.Get("X-Wind-Station-Internal") != a.cfg.InternalSecret {
 		httpx.Err(w, 403, "internal only")
 		return
 	}

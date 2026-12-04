@@ -148,6 +148,10 @@ public static class Setup
             await using NpgsqlCommand cmd = new(stmt, conn);
             await cmd.ExecuteNonQueryAsync();
         }
+        if (string.IsNullOrEmpty(conf.AdminUser) || string.IsNullOrEmpty(conf.AdminPassword))
+        {
+            return;
+        }
         await using NpgsqlConnection main = await source.OpenConnectionAsync();
         long foundId = 0;
         bool wasAdmin = false;

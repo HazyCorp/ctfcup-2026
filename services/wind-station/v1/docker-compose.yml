@@ -37,10 +37,14 @@ services:
       WS_TICKETS_DSN: "postgresql+asyncpg://wind_tickets:wind_tickets@wind-station-db:5432/windstation"
       WS_SETUP_DSN: "postgresql+asyncpg://wind:wind@wind-station-db:5432/windstation"
       WS_ADMIN_USER: admin
-      WS_ADMIN_PASSWORD: wind-admin-42
+      WS_ADMIN_PASSWORD_FILE: /run/ws-secrets/admin-password
     depends_on:
+      wind-station-secrets:
+        condition: service_completed_successfully
       wind-station-db:
         condition: service_healthy
+    volumes:
+      - "ws-secrets:/run/ws-secrets:ro"
     ports:
       - "8081:8080"
   wind-station-admin:
@@ -55,6 +59,20 @@ services:
       - wind-station-api
     ports:
       - "8082:8080"
+  wind-station-secrets:
+    image: alpine:3.21
+    restart: "no"
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        gen() {
+          [ -s "/run/ws-secrets/$$1" ] ||
+            head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "/run/ws-secrets/$$1"
+        }
+        gen admin-password
+    volumes:
+      - "ws-secrets:/run/ws-secrets"
   wind-station-db:
     image: postgres:17-alpine
     cpus: 1
@@ -76,3 +94,4 @@ services:
 
 volumes:
   db-data:
+  ws-secrets:

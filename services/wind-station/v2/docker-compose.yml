@@ -40,7 +40,7 @@ services:
       WS_TICKETS_DSN: postgres://wind_tickets:wind_tickets@wind-station-db:5432/windstation?sslmode=disable
       WS_SETUP_DSN: postgres://wind:wind@wind-station-db:5432/windstation?sslmode=disable
       WS_ADMIN_USER: admin
-      WS_ADMIN_PASSWORD: wind-admin-42
+      WS_ADMIN_PASSWORD_FILE: /run/ws-secrets/admin-password
       WS_TTL: 2400
       WS_EXPORTS_DIR: /var/lib/wind-station/exports
       WS_CHAT_GRPC: wind-station-chat:8083
@@ -48,9 +48,11 @@ services:
       WS_S3_KEY: wind
       WS_S3_SECRET: wind-storage-1
       WS_S3_BUCKET: wind-uploads
-      WS_INTERNAL_SECRET: wind-internal-42
+      WS_INTERNAL_SECRET_FILE: /run/ws-secrets/internal-secret
       WS_API_URL: http://wind-station-api:8080
     depends_on:
+      wind-station-secrets:
+        condition: service_completed_successfully
       wind-station-db:
         condition: service_healthy
       wind-station-storage:
@@ -59,6 +61,7 @@ services:
         condition: service_started
     volumes:
       - "exports-data:/var/lib/wind-station/exports"
+      - "ws-secrets:/run/ws-secrets:ro"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
       interval: 5s
@@ -87,13 +90,17 @@ services:
       WS_GRPC_PORT: 8083
       WS_WS_PORT: 8080
       WS_API_URL: http://wind-station-api:8080
-      WS_INTERNAL_SECRET: wind-internal-42
+      WS_INTERNAL_SECRET_FILE: /run/ws-secrets/internal-secret
       WS_TTL: 2400
     depends_on:
+      wind-station-secrets:
+        condition: service_completed_successfully
       wind-station-mongo:
         condition: service_healthy
       wind-station-cache:
         condition: service_healthy
+    volumes:
+      - "ws-secrets:/run/ws-secrets:ro"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
       interval: 5s
@@ -113,6 +120,21 @@ services:
       - wind-station-api
     ports:
       - "8082:8080"
+  wind-station-secrets:
+    image: alpine:3.21
+    restart: "no"
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        gen() {
+          [ -s "/run/ws-secrets/$$1" ] ||
+            head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "/run/ws-secrets/$$1"
+        }
+        gen admin-password
+        gen internal-secret
+    volumes:
+      - "ws-secrets:/run/ws-secrets"
   wind-station-db:
     image: postgres:17-alpine
     cpus: 1
@@ -189,3 +211,4 @@ volumes:
   mongo-data:
   storage-data:
   exports-data:
+  ws-secrets:

@@ -40,11 +40,11 @@ services:
       WS_BILLING_DSN: postgres://wind_pay:wind_pay@wind-station-db:5432/windstation?sslmode=disable
       WS_LOGS_DSN: postgres://wind_logs:wind_logs@wind-station-db:5432/windstation?sslmode=disable
       WS_ADMIN_USER: admin
-      WS_ADMIN_PASSWORD: wind-admin-42
+      WS_ADMIN_PASSWORD_FILE: /run/ws-secrets/admin-password
       WS_TTL: 2400
       WS_LOGIN_FAIL_TTL: 86400
       WS_CHAT_COST: 150
-      WS_JWT_SECRET: wind-jwt-2026-v4
+      WS_JWT_SECRET_FILE: /run/ws-secrets/jwt-secret
       WS_JWT_TTL: 3600
       WS_ATTACHMENTS_DIR: /var/lib/wind-station/attachments
       WS_CHAT_URL: http://wind-station-chat:8080
@@ -52,9 +52,11 @@ services:
       WS_S3_KEY: wind
       WS_S3_SECRET: wind-storage-1
       WS_S3_BUCKET: wind-uploads
-      WS_INTERNAL_SECRET: wind-internal-42
+      WS_INTERNAL_SECRET_FILE: /run/ws-secrets/internal-secret
       WS_API_URL: http://wind-station-api:8080
     depends_on:
+      wind-station-secrets:
+        condition: service_completed_successfully
       wind-station-db:
         condition: service_healthy
       wind-station-storage:
@@ -63,6 +65,7 @@ services:
         condition: service_started
     volumes:
       - "attachments-data:/var/lib/wind-station/attachments"
+      - "ws-secrets:/run/ws-secrets:ro"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
       interval: 5s
@@ -87,14 +90,18 @@ services:
       WS_MONGO_URI: mongodb://wind-station-mongo:27017/windchat
       WS_KVIATOR_URL: http://wind-station-cache:8080
       WS_API_URL: http://wind-station-api:8080
-      WS_INTERNAL_SECRET: wind-internal-42
+      WS_INTERNAL_SECRET_FILE: /run/ws-secrets/internal-secret
       WS_TTL: 2400
       WS_CACHE_TTL: 3600
     depends_on:
+      wind-station-secrets:
+        condition: service_completed_successfully
       wind-station-mongo:
         condition: service_healthy
       wind-station-cache:
         condition: service_healthy
+    volumes:
+      - "ws-secrets:/run/ws-secrets:ro"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
       interval: 5s
@@ -116,6 +123,22 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+  wind-station-secrets:
+    image: alpine:3.21
+    restart: "no"
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        gen() {
+          [ -s "/run/ws-secrets/$$1" ] ||
+            head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "/run/ws-secrets/$$1"
+        }
+        gen admin-password
+        gen internal-secret
+        gen jwt-secret
+    volumes:
+      - "ws-secrets:/run/ws-secrets"
   wind-station-db:
     image: postgres:17-alpine
     cpus: 1
@@ -175,3 +198,4 @@ volumes:
   mongo-data:
   storage-data:
   attachments-data:
+  ws-secrets:

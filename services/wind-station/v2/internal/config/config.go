@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
@@ -35,6 +36,20 @@ func envStr(name, def string) string {
 	return def
 }
 
+func envSecret(name string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	if f := os.Getenv(name + "_FILE"); f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(b))
+	}
+	return ""
+}
+
 func envInt(name string, def int) int {
 	if v := os.Getenv(name); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -51,7 +66,7 @@ func Load() Config {
 		TicketsDSN:     envStr("WS_TICKETS_DSN", "postgres://wind_tickets:wind_tickets@localhost:5432/windstation"),
 		SetupDSN:       envStr("WS_SETUP_DSN", "postgres://wind:wind@localhost:5432/windstation"),
 		AdminUser:      envStr("WS_ADMIN_USER", ""),
-		AdminPassword:  envStr("WS_ADMIN_PASSWORD", ""),
+		AdminPassword:  envSecret("WS_ADMIN_PASSWORD"),
 		TTLSeconds:     envInt("WS_TTL", 2400),
 		ExportsDir:     envStr("WS_EXPORTS_DIR", "/var/lib/wind-station/exports"),
 		ChatGRPC:       envStr("WS_CHAT_GRPC", "localhost:8083"),
@@ -59,7 +74,7 @@ func Load() Config {
 		S3Key:          envStr("WS_S3_KEY", "wind"),
 		S3Secret:       envStr("WS_S3_SECRET", "wind-storage-1"),
 		S3Bucket:       envStr("WS_S3_BUCKET", "wind-uploads"),
-		InternalSecret: envStr("WS_INTERNAL_SECRET", "wind-internal-42"),
+		InternalSecret: envSecret("WS_INTERNAL_SECRET"),
 		APIURL:         envStr("WS_API_URL", "http://localhost:8080"),
 		MongoURI:       envStr("WS_MONGO_URI", "mongodb://localhost:27017"),
 		RedisAddr:      envStr("WS_REDIS_ADDR", "localhost:6379"),

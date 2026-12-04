@@ -107,9 +107,13 @@ static int find_header(const char *resp, size_t hdr_len, const char *name,
         if (ll > name_len && line[name_len] == ':' &&
             strncasecmp(line, name, name_len) == 0) {
             char *v = line + name_len + 1;
-            while (*v == ' ' || *v == '\r') v++;
+            while (*v == ' ' || *v == '\t') v++;
             out[out_sz - 1] = 0;
             snprintf(out, out_sz, "%s", v);
+            size_t n = strlen(out);
+            while (n > 0 && (out[n - 1] == '\r' || out[n - 1] == '\n' ||
+                             out[n - 1] == ' ' || out[n - 1] == '\t'))
+                out[--n] = 0;
             return out[0] ? 1 : 0;
         }
         p = eol + 1;
