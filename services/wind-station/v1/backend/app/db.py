@@ -9,8 +9,10 @@ from sqlalchemy.orm import DeclarativeBase
 
 from .settings import WS_DSN, WS_TICKETS_DSN
 
-engine = create_async_engine(WS_DSN, pool_pre_ping=True)
-tickets_engine = create_async_engine(WS_TICKETS_DSN, pool_pre_ping=True)
+engine = create_async_engine(WS_DSN, pool_pre_ping=True, pool_size=15, max_overflow=15)
+tickets_engine = create_async_engine(
+    WS_TICKETS_DSN, pool_pre_ping=True, pool_size=15, max_overflow=15
+)
 
 SessionFactory = async_sessionmaker(engine, expire_on_commit=False)
 TicketsSessionFactory = async_sessionmaker(tickets_engine, expire_on_commit=False)

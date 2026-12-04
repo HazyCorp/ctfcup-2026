@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -68,6 +69,8 @@ async def seed_admin() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=8))
     setup_engine = create_async_engine(WS_SETUP_DSN)
     try:
         async with setup_engine.begin() as conn:

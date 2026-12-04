@@ -5,17 +5,40 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <netdb.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 
 #define RESP_MAX (2 * 1024 * 1024)
-#define BACKEND_TIMEOUT_SEC 5
+#define BACKEND_TIMEOUT_SEC 15
 
 static const char *backend_spec(void)
 {
     const char *s = getenv("WS_BACKEND");
     return (s && *s) ? s : "127.0.0.1:8080";
+}
+
+static int connect_with_timeout(int s, const struct sockaddr *addr, socklen_t len)
+{
+    int flags = fcntl(s, F_GETFL, 0);
+    if (flags < 0) return -1;
+    if (fcntl(s, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
+    if (connect(s, addr, len) == 0)
+        return fcntl(s, F_SETFL, flags);
+    if (errno != EINPROGRESS) return -1;
+    struct pollfd pfd;
+    pfd.fd = s;
+    pfd.events = POLLOUT;
+    pfd.revents = 0;
+    if (poll(&pfd, 1, BACKEND_TIMEOUT_SEC * 1000) <= 0) return -1;
+    int err = 0;
+    socklen_t err_len = sizeof(err);
+    if (getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &err_len) < 0 || err != 0)
+        return -1;
+    return fcntl(s, F_SETFL, flags);
 }
 
 static int backend_connect(const char *spec, char *host_out, size_t host_sz)
@@ -48,7 +71,7 @@ static int backend_connect(const char *spec, char *host_out, size_t host_sz)
     struct timeval tv = { BACKEND_TIMEOUT_SEC, 0 };
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-    if (connect(s, ai->ai_addr, ai->ai_addrlen) < 0) {
+    if (connect_with_timeout(s, ai->ai_addr, ai->ai_addrlen) < 0) {
         close(s);
         freeaddrinfo(ai);
         return -1;
