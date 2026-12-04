@@ -1,0 +1,21 @@
+:root {
+  --wc-bg: #1c1913;
+  --wc-bg-deep: #14120d;
+  --wc-panel: #26221a;
+  --wc-panel-raised: #2e2920;
+  --wc-panel-inset: #1e1b14;
+  --wc-text: #e8c87a;
+  --wc-text-dim: #b8a77e;
+  --wc-text-faint: #8a7c5c;
+  --wc-success: #9db87a;
+  --wc-warning: #e08a3c;
+  --wc-error: #e05a3c;
+  --wc-info: #7fa8b8;
+  --wc-border: #6b5a33;
+  --wc-border-rust: #7a4a2e;
+  --wc-focus: #f0d68a;
+  --wc-font-mono: 'IBM Plex Mono', ui-monospace, 'Courier New', monospace;
+  --wc-font-display: 'Oswald', 'Arial Narrow', sans-serif;
+  --wc-sidebar-width: 300px;
+  --wc-max-width: 1440px;
+}
