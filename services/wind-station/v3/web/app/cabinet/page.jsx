@@ -212,7 +212,7 @@ export default function CabinetPage() {
             <h2>Заявка о проблеме</h2>
             <form onSubmit={submitTicket}>
               <textarea className="ticketarea" rows={4} minLength={3} maxLength={4096}
-                placeholder="Опишите проблему (поддерживается **markdown** и [ресурсные ссылки](windstation://self))"
+                placeholder="Опишите проблему"
                 value={ticketText} onChange={(e) => setTicketText(e.target.value)} required />
               <button className="btn" type="button" onClick={doPreview}>Предпросмотр</button>
               <button className="btn primary" type="submit">Отправить</button>
@@ -247,8 +247,7 @@ export default function CabinetPage() {
           <div className="card auth-card">
             <h2>Шаблон рассылки</h2>
             <p className="sub">
-              Собственный шаблон сводки: слоты вида {"{{.City}}, {{round .Temperature}}, {{.WindSpeed}}"} —
-              соберётся из последних наблюдений.
+              Собственный шаблон сводки
             </p>
             <form onSubmit={doTemplate}>
               <textarea className="ticketarea" rows={3} maxLength={4096}
