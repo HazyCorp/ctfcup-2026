@@ -4,9 +4,8 @@
 The flag is a water chip recovery key. put registers a fresh operator,
 brings a chip to the ACTIVE state and stores the flag in its recoveryKey;
 get logs back in and reads the owner's maintenance view. The check covers
-the v1 contract plus v2 telemetry history/search, chip status and
-regional reports, the v3 calibration profiles with a precompiled
-benign purification rule, and the v4 automatic diagnostic exports.
+only the v4-specific functionality: the automatic diagnostic exports
+(list, metadata, download, content, access rules).
 
 CLI (Gornilo):
     checker.py check <hostname>

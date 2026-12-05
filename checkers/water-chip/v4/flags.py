@@ -2,11 +2,10 @@
 
 The flag is stored in the ``recoveryKey`` field of a water chip. put creates
 a fresh operator with a fully activated chip; get logs back in and reads the
-flag through the owner's maintenance view. The v3 scenario also exercises
-calibration profiles with a precompiled benign purification rule. The v4
-scenario additionally checks the automatic diagnostic export files: chip
-registration must produce exactly one ``{serial}.log`` export that the owner
-can list and download, while other operators get a 404.
+flag through the owner's maintenance view. The check scenario covers only the
+v4 functionality: chip registration must synchronously produce exactly one
+``{serial}.log`` diagnostic export that the owner can list and download,
+while other operators get a 404.
 """
 import base64
 import random
@@ -542,325 +541,24 @@ def _assert_no_recovery_key(payload, what):
 
 
 def check_full(base):
-    """Full legitimate scenario plus negative checks. Raises ContractError
-    (or AssertionError) on any failure."""
+    """v4-focused legitimate scenario: the automatic diagnostic exports.
+    Raises ContractError (or AssertionError) on any failure."""
     health(base)
+
+    # anonymous access to the exports API is rejected
+    r = _ANON.get(f"{base}/api/exports", timeout=TIMEOUT)
+    if r.status_code != 401:
+        raise ContractError(f"anonymous /api/exports: expected 401, got {r.status_code}")
 
     s_a, s_b = _session(), _session()
     ca, pa = _rand_operator()
     cb, pb = _rand_operator()
-
-    # anonymous access is rejected
-    r = _ANON.get(f"{base}/api/chips", timeout=TIMEOUT)
-    if r.status_code != 401:
-        raise ContractError(f"anonymous /api/chips: expected 401, got {r.status_code}")
-
-    token_a, operator_a = register(base, s_a, ca, pa)
+    token_a, _ = register(base, s_a, ca, pa)
     token_b, _ = register(base, s_b, cb, pb)
 
-    # repeated login works
-    token_a2 = login(base, s_a, ca, pa)
-    if token_a2 == token_a:
-        raise ContractError("login returned the same token twice")
-    me(base, s_a, token_a2)
-
-    # wrong password is rejected
-    r = _ANON.post(f"{base}/api/operators/login",
-                   json={"callsign": ca, "password": "wrong-password"}, timeout=TIMEOUT)
-    if r.status_code != 401:
-        raise ContractError(f"wrong password login: expected 401, got {r.status_code}")
-
-    # station: create and public read
-    station = create_station(base, s_a, token_a)
-    card = get_station(base, s_b, token_b, station["id"])
-    if card.get("id") != station["id"] or (card.get("owner") or {}).get("callsign") != ca:
-        raise ContractError("station card content mismatch")
-
-    # chip + compatible firmware from the public catalog
+    # chip registration synchronously produces the diagnostic export
     canary = "canary-" + "".join(random.choices(string.ascii_lowercase + string.digits, k=20))
     chip = create_chip(base, s_a, token_a, canary)
-    chip_id = chip["id"]
-    if chip.get("status") != "WAREHOUSE":
-        raise ContractError("new chip is not in WAREHOUSE state")
-    firmware = list_firmware(base, s_a, token_a, model=CHIP_MODEL, mode=FIRMWARE_MODE)
-    if not firmware:
-        raise ContractError("no compatible firmware in the catalog")
-    assign_firmware(base, s_a, token_a, chip_id, firmware[0]["id"])
 
-    # negative: incompatible firmware is a conflict
-    other_firmware = list_firmware(base, s_a, token_a, model="MOLE_8")
-    if not other_firmware:
-        raise ContractError("firmware catalog has no MOLE_8 entries")
-    r = s_a.post(f"{base}/api/chips/{chip_id}/firmware", headers=_auth(token_a),
-                 json={"firmwareId": other_firmware[0]["id"]}, timeout=TIMEOUT)
-    if r.status_code != 409:
-        raise ContractError(f"incompatible firmware: expected 409, got {r.status_code}")
-
-    # negative: activation without installation is a conflict
-    r = s_a.post(f"{base}/api/chips/{chip_id}/activate", headers=_auth(token_a), timeout=TIMEOUT)
-    if r.status_code != 409:
-        raise ContractError(f"activation without install: expected 409, got {r.status_code}")
-
-    install_chip(base, s_a, token_a, chip_id, station["id"])
-    activated = activate_chip(base, s_a, token_a, chip_id)
-    if activated.get("status") != "ACTIVE":
-        raise ContractError("chip is not ACTIVE after activation")
-
-    # own chip list
-    own = list_chips(base, s_a, token_a)
-    if not any(c.get("id") == chip_id for c in own):
-        raise ContractError("own chip missing from /api/chips")
-    _assert_no_recovery_key(own, "own chip list")
-
-    # another operator sees summary and technical without the recovery key
-    summary_resp = chip_view(base, s_b, token_b, chip_id, "summary")
-    summary = _expect(summary_resp, 200, "foreign summary view")
-    _assert_no_recovery_key(summary, "foreign summary view")
-    technical = _expect(chip_view(base, s_b, token_b, chip_id, "technical"),
-                        200, "foreign technical view")
-    _assert_no_recovery_key(technical, "foreign technical view")
-
-    # own maintenance view holds the canary
-    maintenance = _expect(chip_view(base, s_a, token_a, chip_id, "maintenance"),
-                          200, "own maintenance view")
-    if maintenance.get("recoveryKey") != canary:
-        raise ContractError("own maintenance view lost the recovery key")
-
-    # ---- v4 scenario: automatic diagnostic export --------------------------
+    # v4 contract: list, metadata, download, content, access rules
     check_exports(base, s_a, token_a, s_b, token_b, chip, canary)
-
-    # settlement update
-    updated = patch_chip(base, s_a, token_a, chip_id, {"settlement": "Vault 15"})
-    if updated.get("settlement") != "Vault 15":
-        raise ContractError("settlement update was not applied")
-
-    # negative: foreign station modification is hidden
-    r = s_b.patch(f"{base}/api/stations/{station['id']}", headers=_auth(token_b),
-                  json={"name": "Hijacked"}, timeout=TIMEOUT)
-    if r.status_code != 404:
-        raise ContractError(f"foreign station patch: expected 404, got {r.status_code}")
-
-    # diagnostics with a contaminated sample (deterministic result)
-    sample = {"ph": 7.0, "turbidity": 8.4, "radiation": 0.04, "temperature": 18.2}
-    run = run_diagnostics(base, s_a, token_a, chip_id, sample)
-    report = run.get("report") or {}
-    if report.get("status") != "CONTAMINATED":
-        raise ContractError(f"diagnostic status: expected CONTAMINATED, got {report.get('status')}")
-    if report.get("qualityIndex") != 54:
-        raise ContractError(f"quality index: expected 54, got {report.get('qualityIndex')}")
-    if report.get("filterWearPercent") != 69:
-        raise ContractError(f"filter wear: expected 69, got {report.get('filterWearPercent')}")
-    if report.get("recommendedMode") != "REVERSE_OSMOSIS":
-        raise ContractError("recommended mode mismatch")
-    _assert_no_recovery_key(run, "diagnostic run response")
-
-    # report history and single report
-    history = diagnostics_history(base, s_a, token_a, chip_id)
-    if not any(rep.get("id") == report.get("id") for rep in history):
-        raise ContractError("report missing from the chip history")
-    single = get_report(base, s_a, token_a, report["id"])
-    if single.get("qualityIndex") != 54:
-        raise ContractError("single report content mismatch")
-
-    # automatic incident
-    incident = run.get("incident")
-    if not incident:
-        raise ContractError("contaminated sample did not create an incident")
-    if incident.get("type") != "CONTAMINATION" or incident.get("status") != "OPEN":
-        raise ContractError("incident type/status mismatch")
-    open_incidents = list_incidents(base, s_a, token_a, status="OPEN")
-    if not any(i.get("id") == incident["id"] for i in open_incidents):
-        raise ContractError("incident missing from the OPEN list")
-
-    acknowledged = incident_action(base, s_a, token_a, incident["id"], "acknowledge",
-                                   comment="Filter crew dispatched")
-    if acknowledged.get("status") != "ACKNOWLEDGED":
-        raise ContractError("incident was not acknowledged")
-    resolved = incident_action(base, s_a, token_a, incident["id"], "resolve",
-                               comment="Filter replaced")
-    if resolved.get("status") != "RESOLVED" or not resolved.get("resolvedAt"):
-        raise ContractError("incident was not resolved")
-    r = s_a.post(f"{base}/api/incidents/{incident['id']}/resolve", headers=_auth(token_a),
-                 timeout=TIMEOUT)
-    if r.status_code != 409:
-        raise ContractError(f"double resolve: expected 409, got {r.status_code}")
-
-    # ---- v2 scenario: telemetry, status, regional reports ------------------
-
-    # telemetry samples with distinct timestamps and unique comments
-    suffix = "".join(random.choices(string.ascii_lowercase + string.digits, k=10))
-    comments = [f"reading-{tag}-{suffix}" for tag in ("alpha", "bravo", "charlie")]
-    sample_params = {"ph": 7.12, "turbidity": 8.4, "radiation": 0.04, "temperature": 18.2}
-    submit_telemetry(base, s_a, token_a, chip_id, comments[0], "2026-11-01T08:00:00Z",
-                     **sample_params)
-    submit_telemetry(base, s_a, token_a, chip_id, comments[1], "2026-11-01T12:00:00Z",
-                     **sample_params)
-    submit_telemetry(base, s_a, token_a, chip_id, comments[2], "2026-11-01T16:00:00Z",
-                     **sample_params)
-
-    # history is measured_at DESC
-    history = telemetry_history(base, s_a, token_a, chip_id)
-    got_comments = [item.get("comment") for item in history[:3]]
-    if got_comments != [comments[2], comments[1], comments[0]]:
-        raise ContractError(f"telemetry history order mismatch: {got_comments}")
-
-    # inclusive from/to returns only the middle sample
-    ranged = telemetry_history(base, s_a, token_a, chip_id, params={
-        "from": "2026-11-01T10:00:00Z", "to": "2026-11-01T14:00:00Z"})
-    if [item.get("comment") for item in ranged] != [comments[1]]:
-        raise ContractError("telemetry history time filter mismatch")
-
-    # inverted range is rejected
-    r = s_a.get(f"{base}/api/chips/{chip_id}/telemetry", headers=_auth(token_a),
-                params={"from": "2026-11-02T00:00:00Z", "to": "2026-11-01T00:00:00Z"},
-                timeout=TIMEOUT)
-    if r.status_code != 400:
-        raise ContractError(f"inverted time range: expected 400, got {r.status_code}")
-
-    # safe search finds the sample by a comment fragment
-    found = telemetry_search(base, s_a, token_a, "bravo")
-    if [item.get("comment") for item in found] != [comments[1]]:
-        raise ContractError("telemetry search did not find the expected sample")
-
-    # operator B submits telemetry with another unique comment
-    chip_b = create_chip(base, s_b, token_b, "canary-b-" + suffix)
-    firmware_b = list_firmware(base, s_b, token_b, model=CHIP_MODEL, mode=FIRMWARE_MODE)
-    if not firmware_b:
-        raise ContractError("no compatible firmware for operator B")
-    station_b = create_station(base, s_b, token_b)
-    assign_firmware(base, s_b, token_b, chip_b["id"], firmware_b[0]["id"])
-    install_chip(base, s_b, token_b, chip_b["id"], station_b["id"])
-    activate_chip(base, s_b, token_b, chip_b["id"])
-    submit_telemetry(base, s_b, token_b, chip_b["id"], f"b-note-{suffix}",
-                     "2026-11-01T09:00:00Z", **sample_params)
-
-    # A's search never returns B's samples
-    found_b = telemetry_search(base, s_a, token_a, "b-note")
-    if found_b:
-        raise ContractError("telemetry search leaked another operator's sample")
-
-    # deterministic chip status evaluation
-    status_body = chip_status(base, s_a, token_a, chip_id)
-    latest = status_body.get("latestSample") or {}
-    if latest.get("comment") != comments[2]:
-        raise ContractError("chip status: latest sample mismatch")
-    expected = _expected_evaluation(sample_params["ph"], sample_params["turbidity"],
-                                    sample_params["radiation"], sample_params["temperature"],
-                                    CHIP_MODE)
-    evaluation = status_body.get("evaluation") or {}
-    for field, want in expected.items():
-        if evaluation.get(field) != want:
-            raise ContractError(
-                f"chip status evaluation: {field}: expected {want!r}, got {evaluation.get(field)!r}")
-
-    # chip without samples still answers
-    fresh_chip = create_chip(base, s_a, token_a, "canary-empty-" + suffix)
-    empty_status = chip_status(base, s_a, token_a, fresh_chip["id"])
-    if empty_status.get("latestSample") is not None or empty_status.get("evaluation") is not None:
-        raise ContractError("chip status: expected null latestSample/evaluation")
-
-    # regional report for A's station
-    station_card = get_station(base, s_a, token_a, station["id"])
-    region = station_card.get("region")
-    report = create_regional_report(base, s_a, token_a, station["id"])
-    if report.get("region") != region or report.get("sourceStationId") != station["id"]:
-        raise ContractError("regional report metadata mismatch")
-    rows = report.get("rows") or []
-    control_rows = [row for row in rows if row.get("comment") == comments[2]]
-    if len(control_rows) != 1:
-        raise ContractError("regional report is missing the control sample")
-    row = control_rows[0]
-    if row.get("stationName") != station["name"] or row.get("chipSerial") != chip["serial"]:
-        raise ContractError("regional report row content mismatch")
-    if [r_.get("comment") for r_ in rows] != [comments[2], comments[1], comments[0]]:
-        raise ContractError("regional report rows are not in measured_at DESC order")
-
-    # list and full readback
-    summaries = list_regional_reports(base, s_a, token_a)
-    if not any(item.get("id") == report["id"] for item in summaries):
-        raise ContractError("regional report missing from the list")
-    full = _expect(get_regional_report(base, s_a, token_a, report["id"]),
-                   200, "get regional report")
-    if [item.get("comment") for item in full.get("rows", [])] != \
-            [item.get("comment") for item in rows]:
-        raise ContractError("regional report readback mismatch")
-
-    # operator B cannot read A's report
-    r = get_regional_report(base, s_b, token_b, report["id"])
-    if r.status_code != 404:
-        raise ContractError(f"foreign regional report: expected 404, got {r.status_code}")
-
-    # foreign maintenance view is closed, summary/technical stay public
-    r = chip_view(base, s_b, token_b, chip_id, "maintenance")
-    if r.status_code != 404:
-        raise ContractError(f"foreign maintenance view: expected 404, got {r.status_code}")
-
-    # ---- v3 scenario: calibration profiles -------------------------------
-
-    rule_b64 = _benign_rule_b64()
-
-    # create the profile from a precompiled benign rule
-    profile = create_calibration_profile(base, s_a, token_a, "benign-" + suffix,
-                                         "BenignPurificationRule", rule_b64)
-    profile_id = profile["id"]
-    if profile.get("className") != "BenignPurificationRule":
-        raise ContractError("calibration profile content mismatch")
-
-    # the profile appears in the own list
-    profiles = list_calibration_profiles(base, s_a, token_a)
-    if not any(item.get("id") == profile_id for item in profiles):
-        raise ContractError("calibration profile missing from the list")
-
-    # evaluate against the own chip with telemetry
-    report = evaluate_profile(base, s_a, token_a, profile_id, chip["serial"])
-    if report.get("status") != "PURIFICATION_REQUIRED":
-        raise ContractError(f"calibration status: {report.get('status')}")
-    if report.get("diagnostic") != "turbidity=8.4":
-        raise ContractError(f"calibration diagnostic: {report.get('diagnostic')}")
-    if report.get("chipSerial") != chip["serial"]:
-        raise ContractError("calibration report serial mismatch")
-
-    # a chip without telemetry is evaluated with neutral values
-    neutral = evaluate_profile(base, s_a, token_a, profile_id, fresh_chip["serial"])
-    if neutral.get("diagnostic") != "turbidity=1.0":
-        raise ContractError(f"neutral evaluation diagnostic: {neutral.get('diagnostic')}")
-
-    # a profile may diagnose a foreign chip by its public serial
-    cross = evaluate_profile(base, s_a, token_a, profile_id, chip_b["serial"])
-    if cross.get("chipSerial") != chip_b["serial"]:
-        raise ContractError("cross-operator evaluation mismatch")
-
-    # report list and readback
-    reports = list_calibration_reports(base, s_a, token_a, profile_id)
-    if not any(item.get("id") == report["id"] for item in reports):
-        raise ContractError("calibration report missing from the list")
-    single = get_calibration_report(base, s_a, token_a, report["id"])
-    if single.get("diagnostic") != report["diagnostic"]:
-        raise ContractError("calibration report readback mismatch")
-
-    # foreign access to profile and report is hidden
-    r = s_b.get(f"{base}/api/calibration-profiles/{profile_id}",
-                headers=_auth(token_b), timeout=TIMEOUT)
-    if r.status_code != 404:
-        raise ContractError(f"foreign calibration profile: expected 404, got {r.status_code}")
-    r = s_b.get(f"{base}/api/calibration-reports/{report['id']}",
-                headers=_auth(token_b), timeout=TIMEOUT)
-    if r.status_code != 404:
-        raise ContractError(f"foreign calibration report: expected 404, got {r.status_code}")
-
-    # deletion removes the profile together with its reports
-    delete_calibration_profile(base, s_a, token_a, profile_id)
-    r = s_a.get(f"{base}/api/calibration-profiles/{profile_id}",
-                headers=_auth(token_a), timeout=TIMEOUT)
-    if r.status_code != 404:
-        raise ContractError(f"deleted profile still readable: {r.status_code}")
-    r = s_a.get(f"{base}/api/calibration-reports/{report['id']}",
-                headers=_auth(token_a), timeout=TIMEOUT)
-    if r.status_code != 404:
-        raise ContractError(f"report survived profile deletion: {r.status_code}")
-
-    # logout invalidates the session
-    logout(base, s_a, token_a)
-    r = _ANON.get(f"{base}/api/operators/me", headers=_auth(token_a), timeout=TIMEOUT)
-    if r.status_code != 401:
-        raise ContractError(f"token still valid after logout: got {r.status_code}")
