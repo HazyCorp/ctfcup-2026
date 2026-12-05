@@ -113,6 +113,9 @@ def _req(client, host, method, path, token=None, body=None):
             raise Verdict.DOWN("Gateway to the api is down")
         print(f"{method} {path} -> {code} after retries")
         return code, None
+    except requests.exceptions.RequestException as exc:
+        print(f"{method} {path} -> {exc!r}")
+        raise Verdict.DOWN("Connection to the service was lost")
     if resp.status_code in (502, 503, 504):
         raise Verdict.DOWN("Gateway to the api is down")
     try:
@@ -273,6 +276,9 @@ def _attach_upload(client, host, token, content, kind="outbox"):
     except requests.exceptions.RetryError as exc:
         print(f"attach upload -> {_retry_code(exc)} after retries")
         raise Verdict.MUMBLE("Could not upload an attachment")
+    except requests.exceptions.RequestException as exc:
+        print(f"attach upload -> {exc!r}")
+        raise Verdict.DOWN("Connection to the service was lost")
     try:
         body = resp.json()
     except ValueError:
@@ -291,6 +297,9 @@ def _attach_get(client, host, token, name):
                               headers=headers, params={"name": name})
     except requests.exceptions.RetryError:
         return None
+    except requests.exceptions.RequestException as exc:
+        print(f"attach get -> {exc!r}")
+        raise Verdict.DOWN("Connection to the service was lost")
     if resp.status_code != 200:
         return None
     return resp.text
@@ -306,6 +315,9 @@ def _attach_receipt(client, host, token, name, receipt):
             return None
         print(f"attach receipt -> {_retry_code(exc)} after retries")
         raise Verdict.MUMBLE("Archive read with a good receipt failed")
+    except requests.exceptions.RequestException as exc:
+        print(f"attach receipt -> {exc!r}")
+        raise Verdict.DOWN("Connection to the service was lost")
     if resp.status_code == 404:
         return None
     if resp.status_code != 200:
@@ -432,7 +444,7 @@ def check_service(request: CheckRequest) -> Verdict:
                               headers={"Authorization": f"Bearer {token2}"},
                               params={"name": arc_name, "receipt": "0" * len(receipt)})
         probe = resp.status_code
-    except requests.exceptions.RetryError:
+    except requests.exceptions.RequestException:
         probe = 404
     if probe == 200:
         raise Verdict.MUMBLE("Archive opens with a wrong receipt")
@@ -450,6 +462,9 @@ def check_service(request: CheckRequest) -> Verdict:
     except requests.exceptions.RetryError as exc:
         print(f"uploads -> {_retry_code(exc)} after retries")
         raise Verdict.MUMBLE("Could not upload an attachment")
+    except requests.exceptions.RequestException as exc:
+        print(f"uploads -> {exc!r}")
+        raise Verdict.DOWN("Connection to the service was lost")
     try:
         up = resp.json()
     except ValueError:
@@ -464,6 +479,9 @@ def check_service(request: CheckRequest) -> Verdict:
     except requests.exceptions.RetryError as exc:
         print(f"uploads readback -> {_retry_code(exc)} after retries")
         raise Verdict.MUMBLE("Could not read back an attachment")
+    except requests.exceptions.RequestException as exc:
+        print(f"uploads readback -> {exc!r}")
+        raise Verdict.DOWN("Connection to the service was lost")
     if resp.status_code != 200 or resp.content != attachment:
         raise Verdict.MUMBLE("Could not read back an attachment")
 
