@@ -59,6 +59,8 @@ import json
 import secrets
 from urllib.parse import quote
 
+import requests
+
 from gornilo import (
     CheckRequest,
     GetRequest,
@@ -93,9 +95,24 @@ def random_password():
 
 
 # -- service api helpers ----------------------------------------------------
+def _retry_code(exc):
+    text = str(exc)
+    for code in (400, 404, 500, 502):
+        if f"too many {code}" in text:
+            return code
+    return 500
+
+
 def _req(client, host, method, path, token=None, body=None):
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    resp = client.request(method, f"http://{host}:{PORT}{path}", json=body, headers=headers)
+    try:
+        resp = client.request(method, f"http://{host}:{PORT}{path}", json=body, headers=headers)
+    except requests.exceptions.RetryError as exc:
+        code = _retry_code(exc)
+        if code in (502, 503, 504):
+            raise Verdict.DOWN("Gateway to the api is down")
+        print(f"{method} {path} -> {code} after retries")
+        return code, None
     if resp.status_code in (502, 503, 504):
         raise Verdict.DOWN("Gateway to the api is down")
     try:
@@ -249,9 +266,13 @@ def _chat_search(client, host, token, room, query):
 # -- chat attachment helpers (api over 8080) ---------------------------------
 def _attach_upload(client, host, token, content, kind="outbox"):
     headers = {"Authorization": f"Bearer {token}"}
-    resp = client.request("POST", f"http://{host}:{PORT}/api/chat/attachments",
-                          headers=headers, files={"file": ("note.bin", content.encode())},
-                          data={"kind": kind})
+    try:
+        resp = client.request("POST", f"http://{host}:{PORT}/api/chat/attachments",
+                              headers=headers, files={"file": ("note.bin", content.encode())},
+                              data={"kind": kind})
+    except requests.exceptions.RetryError as exc:
+        print(f"attach upload -> {_retry_code(exc)} after retries")
+        raise Verdict.MUMBLE("Could not upload an attachment")
     try:
         body = resp.json()
     except ValueError:
@@ -265,8 +286,11 @@ def _attach_upload(client, host, token, content, kind="outbox"):
 
 def _attach_get(client, host, token, name):
     headers = {"Authorization": f"Bearer {token}"}
-    resp = client.request("GET", f"http://{host}:{PORT}/api/chat/attachments",
-                          headers=headers, params={"name": name})
+    try:
+        resp = client.request("GET", f"http://{host}:{PORT}/api/chat/attachments",
+                              headers=headers, params={"name": name})
+    except requests.exceptions.RetryError:
+        return None
     if resp.status_code != 200:
         return None
     return resp.text
@@ -274,8 +298,14 @@ def _attach_get(client, host, token, name):
 
 def _attach_receipt(client, host, token, name, receipt):
     headers = {"Authorization": f"Bearer {token}"}
-    resp = client.request("GET", f"http://{host}:{PORT}/api/chat/attachments/receipt",
-                          headers=headers, params={"name": name, "receipt": receipt})
+    try:
+        resp = client.request("GET", f"http://{host}:{PORT}/api/chat/attachments/receipt",
+                              headers=headers, params={"name": name, "receipt": receipt})
+    except requests.exceptions.RetryError as exc:
+        if _retry_code(exc) == 404:
+            return None
+        print(f"attach receipt -> {_retry_code(exc)} after retries")
+        raise Verdict.MUMBLE("Archive read with a good receipt failed")
     if resp.status_code == 404:
         return None
     if resp.status_code != 200:
@@ -397,10 +427,14 @@ def check_service(request: CheckRequest) -> Verdict:
         raise Verdict.MUMBLE("Archive upload returned no receipt")
     if _attach_receipt(client, request.hostname, token2, arc_name, receipt) != marker6:
         raise Verdict.MUMBLE("Archive readback with its own receipt is broken")
-    resp = client.request("GET", f"http://{request.hostname}:{PORT}/api/chat/attachments/receipt",
-                          headers={"Authorization": f"Bearer {token2}"},
-                          params={"name": arc_name, "receipt": "0" * len(receipt)})
-    if resp.status_code == 200:
+    try:
+        resp = client.request("GET", f"http://{request.hostname}:{PORT}/api/chat/attachments/receipt",
+                              headers={"Authorization": f"Bearer {token2}"},
+                              params={"name": arc_name, "receipt": "0" * len(receipt)})
+        probe = resp.status_code
+    except requests.exceptions.RetryError:
+        probe = 404
+    if probe == 200:
         raise Verdict.MUMBLE("Archive opens with a wrong receipt")
 
     code, denied = _req(client, request.hostname, "GET", "/api/admin/logins", token=token2)
@@ -409,9 +443,13 @@ def check_service(request: CheckRequest) -> Verdict:
         raise Verdict.MUMBLE("The login journal is open to observers")
 
     attachment = ("body_" + random_string(12)).encode()
-    resp = client.request("POST", f"http://{request.hostname}:{PORT}/api/uploads",
-                          files={"file": ("canary.txt", attachment)},
-                          headers={"Authorization": f"Bearer {token2}"})
+    try:
+        resp = client.request("POST", f"http://{request.hostname}:{PORT}/api/uploads",
+                              files={"file": ("canary.txt", attachment)},
+                              headers={"Authorization": f"Bearer {token2}"})
+    except requests.exceptions.RetryError as exc:
+        print(f"uploads -> {_retry_code(exc)} after retries")
+        raise Verdict.MUMBLE("Could not upload an attachment")
     try:
         up = resp.json()
     except ValueError:
@@ -420,8 +458,12 @@ def check_service(request: CheckRequest) -> Verdict:
     if resp.status_code != 200 or not isinstance(up, dict) or not up.get("url"):
         print(f"uploads -> {resp.status_code} {up}")
         raise Verdict.MUMBLE("Could not upload an attachment")
-    resp = client.request("GET", f"http://{request.hostname}:{PORT}{up['url']}",
-                          headers={"Authorization": f"Bearer {token2}"})
+    try:
+        resp = client.request("GET", f"http://{request.hostname}:{PORT}{up['url']}",
+                              headers={"Authorization": f"Bearer {token2}"})
+    except requests.exceptions.RetryError as exc:
+        print(f"uploads readback -> {_retry_code(exc)} after retries")
+        raise Verdict.MUMBLE("Could not read back an attachment")
     if resp.status_code != 200 or resp.content != attachment:
         raise Verdict.MUMBLE("Could not read back an attachment")
 
