@@ -13,7 +13,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-TIMEOUT = 20
+TIMEOUT = 10
 
 
 class SessionLost(AssertionError):
