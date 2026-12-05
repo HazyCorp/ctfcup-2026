@@ -14,6 +14,30 @@ from urllib3.util.retry import Retry
 TIMEOUT = 10
 
 
+class SessionLost(AssertionError):
+    """A request on an authenticated session was rejected with 401.
+
+    Raised only when a genuinely authenticated request (after a successful
+    login) gets 401, i.e. the session disappeared between login and use. It
+    subclasses AssertionError so check_service maps it to MUMBLE without any
+    broad exception handler.
+    """
+
+
+def _authed(r, what):
+    """raise_for_status for requests that must be authenticated.
+
+    A 401 here means the session vanished, not that the caller forgot to log
+    in; that is a service fault (MUMBLE), not a checker bug.
+    """
+    if r.status_code == 401:
+        raise SessionLost(
+            f"{what}: 401 on authenticated request "
+            f"(session invalidated after a successful login)")
+    r.raise_for_status()
+    return r
+
+
 def _rand_user():
     suffix = "".join(random.choices(string.ascii_lowercase + string.digits, k=10))
     return f"u_{suffix}", f"pw_{suffix}"
@@ -56,15 +80,15 @@ def _create_playlist(base_url, s, title, description=None):
     if description is not None:
         payload["description"] = description
     r = s.post(f"{base_url}/playlists", json=payload, timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "create playlist")
     return r.json()["playlist_id"]
 
 
 def _becomes_friends(base_url, inviter, accepter, a_username, b_username):
     r = inviter.post(f"{base_url}/friends/invite", json={"username": b_username}, timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "send friend invite")
     r = accepter.post(f"{base_url}/friends/accept", json={"username": a_username}, timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "accept friend invite")
 
 
 def check_baseline(base_url):
@@ -79,6 +103,7 @@ def check_baseline(base_url):
     ua, pa = _rand_user()
     ub, pb = _rand_user()
     uc, pc = _rand_user()
+    ud, pd = _rand_user()
 
     # --- landing page and unknown routes ---
     r = _ANON.get(f"{base_url}/", timeout=TIMEOUT)
@@ -92,6 +117,7 @@ def check_baseline(base_url):
     ida = register(base_url, sa, ua, pa)
     idb = register(base_url, sb, ub, pb)
     register(base_url, sc, uc, pc)
+    idd = register(base_url, _session(), ud, pd)
     assert ida != idb, "two distinct users were assigned the same id"
 
     r = _ANON.post(f"{base_url}/register", json={"username": ua, "password": pa}, timeout=TIMEOUT)
@@ -104,14 +130,15 @@ def check_baseline(base_url):
     r = _ANON.post(f"{base_url}/login", json={"username": ua, "password": "wrong-password"}, timeout=TIMEOUT)
     assert r.status_code == 401, f"login with a wrong password should be 401, got {r.status_code}"
 
-    # fresh, throwaway session: this login *succeeds* and sets a cookie, so it
-    # must not contaminate the shared anonymous session used below.
-    r = _session().post(f"{base_url}/login", json={"username": ua, "password": pa}, timeout=TIMEOUT)
+    # fresh, throwaway session on a dedicated account: this login sets a
+    # cookie, and must not contaminate the sessions used below nor log a
+    # primary account in twice.
+    r = _session().post(f"{base_url}/login", json={"username": ud, "password": pd}, timeout=TIMEOUT)
     r.raise_for_status()
     cookie = r.headers.get("Set-Cookie", "")
     assert "session=" in cookie, "login did not set a session cookie"
     assert "HttpOnly" in cookie, "session cookie is not HttpOnly"
-    assert r.json()["user_id"] == ida, "login user_id does not match register user_id"
+    assert r.json()["user_id"] == idd, "login user_id does not match register user_id"
 
     login(base_url, sa, ua, pa)
     lb = login(base_url, sb, ub, pb)
@@ -122,7 +149,7 @@ def check_baseline(base_url):
     playlist_id = _create_playlist(base_url, sa, "check playlist", "hello")
 
     r = sa.get(f"{base_url}/playlists", timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "list own playlists")
     assert playlist_id in r.json().get("playlists", []), "created playlist missing from own list"
 
     r = _ANON.get(f"{base_url}/playlists", timeout=TIMEOUT)
@@ -131,7 +158,7 @@ def check_baseline(base_url):
     assert r.status_code == 401, f"anonymous playlist view should be 401, got {r.status_code}"
 
     r = sa.get(f"{base_url}/playlists/{playlist_id}", timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "view own playlist")
     body = r.json()
     assert body["owner_uid"] == ida, "playlist owner_uid is wrong"
     assert body["title"] == "check playlist", "playlist title was not stored"
@@ -155,23 +182,23 @@ def check_baseline(base_url):
 
     # --- friendship gating ---
     r = sa.post(f"{base_url}/friends/invite", json={"username": ub}, timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "send friend invite")
     r = sb.get(f"{base_url}/playlists/{playlist_id}", timeout=TIMEOUT)
     assert r.status_code == 403, "a pending invite must not grant playlist access"
 
     _becomes_friends(base_url, sa, sb, ua, ub)
 
     r = sb.get(f"{base_url}/playlists/{playlist_id}", timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "friend views playlist")
     assert r.json()["owner_uid"] == ida, "friend saw the wrong playlist owner"
 
     # --- comments: visibility and authorship ---
     r = sb.post(f"{base_url}/playlists/{playlist_id}/comments", json={"body": "nice mix"}, timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "friend comments")
     comment_id = r.json().get("comment_id")
 
     r = sa.get(f"{base_url}/playlists/{playlist_id}", timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "view own playlist")
     comments = r.json()["comments"]
     matches = [c for c in comments if c.get("body") == "nice mix"]
     assert matches, "comment left by a friend is not visible to the owner"
@@ -181,15 +208,15 @@ def check_baseline(base_url):
 
     # --- profiles ---
     r = sa.post(f"{base_url}/profile/me", json={"about": "just a listener"}, timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "set own profile")
 
     r = sa.get(f"{base_url}/profile/{ua}", timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "owner views own profile")
     assert r.json()["about"] == "just a listener", "owner cannot read their own profile"
     assert r.json()["username"] == ua, "profile username is wrong"
 
     r = sb.get(f"{base_url}/profile/{ua}", timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "friend views profile")
     assert r.json()["about"] == "just a listener", "profile is not visible to a friend"
 
     r = _ANON.get(f"{base_url}/profile/{ua}", timeout=TIMEOUT)
@@ -220,7 +247,7 @@ def put_flag1(base_url, flag):
     register(base_url, s, username, password)
     login(base_url, s, username, password)
     r = s.post(f"{base_url}/playlists", json={"title": "flag playlist", "description": flag}, timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "flag1: create playlist")
     playlist_id = r.json()["playlist_id"]
     return {"username": username, "password": password, "playlist_id": playlist_id}
 
@@ -229,7 +256,7 @@ def get_flag1(base_url, state, flag):
     s = _session()
     login(base_url, s, state["username"], state["password"])
     r = s.get(f"{base_url}/playlists/{state['playlist_id']}", timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "flag: read playlist")
     return flag in r.json().get("description", "")
 
 
@@ -244,16 +271,16 @@ def put_flag2(base_url, flag):
     login(base_url, sb, ub, pb)
 
     r = sa.post(f"{base_url}/playlists", json={"title": "flag playlist"}, timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "flag2: create playlist")
     playlist_id = r.json()["playlist_id"]
 
     r = sb.post(f"{base_url}/friends/invite", json={"username": ua}, timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "flag2: send friend invite")
     r = sa.post(f"{base_url}/friends/accept", json={"username": ub}, timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "flag2: accept friend invite")
 
     r = sb.post(f"{base_url}/playlists/{playlist_id}/comments", json={"body": flag}, timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "flag2: post comment")
     return {"user_a": {"username": ua, "password": pa}, "user_b": {"username": ub, "password": pb}, "playlist_id": playlist_id}
 
 
@@ -261,7 +288,7 @@ def get_flag2(base_url, state, flag):
     s = _session()
     login(base_url, s, state["user_a"]["username"], state["user_a"]["password"])
     r = s.get(f"{base_url}/playlists/{state['playlist_id']}", timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "flag: read playlist")
     return any(flag in c.get("body", "") for c in r.json().get("comments", []))
 
 
@@ -272,7 +299,7 @@ def put_flag3(base_url, flag):
     register(base_url, s, username, password)
     login(base_url, s, username, password)
     r = s.post(f"{base_url}/profile/me", json={"about": flag}, timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "flag3: set profile")
     return {"username": username, "password": password}
 
 
@@ -280,5 +307,5 @@ def get_flag3(base_url, state, flag):
     s = _session()
     login(base_url, s, state["username"], state["password"])
     r = s.get(f"{base_url}/profile/{state['username']}", timeout=TIMEOUT)
-    r.raise_for_status()
+    _authed(r, "flag3: read profile")
     return flag in r.json().get("about", "")

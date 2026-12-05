@@ -86,6 +86,10 @@ def check_service(request: CheckRequest) -> Verdict:
         extra_check(base_url)
     except AssertionError as e:
         return Verdict.MUMBLE(str(e) or "functional check failed")
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+        return Verdict.DOWN(f"service unreachable: {e}")
+    except requests.HTTPError as e:
+        return Verdict.MUMBLE(f"service returned an unexpected status: {e}")
     return Verdict.OK()
 
 
@@ -94,7 +98,12 @@ class PlaylistDescriptionChecker(VulnChecker):
     @staticmethod
     def put(request: PutRequest) -> Verdict:
         base_url = _base_url(request.hostname)
-        state = flags.put_flag1(base_url, request.flag)
+        try:
+            state = flags.put_flag1(base_url, request.flag)
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+            return Verdict.DOWN(f"service unreachable: {e}")
+        except (AssertionError, requests.HTTPError) as e:
+            return Verdict.MUMBLE(str(e))
         # attack_data (public): where the flag lives, no secrets
         locator = {"vuln": 1, "username": state["username"], "playlist_id": state["playlist_id"]}
         return Verdict.OK_WITH_FLAG_ID(json.dumps(locator), json.dumps(state))
@@ -105,7 +114,9 @@ class PlaylistDescriptionChecker(VulnChecker):
         state = json.loads(request.flag_id)
         try:
             found = flags.get_flag1(base_url, state, request.flag)
-        except requests.HTTPError as e:
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+            return Verdict.DOWN(f"service unreachable: {e}")
+        except (requests.HTTPError, AssertionError) as e:
             return Verdict.MUMBLE(str(e))
         return Verdict.OK() if found else Verdict.CORRUPT("flag not found in playlist description")
 
@@ -115,7 +126,12 @@ class CommentChecker(VulnChecker):
     @staticmethod
     def put(request: PutRequest) -> Verdict:
         base_url = _base_url(request.hostname)
-        state = flags.put_flag2(base_url, request.flag)
+        try:
+            state = flags.put_flag2(base_url, request.flag)
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+            return Verdict.DOWN(f"service unreachable: {e}")
+        except (AssertionError, requests.HTTPError) as e:
+            return Verdict.MUMBLE(str(e))
         locator = {"vuln": 2, "username": state["user_a"]["username"], "playlist_id": state["playlist_id"]}
         return Verdict.OK_WITH_FLAG_ID(json.dumps(locator), json.dumps(state))
 
@@ -125,7 +141,9 @@ class CommentChecker(VulnChecker):
         state = json.loads(request.flag_id)
         try:
             found = flags.get_flag2(base_url, state, request.flag)
-        except requests.HTTPError as e:
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+            return Verdict.DOWN(f"service unreachable: {e}")
+        except (requests.HTTPError, AssertionError) as e:
             return Verdict.MUMBLE(str(e))
         return Verdict.OK() if found else Verdict.CORRUPT("flag not found in playlist comments")
 
@@ -135,7 +153,12 @@ class ProfileChecker(VulnChecker):
     @staticmethod
     def put(request: PutRequest) -> Verdict:
         base_url = _base_url(request.hostname)
-        state = flags.put_flag3(base_url, request.flag)
+        try:
+            state = flags.put_flag3(base_url, request.flag)
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+            return Verdict.DOWN(f"service unreachable: {e}")
+        except (AssertionError, requests.HTTPError) as e:
+            return Verdict.MUMBLE(str(e))
         locator = {"vuln": 3, "username": state["username"]}
         return Verdict.OK_WITH_FLAG_ID(json.dumps(locator), json.dumps(state))
 
@@ -145,7 +168,9 @@ class ProfileChecker(VulnChecker):
         state = json.loads(request.flag_id)
         try:
             found = flags.get_flag3(base_url, state, request.flag)
-        except requests.HTTPError as e:
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+            return Verdict.DOWN(f"service unreachable: {e}")
+        except (requests.HTTPError, AssertionError) as e:
             return Verdict.MUMBLE(str(e))
         return Verdict.OK() if found else Verdict.CORRUPT("flag not found in profile about text")
 
