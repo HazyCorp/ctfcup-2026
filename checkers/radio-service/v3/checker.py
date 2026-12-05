@@ -54,6 +54,9 @@ def _retry_verdict(exc):
     return Verdict.MUMBLE(f"request failed after retries: {exc}")
 
 
+_JSON_DECODE_ERROR = getattr(requests.exceptions, "JSONDecodeError", None)
+
+
 def extra_check(base_url):
     sa, sb = _session(), _session()
     ua, pa = _rand_user()
@@ -101,7 +104,11 @@ def check_service(request: CheckRequest) -> Verdict:
     except requests.HTTPError as e:
         return Verdict.MUMBLE(f"service returned an unexpected status: {e}")
     except requests.exceptions.RequestException as e:
+        if _JSON_DECODE_ERROR is not None and isinstance(e, _JSON_DECODE_ERROR):
+            return Verdict.MUMBLE(f"service returned invalid JSON: {e}")
         return Verdict.DOWN(f"transport failure: {e}")
+    except (KeyError, TypeError, AttributeError, IndexError) as e:
+        return Verdict.MUMBLE(f"service returned an unexpected response: {e!r}")
     return Verdict.OK()
 
 
@@ -119,7 +126,11 @@ class PlaylistDescriptionChecker(VulnChecker):
         except (AssertionError, requests.HTTPError) as e:
             return Verdict.MUMBLE(str(e))
         except requests.exceptions.RequestException as e:
+            if _JSON_DECODE_ERROR is not None and isinstance(e, _JSON_DECODE_ERROR):
+                return Verdict.MUMBLE(f"service returned invalid JSON: {e}")
             return Verdict.DOWN(f"transport failure: {e}")
+        except (KeyError, TypeError, AttributeError, IndexError) as e:
+            return Verdict.MUMBLE(f"service returned an unexpected response: {e!r}")
         # attack_data (public): where the flag lives, no secrets
         locator = {"vuln": 1, "username": state["username"], "playlist_id": state["playlist_id"]}
         return Verdict.OK_WITH_FLAG_ID(json.dumps(locator), json.dumps(state))
@@ -137,7 +148,11 @@ class PlaylistDescriptionChecker(VulnChecker):
         except (requests.HTTPError, AssertionError) as e:
             return Verdict.MUMBLE(str(e))
         except requests.exceptions.RequestException as e:
+            if _JSON_DECODE_ERROR is not None and isinstance(e, _JSON_DECODE_ERROR):
+                return Verdict.MUMBLE(f"service returned invalid JSON: {e}")
             return Verdict.DOWN(f"transport failure: {e}")
+        except (KeyError, TypeError, AttributeError, IndexError) as e:
+            return Verdict.MUMBLE(f"service returned an unexpected response: {e!r}")
         return Verdict.OK() if found else Verdict.CORRUPT("flag not found in playlist description")
 
 
@@ -155,7 +170,11 @@ class CommentChecker(VulnChecker):
         except (AssertionError, requests.HTTPError) as e:
             return Verdict.MUMBLE(str(e))
         except requests.exceptions.RequestException as e:
+            if _JSON_DECODE_ERROR is not None and isinstance(e, _JSON_DECODE_ERROR):
+                return Verdict.MUMBLE(f"service returned invalid JSON: {e}")
             return Verdict.DOWN(f"transport failure: {e}")
+        except (KeyError, TypeError, AttributeError, IndexError) as e:
+            return Verdict.MUMBLE(f"service returned an unexpected response: {e!r}")
         locator = {"vuln": 2, "username": state["user_a"]["username"], "playlist_id": state["playlist_id"]}
         return Verdict.OK_WITH_FLAG_ID(json.dumps(locator), json.dumps(state))
 
@@ -172,7 +191,11 @@ class CommentChecker(VulnChecker):
         except (requests.HTTPError, AssertionError) as e:
             return Verdict.MUMBLE(str(e))
         except requests.exceptions.RequestException as e:
+            if _JSON_DECODE_ERROR is not None and isinstance(e, _JSON_DECODE_ERROR):
+                return Verdict.MUMBLE(f"service returned invalid JSON: {e}")
             return Verdict.DOWN(f"transport failure: {e}")
+        except (KeyError, TypeError, AttributeError, IndexError) as e:
+            return Verdict.MUMBLE(f"service returned an unexpected response: {e!r}")
         return Verdict.OK() if found else Verdict.CORRUPT("flag not found in playlist comments")
 
 
@@ -190,7 +213,11 @@ class ProfileChecker(VulnChecker):
         except (AssertionError, requests.HTTPError) as e:
             return Verdict.MUMBLE(str(e))
         except requests.exceptions.RequestException as e:
+            if _JSON_DECODE_ERROR is not None and isinstance(e, _JSON_DECODE_ERROR):
+                return Verdict.MUMBLE(f"service returned invalid JSON: {e}")
             return Verdict.DOWN(f"transport failure: {e}")
+        except (KeyError, TypeError, AttributeError, IndexError) as e:
+            return Verdict.MUMBLE(f"service returned an unexpected response: {e!r}")
         locator = {"vuln": 3, "username": state["username"]}
         return Verdict.OK_WITH_FLAG_ID(json.dumps(locator), json.dumps(state))
 
@@ -207,7 +234,11 @@ class ProfileChecker(VulnChecker):
         except (requests.HTTPError, AssertionError) as e:
             return Verdict.MUMBLE(str(e))
         except requests.exceptions.RequestException as e:
+            if _JSON_DECODE_ERROR is not None and isinstance(e, _JSON_DECODE_ERROR):
+                return Verdict.MUMBLE(f"service returned invalid JSON: {e}")
             return Verdict.DOWN(f"transport failure: {e}")
+        except (KeyError, TypeError, AttributeError, IndexError) as e:
+            return Verdict.MUMBLE(f"service returned an unexpected response: {e!r}")
         return Verdict.OK() if found else Verdict.CORRUPT("flag not found in profile about text")
 
 
