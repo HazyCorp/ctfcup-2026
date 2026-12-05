@@ -47,7 +47,7 @@ def extra_check(base_url):
     register(base_url, s, username, password)
     login(base_url, s, username, password)
 
-    playlist_id = _create_playlist(base_url, s, "feed probe")
+    playlist_id = _create_playlist(base_url, s, flags._rand_text(5, 40))
 
     r = s.get(f"{base_url}/feed", timeout=TIMEOUT)
     flags._authed(r, "feed")
