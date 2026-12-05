@@ -62,8 +62,9 @@ Per-round state lives in a chained flag_id (private list) so MULTIPLE FLAGS are
 supported; get(flag_id, flag) passes for any flag in the chain.
 """
 import json
+import random
 import secrets
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -98,6 +99,127 @@ def random_username():
 
 def random_password():
     return "p_" + secrets.token_hex(8)
+
+
+_ENC_POOL = [
+    "gzip, deflate", "gzip,deflate", "deflate, gzip", "gzip", "deflate",
+    "identity", "gzip, deflate, identity", "gzip;q=1.0, deflate;q=0.9",
+    "deflate;q=1.0, gzip;q=0.8", "identity;q=0.5, gzip;q=1.0",
+    "gzip;q=0.8,deflate;q=0.6,identity;q=0.4",
+]
+_ACCEPT_POOL = [
+    "*/*",
+    "application/json",
+    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "application/json, text/plain, */*",
+    "text/html;q=0.9,application/json;q=0.8,*/*;q=0.7",
+]
+_LANG_POOL = [
+    "en-US,en;q=0.9", "en-GB,en;q=0.8", "ru-RU,ru;q=0.9,en;q=0.8",
+    "de-DE,de;q=0.9,en;q=0.7", "fr-FR,fr;q=0.9,en;q=0.8",
+    "en-US,en;q=0.5", "ru,en;q=0.9", "en;q=0.8,ru;q=0.7",
+]
+_CACHE_POOL = ["no-cache", "max-age=0", "no-store", "max-age=1", "max-age=3600"]
+_REF_PATHS = ["/", "/login", "/cabinet", "/feed", "/?ref=check"]
+_JSON_CT = [
+    "application/json",
+    "application/json; charset=utf-8",
+    "application/json;charset=UTF-8",
+    "application/json; charset=UTF-8",
+]
+
+
+def _rand_hex(n):
+    return "".join(random.choice("0123456789abcdef") for _ in range(n))
+
+
+def _rand_ua():
+    chrome = (f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              f"(KHTML, like Gecko) Chrome/{random.randint(110, 132)}.0."
+              f"{random.randint(0, 9999)}.{random.randint(0, 200)} Safari/537.36")
+    firefox = (f"Mozilla/5.0 (X11; Linux x86_64; rv:{random.randint(100, 136)}.0) "
+               f"Gecko/20100101 Firefox/{random.randint(100, 136)}.0")
+    edge = (f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            f"(KHTML, like Gecko) Chrome/{random.randint(110, 132)}.0."
+            f"{random.randint(0, 9999)}.{random.randint(0, 200)} Safari/537.36 "
+            f"Edg/{random.randint(110, 132)}.0.{random.randint(0, 2000)}."
+            f"{random.randint(0, 100)}")
+    curl = f"curl/{random.randint(7, 8)}.{random.randint(0, 9)}.{random.randint(0, 9)}"
+    return random.choice([chrome, firefox, edge, curl])
+
+
+def _rand_header_name(name):
+    r = random.random()
+    if r < 0.25:
+        return name.lower()
+    if r < 0.5:
+        return name.upper()
+    return name
+
+
+def _rand_accept_encoding():
+    value = random.choice(_ENC_POOL)
+    if random.random() < 0.4:
+        value = value.replace(", ", ",")
+    if random.random() < 0.3:
+        value = value.replace(",", ", ")
+    if random.random() < 0.3:
+        value = value.upper()
+    return value
+
+
+def _rand_headers(url, json_body=False):
+    parts = urlsplit(url)
+    base = f"{parts.scheme}://{parts.netloc}"
+    h = {}
+
+    def put(name, value):
+        h[_rand_header_name(name)] = value
+
+    put("User-Agent", _rand_ua())
+    put("Accept", random.choice(_ACCEPT_POOL))
+    put("Accept-Language", random.choice(_LANG_POOL))
+    put("Accept-Encoding", _rand_accept_encoding())
+    put("Connection", random.choice(["keep-alive", "Keep-Alive"]))
+    if random.random() < 0.7:
+        put("Cache-Control", random.choice(_CACHE_POOL))
+    if random.random() < 0.6:
+        put("DNT", random.choice(["1", "0"]))
+    if random.random() < 0.5:
+        put("Upgrade-Insecure-Requests", random.choice(["1", "0"]))
+    if random.random() < 0.8:
+        put("Referer", base + random.choice(_REF_PATHS))
+    if random.random() < 0.4:
+        put("Origin", base)
+    if random.random() < 0.5:
+        put("Sec-Fetch-Site", random.choice(["none", "same-origin", "same-site", "cross-site"]))
+        put("Sec-Fetch-Mode", random.choice(["navigate", "cors", "no-cors", "same-origin"]))
+        put("Sec-Fetch-Dest", random.choice(["document", "empty", "script", "image"]))
+    put("X-Request-Id", _rand_hex(random.choice([16, 24, 32])))
+    if json_body:
+        put("Content-Type", random.choice(_JSON_CT))
+    items = list(h.items())
+    random.shuffle(items)
+    return dict(items)
+
+
+def _random_client():
+    client = requests_with_retries()
+    original = client.request
+
+    def request(method, url, **kwargs):
+        user_headers = kwargs.pop("headers", None) or {}
+        headers = _rand_headers(url, json_body=kwargs.get("json") is not None)
+        for key, value in user_headers.items():
+            for existing in list(headers.keys()):
+                if existing.lower() == key.lower():
+                    headers.pop(existing, None)
+            headers[key] = value
+        kwargs["headers"] = headers
+        return original(method, url, **kwargs)
+
+    client.request = request
+    return client
 
 
 # -- service api helpers ----------------------------------------------------
@@ -398,7 +520,7 @@ def _chain_from(flag_id, key):
 # -- check ------------------------------------------------------------------
 @checker.define_check
 def check_service(request: CheckRequest) -> Verdict:
-    client = requests_with_retries()
+    client = _random_client()
 
     code, health = _req(client, request.hostname, "GET", "/health")
     if code != 200 or not isinstance(health, dict):
@@ -503,7 +625,7 @@ class JwtChecker(VulnChecker):
 
     @staticmethod
     def put(request: PutRequest) -> Verdict:
-        client = requests_with_retries()
+        client = _random_client()
         chain = _chain_from(request.flag_id, "ctx")
         user, password, token = _register(client, request.hostname)
         _set_context(client, request.hostname, token, request.flag)
@@ -516,7 +638,7 @@ class JwtChecker(VulnChecker):
 
     @staticmethod
     def get(request: GetRequest) -> Verdict:
-        client = requests_with_retries()
+        client = _random_client()
         chain = _chain_from(request.flag_id, "ctx")
         if not chain:
             raise Verdict.CHECKER_ERROR("flag_id is not a wind-station chain")
@@ -536,7 +658,7 @@ class KviatorChecker(VulnChecker):
 
     @staticmethod
     def put(request: PutRequest) -> Verdict:
-        client = requests_with_retries()
+        client = _random_client()
         chain = _chain_from(request.flag_id, "chats")
         user, password, token = _register(client, request.hostname)
         _topup(client, request.hostname, token)
@@ -552,7 +674,7 @@ class KviatorChecker(VulnChecker):
 
     @staticmethod
     def get(request: GetRequest) -> Verdict:
-        client = requests_with_retries()
+        client = _random_client()
         chain = _chain_from(request.flag_id, "chats")
         if not chain:
             raise Verdict.CHECKER_ERROR("flag_id is not a wind-station chain")
@@ -573,7 +695,7 @@ class OpenMongoChecker(VulnChecker):
 
     @staticmethod
     def put(request: PutRequest) -> Verdict:
-        client = requests_with_retries()
+        client = _random_client()
         chain = _chain_from(request.flag_id, "tel")
         user, password, token = _register(client, request.hostname)
         rec_id = _telemetry_send(client, request.hostname, token, request.flag)
@@ -587,7 +709,7 @@ class OpenMongoChecker(VulnChecker):
 
     @staticmethod
     def get(request: GetRequest) -> Verdict:
-        client = requests_with_retries()
+        client = _random_client()
         chain = _chain_from(request.flag_id, "tel")
         if not chain:
             raise Verdict.CHECKER_ERROR("flag_id is not a wind-station chain")
