@@ -1,4 +1,5 @@
 
+import fuzz
 from uuid import uuid4
 
 from client import require
@@ -10,14 +11,14 @@ def check_template(r, plan):
     ctx = r.ctx
     with r.owner as owner:
         template = r.mutate(
-            "/templates", {"plan_id": plan["id"], "name": "Кабель", "description": "Типовой ремонт"}
+            "/templates", {"plan_id": plan["id"], "name": fuzz.title(), "description": fuzz.sentence()}
         )
         require(bool(owner.items(ROOT + "/templates")), "Template list is empty")
         owner.persisted(ROOT + "/templates/" + template["id"], template)
         clone = r.mutate(
             "/templates/" + template["id"] + "/instantiate",
             {
-                "title": "Повтор",
+                "title": fuzz.title(),
                 "coordinator_id": ctx.user,
                 "starts_at": at(0),
                 "deadline": at(1000),
@@ -31,7 +32,7 @@ def check_template(r, plan):
             and clone["tasks"][0]["id"] != plan["tasks"][0]["id"],
             "Template did not recreate the DAG",
         )
-        clone = r.action(clone, "cancel", comment="Проверка завершена")
+        clone = r.action(clone, "cancel", comment=fuzz.phrase())
         require(clone["status"] == "cancelled", "Plan cancellation failed")
 
 
@@ -40,7 +41,7 @@ def check_stock(r):
     with r.owner:
         other = r.mutate(
             "/warehouses",
-            {"district_id": ctx.district, "name": "Резерв", "keeper_id": ctx.user, "active": True},
+            {"district_id": ctx.district, "name": fuzz.district_name(), "keeper_id": ctx.user, "active": True},
         )
         r.stock("transfer", 2, destination_id=other["id"])
         target = r.owner.items(ROOT + "/stock", params={"warehouse_id": other["id"]})

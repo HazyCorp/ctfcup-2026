@@ -1,5 +1,6 @@
 
 import hashlib
+import fuzz
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -26,20 +27,21 @@ def run(ctx):
         {
             "district_id": ctx.district,
             "asset_id": asset["id"],
-            "title": "Кабель",
+            "title": fuzz.title(),
             "priority": "normal",
-            "description": "Осмотр",
+            "description": fuzz.phrase(),
         },
     )
-    incident = owner.put("/api/incidents/" + incident["id"], {**incident, "description": "Ремонт"})
-    require(incident["description"] == "Ремонт", "Incident update failed")
-    incident_data = "Приложение к аварии".encode("utf-8")
+    updated_desc = fuzz.phrase()
+    incident = owner.put("/api/incidents/" + incident["id"], {**incident, "description": updated_desc})
+    require(incident["description"] == updated_desc, "Incident update failed")
+    incident_data = fuzz.sentence().encode("utf-8")
     attachment = owner.request(
         "POST",
         "/api/files",
         data=incident_data,
         params={"owner_type": "incident", "owner_id": incident["id"]},
-        headers={"X-File-Name": "incident.txt", "Content-Type": "text/plain"},
+        headers={"X-File-Name": fuzz.filename("txt"), "Content-Type": "text/plain"},
         expected=(201,),
     )
     require(
@@ -59,7 +61,7 @@ def run(ctx):
         "district_id": ctx.district,
         "asset_ids": [asset["id"]],
         "assignee_id": ctx.lead_user,
-        "title": "Наряд",
+        "title": fuzz.title(),
         "incident_id": incident["id"],
     }
     row = owner.post("/api/workorders", body)
@@ -74,7 +76,7 @@ def run(ctx):
     kwargs = {
         "data": data,
         "params": {"owner_type": "workorder", "owner_id": row["id"]},
-        "headers": {"X-Upload-Id": upload, "X-File-Name": "report.bin"},
+        "headers": {"X-Upload-Id": upload, "X-File-Name": fuzz.filename("bin")},
     }
     file = lead.request("POST", "/api/files", expected=(201,), **kwargs)
     require(lead.request("POST", "/api/files", **kwargs) == file, "Upload replay differs")
@@ -93,9 +95,9 @@ def run(ctx):
         "Attachment missing from list",
     )
 
-    command(lead, path, row, "report", comment="Испытано", file_id=file["id"])
+    command(lead, path, row, "report", comment=fuzz.phrase(), file_id=file["id"])
     row = wait_status(owner, path, "reported")
-    command(owner, path, row, "close", comment="Принято")
+    command(owner, path, row, "close", comment=fuzz.phrase())
     row = wait_status(owner, path, "closed")
     require(
         row["report_file_id"] == file["id"] and len(row["history"]) == 4,
@@ -110,7 +112,7 @@ def run(ctx):
         "/api/planned-outages",
         {
             "district_id": ctx.district,
-            "title": "Отключение",
+            "title": fuzz.title(),
             "asset_ids": [asset["id"]],
             "scheduled_start": at(-2),
             "scheduled_end": at(60),
@@ -118,16 +120,16 @@ def run(ctx):
     )
     path = "/api/planned-outages/" + outage["id"]
     row = wait_status(owner, path, "scheduled")
-    command(owner, path, row, "activate", comment="Начало")
+    command(owner, path, row, "activate", comment=fuzz.phrase())
     row = wait_status(owner, path, "active")
-    command(owner, path, row, "complete", comment="Восстановлено")
+    command(owner, path, row, "complete", comment=fuzz.phrase())
     wait_status(owner, path, "completed")
 
     source = owner.post(
-        "/api/assets", {"district_id": ctx.district, "designation": "ПС", "type": "substation"}
+        "/api/assets", {"district_id": ctx.district, "designation": fuzz.asset_designation(), "type": "substation"}
     )
     consumer = owner.post(
-        "/api/assets", {"district_id": ctx.district, "designation": "Дом", "type": "consumer"}
+        "/api/assets", {"district_id": ctx.district, "designation": fuzz.asset_designation(), "type": "consumer"}
     )
     nodes = [{"id": a["id"], "x": i * 100, "y": 0} for i, a in enumerate((source, asset, consumer))]
     edges = [
@@ -177,19 +179,19 @@ def cancellation_checks(ctx):
         "district_id": ctx.district,
         "asset_ids": [asset["id"]],
         "assignee_id": ctx.lead_user,
-        "title": "Отменяемый наряд",
+        "title": fuzz.title(),
     }
     order = owner.post("/api/workorders", order_body)
     path = "/api/workorders/" + order["id"]
     row = wait_status(owner, path, "assigned")
-    command(owner, path, row, "cancel", comment="Отмена наряда")
+    command(owner, path, row, "cancel", comment=fuzz.phrase())
     wait_status(owner, path, "cancelled")
 
     outage = owner.post(
         "/api/planned-outages",
         {
             "district_id": ctx.district,
-            "title": "Будущее отключение",
+            "title": fuzz.title(),
             "asset_ids": [asset["id"]],
             "scheduled_start": at(120),
             "scheduled_end": at(180),
@@ -203,24 +205,24 @@ def cancellation_checks(ctx):
             "version": row["version"],
             "command_id": str(uuid4()),
             "action": "activate",
-            "comment": "Рано",
+            "comment": fuzz.phrase(),
         },
         expected=(409,),
     )
-    command(owner, path, row, "cancel", comment="Отмена отключения")
+    command(owner, path, row, "cancel", comment=fuzz.phrase())
     wait_status(owner, path, "cancelled")
 
     program = owner.post(
         "/api/switching",
         {
             "district_id": ctx.district,
-            "title": "Отмена программы",
-            "steps": [{"asset_id": asset["id"], "action": "open", "condition": "Проверено"}],
+            "title": fuzz.title(),
+            "steps": [{"asset_id": asset["id"], "action": "open", "condition": fuzz.phrase()}],
         },
     )
     path = "/api/switching/" + program["id"]
     row = ctx.senior.post(path + "/approve", {"version": program["version"]})
     command(owner, path, row, "start")
     row = wait_status(owner, path, "running")
-    command(owner, path, row, "cancel", comment="Отмена программы")
+    command(owner, path, row, "cancel", comment=fuzz.phrase())
     wait_status(owner, path, "cancelled")

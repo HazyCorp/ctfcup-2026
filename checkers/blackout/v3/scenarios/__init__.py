@@ -1,4 +1,5 @@
 
+import fuzz
 from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -62,7 +63,7 @@ def run_all(host):
             actor.csrf = actor.get("/api/auth/csrf")["token"]
             require(isinstance(actor.csrf, str) and bool(actor.csrf), "Invalid CSRF token")
 
-        workflow_district = owner.post("/api/districts", {"name": "Район нарядов"})["id"]
+        workflow_district = owner.post("/api/districts", {"name": fuzz.district_name()})["id"]
 
         def run_scenario(scenario):
             with ExitStack() as clients:

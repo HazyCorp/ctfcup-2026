@@ -1,6 +1,6 @@
 
 import json
-import secrets
+import fuzz
 from uuid import UUID
 from gornilo import Verdict, PutRequest, GetRequest
 from client import Client, require
@@ -38,8 +38,7 @@ def put_flag(request: PutRequest) -> Verdict:
     def operation():
         with Client(request.hostname) as client:
             state = prepare(client)
-            prefix = "Запись осмотра " + secrets.token_hex(12) + "\nКонтрольная отметка: "
-            suffix = "\nПодтверждено диспетчером. " + secrets.token_hex(12)
+            prefix, suffix = fuzz.wrap()
             payload = prefix + request.flag + suffix
             row = store(client, state["district_id"], request.vuln_id, payload)
             identifier = object_id(row)

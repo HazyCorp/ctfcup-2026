@@ -1,6 +1,7 @@
 
 import base64
 import hashlib
+import fuzz
 import json
 import secrets
 import time
@@ -164,7 +165,7 @@ def oidc(ctx):
 def telemetry(ctx):
     owner = ctx.owner
     asset = new_asset(owner, ctx.district)
-    source = "source_" + secrets.token_hex(6)
+    source = fuzz.source_id()
     owner.post("/api/telemetry/sources", {"district_id": ctx.district, "source_id": source})
     require(
         any(row["source_id"] == source for row in owner.items("/api/telemetry/sources")),

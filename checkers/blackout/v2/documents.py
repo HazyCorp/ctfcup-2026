@@ -1,6 +1,6 @@
 
 import hashlib
-import secrets
+import fuzz
 from client import require
 from identity import object_id, new_asset
 from outcomes import Failure as Verdict
@@ -15,7 +15,7 @@ def store(client, district, place, payload):
     if place == 1:
         return client.post("/api/shifts", {"district_id": district, "summary": payload})
 
-    asset = new_asset(client, district, "Проверить заземление перед работами.")
+    asset = new_asset(client, district, fuzz.restriction())
 
     if place == 2:
         data = payload.encode("utf-8")
@@ -24,7 +24,7 @@ def store(client, district, place, payload):
             "/api/files",
             data=data,
             params={"owner_type": "asset", "owner_id": object_id(asset)},
-            headers={"Content-Type": "text/plain", "X-File-Name": "inspection.txt"},
+            headers={"Content-Type": "text/plain", "X-File-Name": fuzz.filename("txt")},
             expected=(201,),
         )
         require(

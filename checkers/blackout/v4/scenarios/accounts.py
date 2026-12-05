@@ -1,4 +1,5 @@
 
+import fuzz
 import secrets
 
 from client import Client, require
@@ -14,8 +15,8 @@ def run(ctx):
         {"roles": ["engineer"], "all_districts": True, "district_ids": []},
         expected=(409,),
     )
-    lead.post("/api/districts", {"name": "Forbidden"}, expected=(403,))
-    other = owner.post("/api/districts", {"name": "Закрытый район"})
+    lead.post("/api/districts", {"name": fuzz.district_name()}, expected=(403,))
+    other = owner.post("/api/districts", {"name": fuzz.district_name()})
     owner.put(
         "/api/members/" + ctx.lead_user,
         {
@@ -48,7 +49,7 @@ def run(ctx):
 def check_lifecycle(host):
     with Client(host) as owner:
         state = prepare(owner)
-        asset = new_asset(owner, state["district_id"], secrets.token_hex(16))
+        asset = new_asset(owner, state["district_id"], fuzz.restriction())
         existing_sessions = {row["id"] for row in owner.items("/api/sessions")}
 
         with Client(owner.base) as guest:

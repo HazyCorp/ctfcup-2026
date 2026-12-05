@@ -1,7 +1,7 @@
 
 import csv
+import fuzz
 import io
-import secrets
 
 from client import require
 from identity import object_id
@@ -11,7 +11,7 @@ from documents import store, read_payload
 def run(ctx):
     client, senior = ctx.owner, ctx.senior
     district = ctx.district
-    marker = "Проверка " + secrets.token_hex(16)
+    marker = fuzz.marker()
     rows = {place: store(client, district, place, marker) for place in range(1, 3)}
 
     for place, row in rows.items():
@@ -24,10 +24,10 @@ def run(ctx):
         "/api/assets",
         {
             "district_id": district,
-            "designation": "QF-" + secrets.token_hex(8),
+            "designation": fuzz.asset_designation(),
             "type": "switch",
             "parameters": {"voltage_kv": 10},
-            "restrictions": "Проверить заземление перед работами.",
+            "restrictions": fuzz.restriction(),
         },
     )
     updated = client.put(

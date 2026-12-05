@@ -1,7 +1,7 @@
 
 import csv
+import fuzz
 import io
-import secrets
 from uuid import uuid4
 
 from client import require
@@ -12,7 +12,7 @@ from documents import store, read_payload
 def run(ctx):
     client, senior = ctx.owner, ctx.senior
     district = ctx.district
-    marker = "Проверка " + secrets.token_hex(16)
+    marker = fuzz.marker()
     rows = {place: store(client, district, place, marker) for place in range(1, 6)}
 
     for place, row in rows.items():
@@ -63,11 +63,12 @@ def run(ctx):
     path = "/api/switching/" + object_id(rows[3])
     client.post(path + "/approve", {"version": rows[3]["version"]}, expected=(403,))
     approved = senior.post(path + "/approve", {"version": rows[3]["version"]})
-    changed = client.put(path, {**rows[3], "title": "Уточнение"})
+    retitle = fuzz.title()
+    changed = client.put(path, {**rows[3], "title": retitle})
     require(
         changed["status"] == "draft"
         and changed["approved_by"] is None
-        and changed["title"] == "Уточнение"
+        and changed["title"] == retitle
         and changed["steps"] == rows[3]["steps"],
         "Editing switching did not invalidate approval",
     )
@@ -89,7 +90,7 @@ def run(ctx):
         "command_id": str(uuid4()),
         "version": running["version"],
         "action": "confirm_step",
-        "comment": "Положение проверено",
+        "comment": fuzz.phrase(),
         "conditions_confirmed": True,
         "observed_state": "open",
     }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 
 import csv
+import fuzz
 import json
-import secrets
 import signal
 from uuid import UUID
 
@@ -59,8 +59,7 @@ def put_flag(request: PutRequest) -> Verdict:
     def operation():
         with Client(request.hostname) as client:
             state = prepare(client)
-            prefix = "Запись осмотра " + secrets.token_hex(12) + "\nКонтрольная отметка: "
-            suffix = "\nПодтверждено диспетчером. " + secrets.token_hex(12)
+            prefix, suffix = fuzz.wrap()
             payload = prefix + request.flag + suffix
             row = store(client, state["district_id"], request.vuln_id, payload)
             identifier = object_id(row)

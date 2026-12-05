@@ -31,7 +31,7 @@ def check_ready(ctx, path, plan):
         },
     )
     require(
-        any(row["message"] == "Материалы на складе" for row in rows["history"]["updates"]),
+        any(row["message"] == ctx.material_comment for row in rows["history"]["updates"]),
         "Plan history lost its comment",
     )
     require(
@@ -95,4 +95,4 @@ def check_completed(r, path, plan):
         and sum(x["reserved_delta"] for x in ledger) == 0,
         "Stock ledger is inconsistent",
     )
-    require("Замена муфты" in rows["export"].decode("utf-8-sig"), "Report export is empty")
+    require(r.ctx.task_title in rows["export"].decode("utf-8-sig"), "Report export is empty")

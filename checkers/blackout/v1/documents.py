@@ -1,5 +1,5 @@
 
-import secrets
+import fuzz
 from gornilo import Verdict
 from client import require
 from identity import new_asset, object_id
@@ -14,7 +14,7 @@ def store(client, district, place, payload):
         {
             "district_id": district,
             "asset_id": object_id(asset),
-            "title": "Осмотр выключателя " + secrets.token_hex(5),
+            "title": fuzz.title(),
             "description": payload,
             "priority": "normal",
             "affected_consumers": 3,

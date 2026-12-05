@@ -10,6 +10,7 @@
 !flags.py
 !identity.py
 !runtime.py
+!fuzz.py
 !scenarios/
 !scenarios/*.py
 !requirements.txt

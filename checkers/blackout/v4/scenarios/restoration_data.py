@@ -1,4 +1,5 @@
 
+import fuzz
 from copy import copy
 from uuid import uuid4
 
@@ -22,7 +23,7 @@ class Restoration:
                 "status": "ready",
             },
             "vehicles": {
-                "registration": "CHECK-01",
+                "registration": fuzz.asset_designation(),
                 "kind": "transport",
                 "capacity": 5,
                 "status": "ready",
@@ -30,7 +31,7 @@ class Restoration:
             },
             "warehouses": {"keeper_id": ctx.user, "active": True},
             "materials": {
-                "sku": "M-10",
+                "sku": fuzz.token(4).upper(),
                 "unit": "piece",
                 "minimum_stock": 2,
                 "unit_cost": 5,
@@ -100,6 +101,8 @@ class Restoration:
                 "quantity": quantity,
                 "warehouse_id": self.resources["warehouses"]["id"],
                 "material_id": self.resources["materials"]["id"],
+                # Must stay stable: the idempotency journal hashes the request
+                # body, so a per-call random reference breaks command replay.
                 "reference": "Накладная",
                 **fields,
             },
@@ -115,8 +118,8 @@ class Restoration:
             "/plans",
             {
                 "district_id": self.ctx.district,
-                "title": "Ремонт фидера",
-                "objective": "Восстановить питание",
+                "title": fuzz.title(),
+                "objective": fuzz.sentence(),
                 "coordinator_id": self.ctx.user,
                 "starts_at": at(-180),
                 "deadline": at(300),
@@ -129,14 +132,14 @@ class Restoration:
             "/plans/" + plan["id"] + "/tasks",
             {
                 "version": plan["version"],
-                "title": "Работа " + str(sequence),
+                "title": fuzz.title(),
                 "sequence": sequence,
                 "duration_minutes": 20,
                 "planned_start": at(-160 + sequence * 30),
                 "crew_id": self.resources["crews"]["id"],
                 "vehicle_id": self.resources["vehicles"]["id"],
                 "required_skills": ["10 кВ"],
-                "safety_checklist": ["Проверить отсутствие напряжения"],
+                "safety_checklist": [fuzz.restriction()],
                 "dependencies": dependencies or [],
                 "requirements": [
                     {

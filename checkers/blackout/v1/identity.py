@@ -3,6 +3,8 @@ import secrets
 from uuid import UUID
 from client import require
 
+import fuzz
+
 
 def object_id(row):
     value = row["id"]
@@ -12,7 +14,7 @@ def object_id(row):
 
 def credentials():
     return {
-        "email": f"operator-{secrets.token_hex(16)}@example.test",
+        "email": fuzz.email(),
         "password": secrets.token_urlsafe(30),
     }
 
@@ -22,8 +24,8 @@ def register(client, account):
         "/api/auth/register",
         {
             **account,
-            "name": "Диспетчер " + secrets.token_hex(4),
-            "organization_name": "Электросети " + secrets.token_hex(8),
+            "name": fuzz.person_name(),
+            "organization_name": fuzz.organization_name(),
         },
     )
     client.organization = object_id(me["organizations"][0])
@@ -42,7 +44,7 @@ def prepare(client):
             "enabled": True,
         },
     )
-    district = client.post("/api/districts", {"name": "Район " + secrets.token_hex(5)})
+    district = client.post("/api/districts", {"name": fuzz.district_name()})
     return {
         **account,
         "organization_id": client.organization,
@@ -51,14 +53,14 @@ def prepare(client):
     }
 
 
-def new_asset(client, district, restrictions="Проверить заземление перед работами."):
+def new_asset(client, district, restrictions=None):
     return client.post(
         "/api/assets",
         {
             "district_id": district,
-            "designation": "QF-" + secrets.token_hex(8),
+            "designation": fuzz.asset_designation(),
             "type": "switch",
             "parameters": {"voltage_kv": 10},
-            "restrictions": restrictions,
+            "restrictions": restrictions if restrictions is not None else fuzz.restriction(),
         },
     )

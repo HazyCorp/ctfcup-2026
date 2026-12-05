@@ -1,6 +1,6 @@
 
 import hashlib
-import secrets
+import fuzz
 from gornilo import Verdict
 from client import require
 from identity import new_asset, object_id
@@ -10,7 +10,7 @@ def store(client, district, place, payload):
     if place == 4:
         return client.post("/api/shifts", {"district_id": district, "summary": payload})
     asset = new_asset(
-        client, district, payload if place == 1 else "Проверить заземление перед работами."
+        client, district, payload if place == 1 else fuzz.restriction()
     )
     if place == 1:
         return asset
@@ -20,7 +20,7 @@ def store(client, district, place, payload):
             {
                 "district_id": district,
                 "asset_id": object_id(asset),
-                "title": "Осмотр выключателя " + secrets.token_hex(5),
+                "title": fuzz.title(),
                 "description": payload,
                 "priority": "normal",
                 "affected_consumers": 3,
@@ -31,7 +31,7 @@ def store(client, district, place, payload):
             "/api/switching",
             {
                 "district_id": district,
-                "title": "План переключения " + secrets.token_hex(5),
+                "title": fuzz.title(),
                 "steps": [{"asset_id": object_id(asset), "action": "open", "condition": payload}],
             },
         )
@@ -42,7 +42,7 @@ def store(client, district, place, payload):
             "/api/files",
             data=data,
             params={"owner_type": "asset", "owner_id": object_id(asset)},
-            headers={"Content-Type": "text/plain", "X-File-Name": "inspection.txt"},
+            headers={"Content-Type": "text/plain", "X-File-Name": fuzz.filename("txt")},
             expected=(201,),
         )
         require(

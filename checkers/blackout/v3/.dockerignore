@@ -11,3 +11,4 @@
 !transport.py
 !http_response.py
 !cookie_state.py
+!fuzz.py

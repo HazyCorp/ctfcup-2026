@@ -7,7 +7,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY checker.py check_cli.py client.py transport.py http_response.py cookie_state.py outcomes.py documents.py \
-     flags.py identity.py runtime.py ./
+     flags.py identity.py runtime.py fuzz.py ./
 COPY scenarios/ ./scenarios/
 RUN python -c 'import check_cli; import gornilo'
 

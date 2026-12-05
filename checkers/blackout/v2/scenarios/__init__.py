@@ -1,4 +1,5 @@
 
+import fuzz
 from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -58,7 +59,7 @@ def run_all(host):
         ]
         list(setup_pool.map(grant_member, members))
 
-        workflow_district = owner.post("/api/districts", {"name": "Район нарядов"})["id"]
+        workflow_district = owner.post("/api/districts", {"name": fuzz.district_name()})["id"]
 
         def run_scenario(scenario):
             with ExitStack() as clients:

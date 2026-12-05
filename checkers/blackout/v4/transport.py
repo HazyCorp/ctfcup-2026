@@ -4,9 +4,11 @@ import base64
 from http.client import HTTPConnection, HTTPSConnection, HTTPException, IncompleteRead
 import json
 from queue import Empty, Full, LifoQueue
+import secrets
 from threading import Lock
 import time
 from urllib.parse import urlencode, urlsplit
+import zlib
 
 from cookie_state import CookieState
 from http_response import PortalResponse
@@ -21,6 +23,67 @@ _pools_lock = Lock()
 CONNECT_TIMEOUT = 1.0
 CONNECT_RETRIES = 10
 CONNECT_BACKOFF = 0.2
+
+
+# Randomized browser-like request headers. Without these the checker sends no
+# User-Agent and Python's default "Accept-Encoding: identity", which makes its
+# traffic trivially greppable. The values are purely cosmetic: the service never
+# gzip-compresses responses, and the decompression in Response.iter_content is
+# kept only as a safety net.
+def _browser_headers():
+    def user_agent():
+        chrome = secrets.randbelow(32) + 100
+        choice = secrets.randbelow(100)
+        if choice < 45:
+            return (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                f"Chrome/{chrome}.0.0.0 Safari/537.36"
+            )
+        if choice < 75:
+            return (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                f"Chrome/{chrome}.0.0.0 Safari/537.36"
+            )
+        if choice < 90:
+            firefox = secrets.randbelow(14) + 120
+            return (
+                f"Mozilla/5.0 (X11; Linux x86_64; rv:{firefox}.0) "
+                f"Gecko/20100101 Firefox/{firefox}.0"
+            )
+        return (
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+            "Version/17.0 Safari/605.1.15"
+        )
+
+    return {
+        "User-Agent": user_agent(),
+        "Accept": secrets.choice(
+            (
+                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "application/json, text/plain, */*",
+            )
+        ),
+        "Accept-Language": secrets.choice(
+            (
+                "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+                "ru,en;q=0.9,en-US;q=0.8",
+                "en-US,en;q=0.9",
+                "ru-RU,ru;q=0.9",
+                "en-GB,en;q=0.9,ru;q=0.8",
+                "ru-RU,ru;q=0.8,en-US;q=0.7,en;q=0.6",
+            )
+        ),
+        "Accept-Encoding": "gzip, deflate",
+        "Sec-Fetch-Dest": secrets.choice(("document", "empty", "none")),
+        "Sec-Fetch-Mode": secrets.choice(("navigate", "cors", "no-cors", "same-origin")),
+        "Sec-Fetch-Site": secrets.choice(("same-origin", "none", "same-site")),
+        "Upgrade-Insecure-Requests": "1",
+        "Cache-Control": "max-age=0",
+    }
 
 
 class ConnectionPool:
@@ -98,8 +161,24 @@ class Response:
             connection.close()
 
     def iter_content(self, size):
+        encoding = ",".join(self.headers.get_all("content-encoding", [])).strip().lower()
+        decompressor = (
+            zlib.decompressobj(16 + zlib.MAX_WBITS)
+            if encoding == "gzip"
+            else zlib.decompressobj()
+            if encoding == "deflate"
+            else None
+        )
         while chunk := self.raw.read(size):
+            if decompressor is not None:
+                chunk = decompressor.decompress(chunk)
+                if not chunk:
+                    continue
             yield chunk
+        if decompressor is not None:
+            tail = decompressor.flush()
+            if tail:
+                yield tail
         if self.raw.length not in (None, 0):
             raise IncompleteRead(b"", self.raw.length)
 
@@ -113,6 +192,7 @@ class Transport:
             self.pool = _pools[base]
         self.cookies = CookieState()
         self.closed = False
+        self._headers = _browser_headers()
 
     def fork(self):
         clone = Transport(self.base)
@@ -143,6 +223,8 @@ class Transport:
         if url != self.base and not url.startswith(self.base + "/"):
             raise HTTPException("Unexpected request origin")
         headers = dict(headers or {})
+        for name, value in self._headers.items():
+            headers.setdefault(name, value)
         if params:
             query = urlencode([(k, v) for k, v in params.items() if v is not None], doseq=True)
             url += ("&" if "?" in url else "?") + query
