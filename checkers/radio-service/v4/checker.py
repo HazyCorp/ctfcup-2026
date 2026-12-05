@@ -66,7 +66,7 @@ def extra_check(base_url):
     )
     assert r.status_code == 416, f"an unsatisfiable range should return 416, got {r.status_code}"
 
-    payload = "round-trip-echo"
+    payload = flags._rand_text(5, 40)
     r = _ANON.post(f"{base_url}/api/echo", json={"data": payload}, timeout=TIMEOUT)
     r.raise_for_status()
     body = r.json()
