@@ -29,8 +29,9 @@ class ContractError(AssertionError):
 
 
 def _rand_operator():
-    suffix = "".join(random.choices(string.ascii_lowercase + string.digits, k=12))
-    return f"op_{suffix}", f"pw-{suffix}-wtr"
+    login = "".join(random.choices(string.ascii_lowercase + string.digits, k=12))
+    passwd = "".join(random.choices(string.ascii_lowercase + string.digits, k=12))
+    return f"op_{login}", f"pw-{passwd}-wtr"
 
 
 def _session():
