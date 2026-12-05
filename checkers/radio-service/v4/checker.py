@@ -41,6 +41,19 @@ def _base_url(hostname: str) -> str:
 
 
 
+def _retry_verdict(exc):
+    """Map requests.exceptions.RetryError (retries exhausted) to a verdict.
+
+    'too many 502/503/504' means the service/an HTTP gateway in front of it is
+    unavailable -> DOWN. Other retry failures are treated as MUMBLE.
+    """
+    text = str(exc)
+    for code in (502, 503, 504):
+        if f"too many {code}" in text:
+            return Verdict.DOWN(f"service gateway returned {code} after retries")
+    return Verdict.MUMBLE(f"request failed after retries: {exc}")
+
+
 def extra_check(base_url):
     full = _ANON.get(f"{base_url}/radio/stream", timeout=TIMEOUT)
     full.raise_for_status()
@@ -86,10 +99,14 @@ def check_service(request: CheckRequest) -> Verdict:
         extra_check(base_url)
     except AssertionError as e:
         return Verdict.MUMBLE(str(e) or "functional check failed")
+    except requests.exceptions.RetryError as e:
+        return _retry_verdict(e)
     except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
         return Verdict.DOWN(f"service unreachable: {e}")
     except requests.HTTPError as e:
         return Verdict.MUMBLE(f"service returned an unexpected status: {e}")
+    except requests.exceptions.RequestException as e:
+        return Verdict.DOWN(f"transport failure: {e}")
     return Verdict.OK()
 
 
@@ -100,10 +117,14 @@ class PlaylistDescriptionChecker(VulnChecker):
         base_url = _base_url(request.hostname)
         try:
             state = flags.put_flag1(base_url, request.flag)
+        except requests.exceptions.RetryError as e:
+            return _retry_verdict(e)
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
             return Verdict.DOWN(f"service unreachable: {e}")
         except (AssertionError, requests.HTTPError) as e:
             return Verdict.MUMBLE(str(e))
+        except requests.exceptions.RequestException as e:
+            return Verdict.DOWN(f"transport failure: {e}")
         # attack_data (public): where the flag lives, no secrets
         locator = {"vuln": 1, "username": state["username"], "playlist_id": state["playlist_id"]}
         return Verdict.OK_WITH_FLAG_ID(json.dumps(locator), json.dumps(state))
@@ -114,10 +135,14 @@ class PlaylistDescriptionChecker(VulnChecker):
         state = json.loads(request.flag_id)
         try:
             found = flags.get_flag1(base_url, state, request.flag)
+        except requests.exceptions.RetryError as e:
+            return _retry_verdict(e)
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
             return Verdict.DOWN(f"service unreachable: {e}")
         except (requests.HTTPError, AssertionError) as e:
             return Verdict.MUMBLE(str(e))
+        except requests.exceptions.RequestException as e:
+            return Verdict.DOWN(f"transport failure: {e}")
         return Verdict.OK() if found else Verdict.CORRUPT("flag not found in playlist description")
 
 
@@ -128,10 +153,14 @@ class CommentChecker(VulnChecker):
         base_url = _base_url(request.hostname)
         try:
             state = flags.put_flag2(base_url, request.flag)
+        except requests.exceptions.RetryError as e:
+            return _retry_verdict(e)
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
             return Verdict.DOWN(f"service unreachable: {e}")
         except (AssertionError, requests.HTTPError) as e:
             return Verdict.MUMBLE(str(e))
+        except requests.exceptions.RequestException as e:
+            return Verdict.DOWN(f"transport failure: {e}")
         locator = {"vuln": 2, "username": state["user_a"]["username"], "playlist_id": state["playlist_id"]}
         return Verdict.OK_WITH_FLAG_ID(json.dumps(locator), json.dumps(state))
 
@@ -141,10 +170,14 @@ class CommentChecker(VulnChecker):
         state = json.loads(request.flag_id)
         try:
             found = flags.get_flag2(base_url, state, request.flag)
+        except requests.exceptions.RetryError as e:
+            return _retry_verdict(e)
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
             return Verdict.DOWN(f"service unreachable: {e}")
         except (requests.HTTPError, AssertionError) as e:
             return Verdict.MUMBLE(str(e))
+        except requests.exceptions.RequestException as e:
+            return Verdict.DOWN(f"transport failure: {e}")
         return Verdict.OK() if found else Verdict.CORRUPT("flag not found in playlist comments")
 
 
@@ -155,10 +188,14 @@ class ProfileChecker(VulnChecker):
         base_url = _base_url(request.hostname)
         try:
             state = flags.put_flag3(base_url, request.flag)
+        except requests.exceptions.RetryError as e:
+            return _retry_verdict(e)
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
             return Verdict.DOWN(f"service unreachable: {e}")
         except (AssertionError, requests.HTTPError) as e:
             return Verdict.MUMBLE(str(e))
+        except requests.exceptions.RequestException as e:
+            return Verdict.DOWN(f"transport failure: {e}")
         locator = {"vuln": 3, "username": state["username"]}
         return Verdict.OK_WITH_FLAG_ID(json.dumps(locator), json.dumps(state))
 
@@ -168,10 +205,14 @@ class ProfileChecker(VulnChecker):
         state = json.loads(request.flag_id)
         try:
             found = flags.get_flag3(base_url, state, request.flag)
+        except requests.exceptions.RetryError as e:
+            return _retry_verdict(e)
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
             return Verdict.DOWN(f"service unreachable: {e}")
         except (requests.HTTPError, AssertionError) as e:
             return Verdict.MUMBLE(str(e))
+        except requests.exceptions.RequestException as e:
+            return Verdict.DOWN(f"transport failure: {e}")
         return Verdict.OK() if found else Verdict.CORRUPT("flag not found in profile about text")
 
 
